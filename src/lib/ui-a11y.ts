@@ -1,6 +1,23 @@
-export type TabId = "encrypt" | "decrypt" | "vault" | "passwords";
+export type TabId =
+  | "encrypt"
+  | "decrypt"
+  | "contacts"
+  | "inbox"
+  | "outbox"
+  | "history"
+  | "vault"
+  | "passwords";
 
-const TAB_ORDER: TabId[] = ["encrypt", "decrypt", "vault", "passwords"];
+const TAB_ORDER: TabId[] = [
+  "encrypt",
+  "decrypt",
+  "contacts",
+  "inbox",
+  "outbox",
+  "history",
+  "vault",
+  "passwords",
+];
 
 export type StatusKind = "ok" | "error" | "";
 

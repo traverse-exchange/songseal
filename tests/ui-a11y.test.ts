@@ -45,7 +45,7 @@ describe("handleTabListKeydown", () => {
     handleTabListKeydown(new KeyboardEvent("keydown", { key: "Home" }), "passwords", onSelect);
     handleTabListKeydown(new KeyboardEvent("keydown", { key: "End" }), "encrypt", onSelect);
 
-    expect(order).toEqual(["decrypt", "vault", "decrypt", "encrypt", "passwords"]);
+    expect(order).toEqual(["decrypt", "contacts", "history", "encrypt", "passwords"]);
   });
 
   it("ignores unrelated keys", () => {

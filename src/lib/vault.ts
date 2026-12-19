@@ -14,6 +14,7 @@ import {
   PBKDF2_ITERATIONS,
   SALT_BYTES,
 } from "./crypto";
+import { parseVaultPayload, type VaultPayload } from "./vault-payload";
 
 export interface VaultEntry {
   id: string;
@@ -42,7 +43,7 @@ export function createEntryId(): string {
 
 export async function sealVault(
   masterPassphrase: string,
-  entries: VaultEntry[],
+  payload: VaultPayload,
   iterations = PBKDF2_ITERATIONS,
 ): Promise<VaultBlob> {
   if (!masterPassphrase) {
@@ -57,7 +58,7 @@ export async function sealVault(
     await crypto.subtle.encrypt(
       { name: "AES-GCM", iv: toArrayBuffer(iv) },
       key,
-      toArrayBuffer(utf8Bytes(JSON.stringify(entries))),
+      toArrayBuffer(utf8Bytes(JSON.stringify(payload))),
     ),
   );
   return {
@@ -73,7 +74,7 @@ export async function sealVault(
 export async function openVault(
   masterPassphrase: string,
   blob: VaultBlob,
-): Promise<VaultEntry[]> {
+): Promise<VaultPayload> {
   if (!masterPassphrase) {
     throw new Error("A master passphrase is required.");
   }
@@ -97,17 +98,8 @@ export async function openVault(
       key,
       toArrayBuffer(ciphertext),
     );
-    const parsed = JSON.parse(utf8Text(new Uint8Array(plain))) as VaultEntry[];
-    if (!Array.isArray(parsed)) {
-      throw new Error("Vault contents are invalid.");
-    }
-    return parsed.map((entry) => ({
-      id: String(entry.id ?? createEntryId()),
-      label: String(entry.label ?? ""),
-      password: String(entry.password ?? ""),
-      note: String(entry.note ?? ""),
-      createdAt: Number(entry.createdAt ?? Date.now()),
-    }));
+    const parsed = JSON.parse(utf8Text(new Uint8Array(plain)));
+    return parseVaultPayload(parsed);
   } catch {
     throw new Error("Could not unlock the vault. Check the master passphrase.");
   }
@@ -167,11 +159,13 @@ export function clearVaultEntries(entries: VaultEntry[]): void {
   entries.length = 0;
 }
 
-export function vaultBlobLooksEncrypted(blob: VaultBlob, entries: VaultEntry[]): boolean {
+export function vaultBlobLooksEncrypted(blob: VaultBlob, payload: VaultPayload): boolean {
   const serialized = JSON.stringify(blob);
-  return entries.every(
+  return payload.entries.every(
     (entry) =>
       !serialized.includes(entry.password) &&
       (entry.label.length < 4 || !serialized.includes(entry.label)),
   );
 }
+
+export type { VaultPayload } from "./vault-payload";

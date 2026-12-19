@@ -14,6 +14,15 @@ import {
 } from "./lib/password";
 import { saveWavBlob } from "./lib/save-wav";
 import { maxMessageBytes, StegoError } from "./lib/stego";
+import { MessengerController } from "./lib/messenger/controller";
+import { clearMessengerMemory } from "./lib/messenger/memory";
+import { defaultMessengerState } from "./lib/messenger/defaults";
+import {
+  bindMessengerUi,
+  clearMessengerUiOnLock,
+  renderMessengerPanels,
+  type MessengerUiDeps,
+} from "./lib/messenger-ui";
 import {
   clearVaultEntries,
   createEntryId,
@@ -85,6 +94,7 @@ let encodedUrl: string | null = null;
 let playingEncoded = false;
 let decryptAudio: PcmAudio | null = null;
 let vaultEntries: VaultEntry[] = [];
+const messengerController = new MessengerController();
 let vaultUnlocked = false;
 let vaultExists = false;
 let lockCountdownTimer: ReturnType<typeof setInterval> | null = null;
@@ -97,6 +107,25 @@ let creatorMode: "password" | "passphrase" = "password";
 let activeTab: TabId = "encrypt";
 let encryptAbort: AbortController | null = null;
 let decryptAbort: AbortController | null = null;
+
+function messengerUiDeps(): MessengerUiDeps {
+  return {
+    controller: messengerController,
+    isVaultUnlocked: () => vaultUnlocked,
+    bumpVaultActivity,
+    persistVault,
+    switchTab,
+    setStatus,
+    formatBytes,
+    getDesktopBridge: () => window.songsealDesktop,
+    fillEncryptPassword: (password) => {
+      $<HTMLInputElement>("encrypt-password").value = password;
+    },
+    fillDecryptPassword: (password) => {
+      $<HTMLInputElement>("decrypt-password").value = password;
+    },
+  };
+}
 
 function setStatus(id: string, message: string, kind: "ok" | "error" | "" = ""): void {
   const el = $(id);
@@ -382,7 +411,14 @@ async function encryptAndSave(): Promise<void> {
     if (!encodedBlob) {
       throw new Error("Could not write the encoded WAV.");
     }
-    await saveWavFile(encodedBlob, "songseal-encoded.wav");
+    const suggestedName = "songseal-encoded.wav";
+    await saveWavFile(encodedBlob, suggestedName);
+    if (vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked) {
+      const contactId = $<HTMLSelectElement>("encrypt-contact-fill").value || null;
+      await messengerController.addOutboxBlob(encodedBlob, suggestedName, contactId);
+      await persistVault();
+      renderMessengerPanels(messengerUiDeps());
+    }
     setStatus(
       "encrypt-status",
       "Encrypted WAV saved. Keep it lossless, and share the password off-network.",
@@ -458,6 +494,19 @@ async function decryptCurrent(): Promise<void> {
     assertVaultSessionActive(vaultSession);
     $("decrypt-message").textContent = message;
     $("decrypt-result").classList.remove("hidden");
+    if (vaultUnlocked && messengerController.state.settings.saveMessageHistory) {
+      const contactId = $<HTMLSelectElement>("decrypt-contact-fill").value || null;
+      messengerController.addHistoryItem({
+        id: createEntryId(),
+        body: message,
+        contactId: contactId || null,
+        sourceFilename: $("decrypt-file-meta").textContent?.split(" · ")[0] ?? "decoded.wav",
+        recoveredAt: Date.now(),
+        inboxItemId: null,
+      });
+      await persistVault();
+      renderMessengerPanels(messengerUiDeps());
+    }
     setStatus("decrypt-status", "Message recovered.", "ok");
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
@@ -658,7 +707,10 @@ function renderVaultList(): void {
 
 async function persistVault(): Promise<void> {
   const master = $<HTMLInputElement>("vault-master").value;
-  const blob = await sealVault(master, vaultEntries);
+  const blob = await sealVault(master, {
+    entries: vaultEntries,
+    messenger: messengerController.state,
+  });
   await saveVaultBlob(blob);
 }
 
@@ -677,6 +729,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
         return;
       }
       vaultEntries = [];
+      messengerController.replaceState(defaultMessengerState());
       await persistVault();
       vaultExists = true;
     } else {
@@ -684,7 +737,9 @@ async function unlockOrCreate(create: boolean): Promise<void> {
         setStatus("vault-status", "No vault found yet. Create one with a master passphrase.", "error");
         return;
       }
-      vaultEntries = await openVault(master, existing);
+      const payload = await openVault(master, existing);
+      vaultEntries = payload.entries;
+      messengerController.replaceState(payload.messenger);
       vaultExists = true;
     }
     vaultUnlocked = true;
@@ -692,6 +747,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
     $("vault-unlocked").classList.remove("hidden");
     fillVaultSelects();
     renderVaultList();
+    renderMessengerPanels(messengerUiDeps());
     startVaultLockWatch();
     setStatus("vault-status", "Vault unlocked. Entries stay encrypted on disk.", "ok");
   } catch (error) {
@@ -746,6 +802,8 @@ function lockVault(fromAutoLock = false): void {
   stopVaultLockWatch();
   vaultUnlocked = false;
   clearVaultEntries(vaultEntries);
+  clearMessengerMemory(messengerController.state);
+  clearMessengerUiOnLock();
   generatedSecret = "";
   clearSensitiveUi(querySensitiveUiElements(document));
   $("vault-locked").classList.remove("hidden");
@@ -753,6 +811,7 @@ function lockVault(fromAutoLock = false): void {
   $<HTMLInputElement>("vault-master").value = "";
   fillVaultSelects();
   renderVaultList();
+  renderMessengerPanels(messengerUiDeps());
   const lockMessage = fromAutoLock ? "Vault locked after inactivity." : "Vault locked.";
   setStatus("vault-status", lockMessage);
   if (fromAutoLock) {
@@ -788,11 +847,14 @@ async function importVault(file: File): Promise<void> {
   try {
     const parsed = JSON.parse(await file.text()) as VaultBlob;
     const master = $<HTMLInputElement>("vault-master").value;
-    vaultEntries = await openVault(master, parsed);
+    const payload = await openVault(master, parsed);
+    vaultEntries = payload.entries;
+    messengerController.replaceState(payload.messenger);
     await saveVaultBlob(parsed);
     vaultExists = true;
     fillVaultSelects();
     renderVaultList();
+    renderMessengerPanels(messengerUiDeps());
     setStatus("vault-status", "Encrypted backup imported and unlocked.", "ok");
   } catch (error) {
     setStatus(
@@ -1077,6 +1139,7 @@ function bindUi(): void {
 async function init(): Promise<void> {
   preferSongsealWorker(() => new SongsealWorker());
   bindUi();
+  bindMessengerUi(messengerUiDeps());
   mountFirstRunGuide();
   updateTabListA11y(activeTab);
   drawWaveform(null, null);

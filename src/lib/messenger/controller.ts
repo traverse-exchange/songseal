@@ -1,0 +1,194 @@
+import { decodeEncodedWav } from "../audio-decode";
+import { createEntryId } from "../vault";
+import {
+  deleteMessengerBlob,
+  getMessengerBlob,
+  putMessengerBlob,
+} from "./blob-store";
+import { defaultMessengerState } from "./defaults";
+import { cloneMessengerState } from "./memory";
+import { shareOrSaveWavBlob } from "./share";
+import type {
+  InboxItemMeta,
+  MessageHistoryItem,
+  MessengerContact,
+  MessengerState,
+  OutboxItemMeta,
+} from "./types";
+import { extractMessage, StegoError } from "../stego";
+import type { SongsealDesktopSave } from "../save-wav";
+
+export class MessengerController {
+  constructor(public state: MessengerState = defaultMessengerState()) {}
+
+  replaceState(next: MessengerState): void {
+    this.state = cloneMessengerState(next);
+  }
+
+  listContacts(): MessengerContact[] {
+    return [...this.state.contacts].sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }
+
+  getContact(id: string): MessengerContact | undefined {
+    return this.state.contacts.find((c) => c.id === id);
+  }
+
+  upsertContact(input: {
+    id?: string;
+    displayName: string;
+    notes: string;
+    password: string;
+  }): MessengerContact {
+    const now = Date.now();
+    const existing = input.id ? this.getContact(input.id) : undefined;
+    const contact: MessengerContact = {
+      id: existing?.id ?? createEntryId(),
+      displayName: input.displayName.trim(),
+      notes: input.notes.trim(),
+      password: input.password,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    if (!contact.displayName || !contact.password) {
+      throw new Error("Display name and shared password are required.");
+    }
+    this.state.contacts = [
+      ...this.state.contacts.filter((c) => c.id !== contact.id),
+      contact,
+    ];
+    return contact;
+  }
+
+  deleteContact(id: string): void {
+    this.state.contacts = this.state.contacts.filter((c) => c.id !== id);
+    for (const item of this.state.inbox) {
+      if (item.contactId === id) item.contactId = null;
+    }
+    for (const item of this.state.outbox) {
+      if (item.contactId === id) item.contactId = null;
+    }
+    for (const item of this.state.history) {
+      if (item.contactId === id) item.contactId = null;
+    }
+  }
+
+  async importInboxFile(file: File, contactId: string | null): Promise<InboxItemMeta> {
+    const id = createEntryId();
+    await putMessengerBlob("inbox", id, file);
+    const meta: InboxItemMeta = {
+      id,
+      filename: file.name,
+      sizeBytes: file.size,
+      importedAt: Date.now(),
+      contactId,
+      status: "sealed",
+    };
+    this.state.inbox = [meta, ...this.state.inbox];
+    return meta;
+  }
+
+  async deleteInboxItem(id: string): Promise<void> {
+    this.state.inbox = this.state.inbox.filter((item) => item.id !== id);
+    await deleteMessengerBlob("inbox", id);
+  }
+
+  listInbox(): InboxItemMeta[] {
+    return [...this.state.inbox].sort((a, b) => b.importedAt - a.importedAt);
+  }
+
+  async addOutboxBlob(
+    blob: Blob,
+    filename: string,
+    contactId: string | null,
+  ): Promise<OutboxItemMeta> {
+    const id = createEntryId();
+    await putMessengerBlob("outbox", id, blob);
+    const meta: OutboxItemMeta = {
+      id,
+      filename,
+      sizeBytes: blob.size,
+      createdAt: Date.now(),
+      contactId,
+      markedSent: false,
+    };
+    this.state.outbox = [meta, ...this.state.outbox];
+    return meta;
+  }
+
+  async deleteOutboxItem(id: string): Promise<void> {
+    this.state.outbox = this.state.outbox.filter((item) => item.id !== id);
+    await deleteMessengerBlob("outbox", id);
+  }
+
+  listOutbox(): OutboxItemMeta[] {
+    return [...this.state.outbox].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  async shareOutboxItem(id: string, desktop?: SongsealDesktopSave | null): Promise<void> {
+    const meta = this.state.outbox.find((item) => item.id === id);
+    if (!meta) throw new Error("Outbox item not found.");
+    const blob = await getMessengerBlob("outbox", id);
+    if (!blob) throw new Error("Audio file is missing from local storage.");
+    await shareOrSaveWavBlob(blob, meta.filename, desktop);
+  }
+
+  setHistoryOptIn(enabled: boolean): void {
+    this.state.settings.saveMessageHistory = enabled;
+    if (!enabled) {
+      for (const item of this.state.history) {
+        item.body = "";
+      }
+      this.state.history = [];
+    }
+  }
+
+  addHistoryItem(item: MessageHistoryItem): void {
+    if (!this.state.settings.saveMessageHistory) return;
+    this.state.history = [item, ...this.state.history];
+  }
+
+  deleteHistoryItem(id: string): void {
+    this.state.history = this.state.history.filter((item) => item.id !== id);
+  }
+
+  listHistory(): MessageHistoryItem[] {
+    return [...this.state.history].sort((a, b) => b.recoveredAt - a.recoveredAt);
+  }
+
+  async decryptInboxItem(
+    id: string,
+    password: string,
+  ): Promise<{ message: string; meta: InboxItemMeta }> {
+    const meta = this.state.inbox.find((item) => item.id === id);
+    if (!meta) throw new Error("Inbox item not found.");
+    const blob = await getMessengerBlob("inbox", id);
+    if (!blob) throw new Error("Audio file is missing from local storage.");
+    const file = new File([blob], meta.filename, { type: "audio/wav" });
+    const audio = await decodeEncodedWav(file);
+    try {
+      const message = await extractMessage(audio.samples, password);
+      meta.status = "opened";
+      if (this.state.settings.saveMessageHistory) {
+        this.addHistoryItem({
+          id: createEntryId(),
+          body: message,
+          contactId: meta.contactId,
+          sourceFilename: meta.filename,
+          recoveredAt: Date.now(),
+          inboxItemId: meta.id,
+        });
+      }
+      return { message, meta };
+    } catch (error) {
+      if (error instanceof StegoError && error.code === "NO_PAYLOAD") {
+        throw new Error("This file does not contain a Songseal message.");
+      }
+      if (error instanceof StegoError && error.code === "AUTH_FAILED") {
+        throw new Error(
+          "Could not decrypt. The password may be wrong, or the audio may have been altered.",
+        );
+      }
+      throw error instanceof Error ? error : new Error("Could not decrypt this file.");
+    }
+  }
+}

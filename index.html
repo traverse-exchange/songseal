@@ -55,6 +55,10 @@
       <nav class="tabs" aria-label="Songseal sections" role="tablist">
         <button class="tab is-active" id="tab-encrypt" role="tab" data-tab="encrypt" type="button" aria-selected="true" aria-controls="panel-encrypt" tabindex="0">Encrypt</button>
         <button class="tab" id="tab-decrypt" role="tab" data-tab="decrypt" type="button" aria-selected="false" aria-controls="panel-decrypt" tabindex="-1">Decrypt</button>
+        <button class="tab" id="tab-contacts" role="tab" data-tab="contacts" type="button" aria-selected="false" aria-controls="panel-contacts" tabindex="-1">Contacts</button>
+        <button class="tab" id="tab-inbox" role="tab" data-tab="inbox" type="button" aria-selected="false" aria-controls="panel-inbox" tabindex="-1">Inbox</button>
+        <button class="tab" id="tab-outbox" role="tab" data-tab="outbox" type="button" aria-selected="false" aria-controls="panel-outbox" tabindex="-1">Outbox</button>
+        <button class="tab" id="tab-history" role="tab" data-tab="history" type="button" aria-selected="false" aria-controls="panel-history" tabindex="-1">History</button>
         <button class="tab" id="tab-vault" role="tab" data-tab="vault" type="button" aria-selected="false" aria-controls="panel-vault" tabindex="-1">Password Vault</button>
         <button class="tab" id="tab-passwords" role="tab" data-tab="passwords" type="button" aria-selected="false" aria-controls="panel-passwords" tabindex="-1">Password Creator</button>
       </nav>
@@ -115,7 +119,17 @@
                     <option value="">Unlock vault to fill</option>
                   </select>
                 </label>
+                <label class="inline-select">
+                  <span>Contact</span>
+                  <select id="encrypt-contact-fill" disabled>
+                    <option value="">Unlock vault for contacts</option>
+                  </select>
+                </label>
               </div>
+              <label class="check-inline">
+                <input id="encrypt-track-outbox" type="checkbox" checked />
+                Track sealed song in local Outbox after saving
+              </label>
 
               <div class="pipeline-panel hidden" id="encrypt-pipeline">
                 <div class="pipeline-head">
@@ -194,6 +208,12 @@
                 <option value="">Unlock vault to fill</option>
               </select>
             </label>
+            <label class="inline-select">
+              <span>Contact</span>
+              <select id="decrypt-contact-fill" disabled>
+                <option value="">Unlock vault for contacts</option>
+              </select>
+            </label>
 
             <button class="btn primary wide" id="decrypt-run" type="button">Decrypt</button>
             <p class="status" id="decrypt-status" aria-live="polite"></p>
@@ -213,12 +233,128 @@
           </article>
         </section>
 
+        <section class="panel" id="panel-contacts" data-panel="contacts" role="tabpanel" aria-labelledby="tab-contacts" hidden tabindex="0">
+          <div class="panel-grid">
+            <article class="card">
+              <div class="card-head">
+                <h2>Encrypted contact book</h2>
+                <p>Names, notes, and shared passwords live only inside your vault — never in plaintext browser storage.</p>
+              </div>
+              <p class="notice subtle" id="messenger-identity-note"></p>
+              <p class="notice subtle" id="messenger-storage-note"></p>
+              <form id="contact-form" class="vault-form">
+                <input type="hidden" id="contact-edit-id" value="" />
+                <label class="field">
+                  <span>Display name</span>
+                  <input id="contact-display-name" type="text" placeholder="Who you share secrets with" required />
+                </label>
+                <label class="field">
+                  <span>Shared password / passphrase</span>
+                  <input id="contact-password" type="password" autocomplete="off" placeholder="Offline shared secret" required />
+                </label>
+                <label class="field">
+                  <span>Notes (optional)</span>
+                  <input id="contact-notes" type="text" placeholder="How you share the password" />
+                </label>
+                <button class="btn primary" type="submit">Save contact</button>
+              </form>
+              <p class="status" id="contacts-status" aria-live="polite"></p>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <h2>Saved contacts</h2>
+                <p>Pick a contact on Encrypt or Decrypt to prefill the shared password. Songseal never auto-decrypts received files.</p>
+              </div>
+              <div id="contacts-empty" class="empty-state">Unlock the vault to manage contacts.</div>
+              <ul id="contacts-list" class="vault-list"></ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-inbox" data-panel="inbox" role="tabpanel" aria-labelledby="tab-inbox" hidden tabindex="0">
+          <div class="panel-grid">
+            <article class="card">
+              <div class="card-head">
+                <h2>Local inbox</h2>
+                <p>Import sealed WAV songs. Files stay sealed until you explicitly decrypt them on this device.</p>
+              </div>
+              <p class="notice subtle" id="inbox-identity-note">A matching shared password only proves knowledge of that secret — not who sent a file.</p>
+              <label class="inline-select">
+                <span>Associate contact (optional)</span>
+                <select id="inbox-import-contact" disabled>
+                  <option value="">Unlock vault for contacts</option>
+                </select>
+              </label>
+              <label class="btn ghost file-btn">
+                Import sealed WAV
+                <input id="inbox-import-file" type="file" accept=".wav,audio/wav" />
+              </label>
+              <input type="hidden" id="inbox-active-item-id" value="" />
+              <label class="field">
+                <span>Password for selected inbox item</span>
+                <input id="inbox-decrypt-password" type="password" autocomplete="off" placeholder="Enter shared password" />
+              </label>
+              <button class="btn primary" id="inbox-decrypt-run" type="button">Decrypt selected inbox item</button>
+              <p class="status" id="inbox-status" aria-live="polite"></p>
+              <div class="result hidden" id="inbox-decrypt-result">
+                <h3>Recovered message</h3>
+                <pre id="inbox-decrypt-message"></pre>
+              </div>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <h2>Received songs</h2>
+                <p>WAV carrier audio is stored unencrypted in IndexedDB; metadata is vault-encrypted.</p>
+              </div>
+              <div id="inbox-empty" class="empty-state">Unlock the vault to view the inbox.</div>
+              <ul id="inbox-list" class="vault-list"></ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-outbox" data-panel="outbox" role="tabpanel" aria-labelledby="tab-outbox" hidden tabindex="0">
+          <article class="card">
+            <div class="card-head">
+              <h2>Local outbox</h2>
+              <p>Songs you prepare for sharing. Export via your device share sheet or save dialog — no messaging relay.</p>
+            </div>
+            <div id="outbox-empty" class="empty-state">Unlock the vault to view the outbox.</div>
+            <ul id="outbox-list" class="vault-list"></ul>
+            <p class="status" id="outbox-status" aria-live="polite"></p>
+          </article>
+        </section>
+
+        <section class="panel" id="panel-history" data-panel="history" role="tabpanel" aria-labelledby="tab-history" hidden tabindex="0">
+          <div class="panel-grid">
+            <article class="card">
+              <div class="card-head">
+                <h2>Opt-in message history</h2>
+                <p>By default, recovered plaintext is <strong>not</strong> saved. Enable only if you want encrypted copies inside the vault.</p>
+              </div>
+              <label class="check-inline">
+                <input id="history-opt-in" type="checkbox" disabled />
+                Save recovered messages into encrypted vault history
+              </label>
+              <p class="hint">Encrypted backups export the full vault JSON bundle (never plaintext).</p>
+              <p class="status" id="history-status" aria-live="polite"></p>
+            </article>
+            <article class="card">
+              <div class="card-head">
+                <h2>Saved messages</h2>
+                <p>Visible only while the vault is unlocked. Locking clears them from memory.</p>
+              </div>
+              <div id="history-empty" class="empty-state">Message history is off by default.</div>
+              <ul id="history-list" class="vault-list"></ul>
+            </article>
+          </div>
+        </section>
+
         <section class="panel" id="panel-vault" data-panel="vault" role="tabpanel" aria-labelledby="tab-vault" hidden tabindex="0">
           <div class="panel-grid">
             <article class="card">
               <div class="card-head">
                 <h2>Encrypted local vault</h2>
-                <p>Passwords stay in this browser, locked with AES-256-GCM and your master passphrase. Auto-lock clears decrypted entries from memory.</p>
+                <p>Passwords, contacts, inbox/outbox metadata, and opt-in message history stay in this browser, locked with AES-256-GCM and your master passphrase. Auto-lock clears decrypted data from memory.</p>
               </div>
 
               <form id="vault-locked">
