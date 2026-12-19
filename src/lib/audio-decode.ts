@@ -19,8 +19,7 @@ export async function decodeAudioFile(file: File): Promise<PcmAudio> {
   return decodeWithWebAudio(buffer);
 }
 
-export async function decodeEncodedWav(file: File): Promise<PcmAudio> {
-  const buffer = await file.arrayBuffer();
+function assertEncodedWavBuffer(buffer: ArrayBuffer | Uint8Array): void {
   if (!isWavBuffer(buffer)) {
     throw new Error("Please upload the encoded WAV file. Lossy formats strip the hidden message.");
   }
@@ -28,6 +27,17 @@ export async function decodeEncodedWav(file: File): Promise<PcmAudio> {
   if (bits !== 16) {
     throw new Error("Songseal messages live in 16-bit WAV files. Please upload the original encoded WAV.");
   }
+}
+
+/** Parse Songseal export bytes (16-bit WAV) without a File wrapper. */
+export function decodeEncodedWavBytes(buffer: Uint8Array): PcmAudio {
+  assertEncodedWavBuffer(buffer);
+  return parseWav(buffer);
+}
+
+export async function decodeEncodedWav(file: File): Promise<PcmAudio> {
+  const buffer = await file.arrayBuffer();
+  assertEncodedWavBuffer(buffer);
   return parseWav(buffer);
 }
 

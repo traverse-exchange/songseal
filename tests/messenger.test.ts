@@ -220,7 +220,10 @@ describe("vault backup security (messenger payload)", () => {
       messenger: controller.state,
     });
     await expect(openVault("wrong-pass", blob)).rejects.toThrow(/Could not unlock/);
-    const tampered = { ...blob, ciphertext: bytesToBase64(new Uint8Array([0, 1, 2, 3])) };
+    const tampered = {
+      ...blob,
+      ciphertext: bytesToBase64(new Uint8Array(32).fill(0xaa)),
+    };
     await expect(openVault("right-pass", tampered)).rejects.toThrow(/Could not unlock/);
   }, 30_000);
 });
