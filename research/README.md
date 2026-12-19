@@ -2,6 +2,12 @@
 
 This folder is for **local experiments** — steganalysis probes, capacity benchmarks, and waveform diffs — without checking personal music into the repository.
 
+## Experiment notes
+
+| Date | Note |
+|------|------|
+| 2026-12-19 | [Demo round-trip & Gemini audio inspection](./2026-12-19-demo-roundtrip-and-ai-inspection.md) — independent v2 seal on a 12.8 s demo WAV, measured SNR/LSB metrics, and Gemini blind comparison (with explicit steganalysis limits). |
+
 ## Guidelines
 
 1. **Do not commit copyrighted or private audio.** Use the in-app **Generate Demo Track**, synthetic WAVs from `src/lib/demo.ts`, or your own royalty-free samples kept outside git.

@@ -1,6 +1,6 @@
 # Songseal Audio Privacy Protocol
 
-**Normative specification for format v2** (current encodings) and **legacy format v1** (read-only compatibility).
+**Normative specification for format v3** (current encodings), **format v2** (read-only compatibility), and **legacy format v1** (read-only compatibility).
 
 Independent implementations MUST produce bit-identical LSB embeddings and successful decryption for the golden vectors in [`spec/test-vectors.json`](./spec/test-vectors.json). Security limitations are defined in [`THREAT_MODEL.md`](./THREAT_MODEL.md).
 
@@ -79,12 +79,15 @@ Implementations using WebCrypto import `aesKey` as a raw AES-GCM key.
 
 | Format | ID | Status |
 |--------|-----|--------|
-| **v2** | Inner plaintext byte `0x02` | **Default for all new encodings** |
+| **v3** | Inner plaintext byte `0x03` | **Default for all new encodings** |
+| **v2** | Inner plaintext byte `0x02` | Decrypt-only compatibility |
 | **v1 (legacy)** | Header magic `SS01`, version byte `0x01` | Decrypt-only compatibility |
 
-**Decrypt order:** Attempt **v2** first. If v2 fails with authentication failure, attempt **v1**. Plain `INVALID` from v2 inner metadata is fatal (do not fall back).
+**Decrypt order:** Attempt **v3**, then **v2**, then **v1**. Authentication failure on one format tries the next. Plain `INVALID` from inner metadata (wrong format version byte) is fatal for that decrypt path.
 
-Wrong password on non-Songseal audio: v2 authentication fails; v1 finds no valid header → same user-visible error as wrong password.
+Wrong password on non-Songseal audio: each format’s authentication fails; v1 finds no valid header → same user-visible error as wrong password.
+
+**Resource limits (v3):** Encoders and decoders MUST reject `sampleCount > 158_760_000` (~30 minutes of 44.1 kHz stereo interleaved PCM) with a capacity error before scatter.
 
 ---
 
@@ -256,6 +259,32 @@ Any authentication failure → reject (wrong password, tampering, or recompressi
 
 ---
 
+## 5.9 Format v3 — data layout (current default)
+
+v3 uses the **same wire payload, inner plaintext, and capacity rules as format v2** (§5.1–§5.5). The inner plaintext version byte MUST be `0x03`. Domain-separated labels and scatter algorithms differ:
+
+| Purpose | Label | Key material |
+|---------|--------|----------------|
+| Salt scatter | `songseal.salt.v3` | `sampleCountSeed` |
+| Payload scatter | `songseal.payload.v3` | `stegoKey` (32 bytes) |
+| Padding | `songseal.pad.v3` | `stegoKey` |
+
+**Sample-index selection (v3):** `selectUniqueIndicesKeystream(sampleCount, bitCount, seed, excludedSet)` — SHA-256 counter DRBG (`HashDrbg`) over the full 256-bit `seed` (no 32-bit mulberry fold):
+
+1. `block = SHA256(seed || counter_BE32)` for `counter = 0, 1, …`.
+2. Draw 32-bit big-endian values from each block; reject values `≥ floor(2³² / sampleCount) * sampleCount`; map `value % sampleCount` with rejection on duplicates / excluded indices (same collision handling as legacy v1 / §5.7).
+3. Memory: only a `Set` of chosen indices sized to `bitCount` (plus excluded), never `O(sampleCount)`.
+
+**v3 salt:** `selectUniqueIndicesKeystream(sampleCount, 128, SHA256("songseal.salt.v3" || sampleCountSeed))`
+
+**v3 payload:** `selectUniqueIndicesKeystream(sampleCount, maxPayloadBytes * 8, SHA256("songseal.payload.v3" || stegoKey), excluded=saltSlots)`
+
+Decryption mirrors §5.8 with v3 labels, `parseWireInnerPlaintext(..., 0x03)`, and `assertSampleCountWithinLimits`.
+
+New encoders MUST use v3. Encoders MUST NOT write v2 or v1.
+
+---
+
 ## 6. Legacy format v1 (decrypt compatibility)
 
 New encoders MUST NOT write v1.
@@ -272,11 +301,11 @@ New encoders MUST NOT write v1.
 | 34 | 4 | `ciphertextLength` uint32 LE (encrypted UTF-8 length + 16 tag) |
 | 38 | 4 | CRC32 IEEE of bytes `[0..37]` |
 
-Header LSB positions: `selectUniqueIndices(sampleCount, 336, SHA256("songseal.header.v1"))`.
+Header LSB positions: `selectUniqueIndicesV1(sampleCount, 336, SHA256("songseal.header.v1"))` using the SHA-256 counter DRBG (`HashDrbg`) over the full domain seed (reference: `src/lib/prng.ts`).
 
 ### 6.2 Payload
 
-AES-GCM encrypts **raw UTF-8 message** (no inner meta). Ciphertext bits placed at positions from `SHA256("songseal.payload.v1" || stegoKey)` excluding header indices.
+AES-GCM encrypts **raw UTF-8 message** (no inner meta). Ciphertext bits placed at positions from `selectUniqueIndicesV1(..., SHA256("songseal.payload.v1" || stegoKey))` excluding header indices.
 
 ---
 

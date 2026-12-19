@@ -8,7 +8,8 @@ Songseal is a local-only steganography tool. This policy describes supported rel
 | --- | --- | --- |
 | Latest desktop release (`v*` tag) | Yes | macOS, Windows, Linux installers from [Releases](https://github.com/traverse-exchange/songseal/releases) |
 | `main` branch (web / dev) | Best-effort | Run from source at your own risk between tagged releases |
-| Format v1 encoded WAV | Decrypt only | Legacy encodings; new seals use format v2 |
+| Format v1 encoded WAV | Decrypt only | Legacy encodings; new seals use format v3 |
+| Format v2 encoded WAV | Decrypt only | Prior default; new seals use format v3 |
 
 We do not provide security support for forked builds, unofficial mirrors, or installers built outside the repository’s **Release desktop** workflow.
 

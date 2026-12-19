@@ -12,7 +12,7 @@ Songseal is a browser-only tool that hides password-protected messages in the le
 
 | Threat | Mitigation |
 |--------|------------|
-| Casual inspection of LSBs for a static “Songseal” marker | **Format v2** embeds only a random salt at length-derived positions and password-keyed ciphertext. There is no plaintext `SS01` / magic header in the audio. |
+| Casual inspection of LSBs for a static “Songseal” marker | **Format v3** (and v2) embed only a random salt at length-derived positions and password-keyed ciphertext. There is no plaintext `SS01` / magic header in new encodings. |
 | Confidentiality of the hidden message without the password | AES-256-GCM after PBKDF2-SHA256 (600,000 iterations) with per-message salt and IV. |
 | Integrity of the hidden message payload | GCM authentication tag; wrong password, tampered embedded bits, or truncation fails decryption. |
 | Network disclosure of audio, message, or password | No backend; processing is local. |
@@ -41,13 +41,13 @@ Removing the recognizable static header (format v2) stops **trivial signature de
 
 Calling `buffer.fill(0)` on `Uint8Array` values (vault lock, crypto helpers) is **best-effort hygiene**. It cannot guarantee that every copy of a secret has been erased from the JavaScript engine, browser internals, garbage-collected objects, WASM, WebCrypto handles, or OS memory. Passwords held as JavaScript **strings** are not zeroable at all; locking the vault clears application references but not underlying runtime copies.
 
-## Decrypt behavior (v2)
+## Decrypt behavior (v3 / v2 / v1)
 
-Without the correct password, decryption fails with the same authentication error whether the WAV contains a v2 payload or is an ordinary unencoded song (v2 is attempted first; legacy v1 files still decrypt after v2 failure).
+Without the correct password, decryption fails with the same authentication error whether the WAV contains a v3/v2 payload or is an ordinary unencoded song (v3 is attempted first, then v2, then legacy v1).
 
-## Legacy format v1
+## Legacy formats v1 and v2
 
-Older encodings include a detectable `SS01` header in the LSB stream. Songseal still decrypts them but **new encodings always use v2**.
+v1 encodings include a detectable `SS01` header in the LSB stream. v2 used a 32-bit-folded mulberry32 scatter (weaker index selection). Songseal still decrypts both, but **new encodings always use v3** (HMAC-SHA-256 keystream scatter and explicit sample-count limits).
 
 ## Reporting
 

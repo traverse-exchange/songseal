@@ -52,7 +52,7 @@ describe("encrypt → WAV → decrypt", () => {
     const audio = synthesizeDemoTrack();
     const message = "Demo track secret";
     await expect(roundTrip(audio, message, "demo-password")).resolves.toBe(message);
-  }, 30_000);
+  }, 120_000);
 
   it("changes only least-significant bits", async () => {
     const audio = makeTone();

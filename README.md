@@ -23,7 +23,7 @@ Songseal has no backend. Encryption, steganography, password generation, QR rend
 - AES-256-GCM with a fresh 96-bit IV for every message
 - PBKDF2-SHA256 with 600,000 iterations and a fresh 128-bit salt
 - Separate encryption and steganography keys derived from the password
-- Format **v2** steganography: random salt plus password-keyed ciphertext (no plaintext magic in LSBs); legacy v1 WAVs still decrypt
+- Format **v3** steganography (default): random salt plus password-keyed ciphertext with HMAC keystream scatter; legacy **v2** and **v1** WAVs still decrypt
 - Keyed LSB spread-spectrum embedding across 16-bit PCM samples
 - Vault auto-lock on inactivity (default 5 minutes) and optional lock when the tab is hidden
 - Vault entries stored in IndexedDB, encrypted with AES-256-GCM
@@ -31,9 +31,9 @@ Songseal has no backend. Encryption, steganography, password generation, QR rend
 
 Wrong passwords and tampered or re-compressed audio fail authentication without revealing partial plaintext.
 
-See **[SPECIFICATION.md](./SPECIFICATION.md)** for the formal Songseal Audio Privacy Protocol (format v2, legacy v1, KDF, scatter algorithm, and golden test vectors).
+See **[SPECIFICATION.md](./SPECIFICATION.md)** for the formal Songseal Audio Privacy Protocol (format v3, legacy v2/v1, KDF, scatter algorithms, and golden test vectors).
 
-See **[THREAT_MODEL.md](./THREAT_MODEL.md)** for what Songseal does and does not protect against, including format v2 (no static LSB header in new encodings).
+See **[THREAT_MODEL.md](./THREAT_MODEL.md)** for what Songseal does and does not protect against, including format v3 (no static LSB header in new encodings).
 
 ## Run locally (web)
 
@@ -89,7 +89,7 @@ Push a version tag (for example `v1.0.1`) or run the **Release desktop** workflo
 
 ## Mobile app (iOS & Android)
 
-Songseal ships in the same repository as a **Capacitor** shell around the identical Vite `dist/` bundle. Mobile uses the same TypeScript v2 crypto, steganography, and encrypted vault as web and desktop — no duplicated logic.
+Songseal ships in the same repository as a **Capacitor** shell around the identical Vite `dist/` bundle. Mobile uses the same TypeScript v3 crypto, steganography, and encrypted vault as web and desktop — no duplicated logic.
 
 On native iOS and Android, **Encrypt & Save** writes the lossless WAV to app cache via `@capacitor/filesystem`, then opens the system **Share / Save to Files** sheet (`@capacitor/share`). Desktop still uses Electron’s save dialog; the browser keeps File System Access API or download fallback.
 
