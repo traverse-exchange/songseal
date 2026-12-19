@@ -4,24 +4,25 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { __test_setPutMessengerBlobDelayMs } from "../src/lib/messenger/blob-store";
-import { countMessengerBlobs } from "../src/lib/messenger/blob-store";
+import {
+  __test_setPutMessengerBlobDelayMs,
+  countMessengerBlobs,
+  getMessengerBlob,
+} from "../src/lib/messenger/blob-store";
 import { MessengerController } from "../src/lib/messenger/controller";
 import { defaultMessengerState } from "../src/lib/messenger/defaults";
 import { clearMessengerMemory } from "../src/lib/messenger/memory";
 import type { MessengerState } from "../src/lib/messenger/types";
 import { bindMessengerUi, type MessengerUiDeps } from "../src/lib/messenger-ui";
 import { beginVaultLifecycle } from "../src/lib/vault-lifecycle";
-import { drainVaultWriteQueue } from "../src/lib/vault-persist";
+import { drainVaultWriteQueue, enqueueVaultBlobWrite } from "../src/lib/vault-persist";
 import { sealVaultPayloadShape } from "../src/lib/vault-payload";
 import {
   assertVaultSessionActive,
   bumpVaultLockGeneration,
   currentVaultLockGeneration,
 } from "../src/lib/vault-session";
-import {
-  commitVaultPayloadToDisk,
-} from "../src/lib/vault-session-mutation";
+import * as vaultSessionMutation from "../src/lib/vault-session-mutation";
 import { restoreVaultBackupFromFile } from "../src/lib/vault-unlock-flow";
 import {
   __test_setSaveVaultTxCompleteDelayMs,
@@ -91,7 +92,7 @@ describe("Messenger UI rollback integration", () => {
     bumpVaultActivity: () => {},
     commitVaultToDisk: async () => {
       commitPayload.messenger = controller.state;
-      await commitVaultPayloadToDisk(commitPayload);
+      await vaultSessionMutation.commitVaultPayloadToDisk(commitPayload);
     },
     switchTab: () => {},
     setStatus: () => {},
@@ -249,37 +250,60 @@ describe("Messenger UI rollback integration", () => {
     await saveVaultBlob(
       await sealVault(master, sealVaultPayloadShape([], commitPayload.messenger)),
     );
-    bindMessengerUi(deps());
+    bindMessengerUi({
+      ...deps(),
+      commitVaultToDisk: async () => {
+        commitPayload.messenger = controller.state;
+        const generation = currentVaultLockGeneration();
+        const blob = await sealVault(
+          master,
+          sealVaultPayloadShape(commitPayload.entries, commitPayload.messenger),
+        );
+        __test_setSaveVaultTxCompleteDelayMs(80);
+        const write = enqueueVaultBlobWrite(generation, blob);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        bumpVaultLockGeneration();
+        await write;
+      },
+    });
 
-    __test_setPutMessengerBlobDelayMs(10);
-    __test_setSaveVaultTxCompleteDelayMs(80);
+    __test_setPutMessengerBlobDelayMs(0);
 
     const file = new File([new Uint8Array([9, 9, 9])], "lock-after-commit.wav", {
       type: "audio/wav",
     });
     const input = document.getElementById("inbox-import-file") as HTMLInputElement;
-    const importDone = new Promise<void>((resolve) => {
-      input.addEventListener("change", () => {
-        setTimeout(resolve, 250);
-      }, { once: true });
+    const importFinished = new Promise<void>((resolve) => {
+      input.addEventListener(
+        "change",
+        () => {
+          void drainVaultWriteQueue().then(() => resolve());
+        },
+        { once: true },
+      );
     });
-
     queueMicrotask(() => {
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(file);
       input.files = dataTransfer.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await importFinished;
     vaultUnlocked = false;
-    bumpVaultLockGeneration();
     clearMessengerMemory(controller.state);
 
-    await importDone;
-    await drainVaultWriteQueue();
-
     assertNoMessengerSecrets(controller);
+
+    const vaultBlob = await loadVaultBlob();
+    expect(vaultBlob).not.toBeNull();
+    const opened = await openVault(master, vaultBlob!);
+    expect(opened.messenger.inbox).toHaveLength(1);
+    const persistedInboxId = opened.messenger.inbox[0]?.id;
+    expect(persistedInboxId).toBeTruthy();
+    expect(opened.messenger.inbox[0]?.filename).toBe("lock-after-commit.wav");
     expect(await countMessengerBlobs("inbox")).toBe(1);
+    const attachment = await getMessengerBlob("inbox", persistedInboxId!);
+    expect(attachment).not.toBeNull();
+    expect(attachment!.size).toBe(file.size);
   }, 60_000);
 });

@@ -133,14 +133,28 @@ export class MessengerController {
     }
   }
 
-  async deleteInboxItem(id: string, vaultSession: VaultSessionToken): Promise<void> {
-    assertSession(vaultSession);
+  /** Remove inbox metadata only (reversible until vault commit succeeds). */
+  removeInboxItemMetadata(id: string): boolean {
     if (!this.state.inbox.some((item) => item.id === id)) {
-      return;
+      return false;
     }
+    this.state.inbox = this.state.inbox.filter((item) => item.id !== id);
+    return true;
+  }
+
+  /** Irreversible attachment delete — run only after encrypted vault metadata persisted. */
+  async purgeInboxAttachmentBlob(id: string, vaultSession: VaultSessionToken): Promise<void> {
+    assertSession(vaultSession);
     await deleteMessengerBlob("inbox", id);
     assertSession(vaultSession);
-    this.state.inbox = this.state.inbox.filter((item) => item.id !== id);
+  }
+
+  async deleteInboxItem(id: string, vaultSession: VaultSessionToken): Promise<void> {
+    assertSession(vaultSession);
+    if (!this.removeInboxItemMetadata(id)) {
+      return;
+    }
+    await this.purgeInboxAttachmentBlob(id, vaultSession);
   }
 
   listInbox(): InboxItemMeta[] {
@@ -178,14 +192,28 @@ export class MessengerController {
     }
   }
 
-  async deleteOutboxItem(id: string, vaultSession: VaultSessionToken): Promise<void> {
-    assertSession(vaultSession);
+  /** Remove outbox metadata only (reversible until vault commit succeeds). */
+  removeOutboxItemMetadata(id: string): boolean {
     if (!this.state.outbox.some((item) => item.id === id)) {
-      return;
+      return false;
     }
+    this.state.outbox = this.state.outbox.filter((item) => item.id !== id);
+    return true;
+  }
+
+  /** Irreversible attachment delete — run only after encrypted vault metadata persisted. */
+  async purgeOutboxAttachmentBlob(id: string, vaultSession: VaultSessionToken): Promise<void> {
+    assertSession(vaultSession);
     await deleteMessengerBlob("outbox", id);
     assertSession(vaultSession);
-    this.state.outbox = this.state.outbox.filter((item) => item.id !== id);
+  }
+
+  async deleteOutboxItem(id: string, vaultSession: VaultSessionToken): Promise<void> {
+    assertSession(vaultSession);
+    if (!this.removeOutboxItemMetadata(id)) {
+      return;
+    }
+    await this.purgeOutboxAttachmentBlob(id, vaultSession);
   }
 
   listOutbox(): OutboxItemMeta[] {

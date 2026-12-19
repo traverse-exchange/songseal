@@ -1,9 +1,6 @@
 import { MessengerController } from "./messenger/controller";
 import { cloneMessengerState } from "./messenger/memory";
-import {
-  persistMessengerChange,
-  shouldRevertMemoryAfterMutationFailure,
-} from "./messenger-ui-persist";
+import { persistMessengerChange } from "./messenger-ui-persist";
 import {
   MESSENGER_IDENTITY_DISCLAIMER,
   MESSENGER_STORAGE_DISCLAIMER,
@@ -11,7 +8,7 @@ import {
 } from "./messenger/types";
 import type { SongsealDesktopSave } from "./save-wav";
 import type { TabId } from "./ui-a11y";
-import { currentVaultLockGeneration } from "./vault-session";
+import { VaultPersistNotCommittedError } from "./vault-persist-errors";
 
 export type MessengerUiDeps = {
   controller: MessengerController;
@@ -214,12 +211,21 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         del.addEventListener("click", () => {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
+            const inboxItemId = item.id;
             await persistMessengerChange({
               vaultSession,
-              mutateAndCommit: async ({ registerMemoryRollback }) => {
+              mutateAndCommit: async ({
+                registerMemoryRollback,
+                schedulePostCommitAttachmentPurge,
+              }) => {
                 const snapshot = cloneMessengerState(deps.controller.state);
                 registerMemoryRollback(() => deps.controller.replaceState(snapshot));
-                await deps.controller.deleteInboxItem(item.id, vaultSession);
+                if (!deps.controller.removeInboxItemMetadata(inboxItemId)) {
+                  throw new VaultPersistNotCommittedError("Inbox item no longer exists.");
+                }
+                schedulePostCommitAttachmentPurge(() =>
+                  deps.controller.purgeInboxAttachmentBlob(inboxItemId, vaultSession),
+                );
                 await deps.commitVaultToDisk();
               },
               setStatus: (message, kind) => deps.setStatus("inbox-status", message, kind),
@@ -293,18 +299,22 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         sent.addEventListener("click", () => {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
-            const previous = item.markedSent;
+            const outboxItemId = item.id;
+            const markAsSent = !item.markedSent;
             await persistMessengerChange({
               vaultSession,
               mutateAndCommit: async ({ registerMemoryRollback }) => {
-                registerMemoryRollback(() => {
-                  item.markedSent = previous;
-                });
-                item.markedSent = !previous;
+                const snapshot = cloneMessengerState(deps.controller.state);
+                registerMemoryRollback(() => deps.controller.replaceState(snapshot));
+                const current = deps.controller.state.outbox.find((o) => o.id === outboxItemId);
+                if (!current) {
+                  throw new VaultPersistNotCommittedError("Outbox item no longer exists.");
+                }
+                current.markedSent = markAsSent;
                 await deps.commitVaultToDisk();
               },
               setStatus: (message, kind) => deps.setStatus("outbox-status", message, kind),
-              successMessage: previous ? "Marked as not sent." : "Marked as sent.",
+              successMessage: markAsSent ? "Marked as sent." : "Marked as not sent.",
               onSuccess: () => renderMessengerPanels(deps),
             });
           })();
@@ -317,12 +327,21 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         del.addEventListener("click", () => {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
+            const outboxDeleteId = item.id;
             await persistMessengerChange({
               vaultSession,
-              mutateAndCommit: async ({ registerMemoryRollback }) => {
+              mutateAndCommit: async ({
+                registerMemoryRollback,
+                schedulePostCommitAttachmentPurge,
+              }) => {
                 const snapshot = cloneMessengerState(deps.controller.state);
                 registerMemoryRollback(() => deps.controller.replaceState(snapshot));
-                await deps.controller.deleteOutboxItem(item.id, vaultSession);
+                if (!deps.controller.removeOutboxItemMetadata(outboxDeleteId)) {
+                  throw new VaultPersistNotCommittedError("Outbox item no longer exists.");
+                }
+                schedulePostCommitAttachmentPurge(() =>
+                  deps.controller.purgeOutboxAttachmentBlob(outboxDeleteId, vaultSession),
+                );
                 await deps.commitVaultToDisk();
               },
               setStatus: (message, kind) => deps.setStatus("outbox-status", message, kind),
@@ -482,10 +501,12 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
       try {
         const contactId = $<HTMLSelectElement>("inbox-import-contact")?.value || null;
         const vaultSession = deps.vaultSessionGeneration();
-        let importedId: string | null = null;
-        const outcome = await persistMessengerChange({
+        await persistMessengerChange({
           vaultSession,
-          mutateAndCommit: async ({ registerMemoryRollback }) => {
+          mutateAndCommit: async ({
+            registerMemoryRollback,
+            registerOrphanAttachmentIfReverted,
+          }) => {
             const snapshot = cloneMessengerState(deps.controller.state);
             registerMemoryRollback(() => deps.controller.replaceState(snapshot));
             const meta = await deps.controller.importInboxFile(
@@ -493,7 +514,7 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
               contactId || null,
               vaultSession,
             );
-            importedId = meta.id;
+            registerOrphanAttachmentIfReverted("inbox", meta.id);
             await deps.commitVaultToDisk();
           },
           setStatus: (message, kind) => deps.setStatus("inbox-status", message, kind),
@@ -503,20 +524,6 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
             renderMessengerPanels(deps);
           },
         });
-        if (
-          !outcome.saved &&
-          importedId &&
-          outcome.error &&
-          shouldRevertMemoryAfterMutationFailure(outcome.error) &&
-          vaultSession === deps.vaultSessionGeneration() &&
-          vaultSession === currentVaultLockGeneration()
-        ) {
-          try {
-            await deps.controller.deleteInboxItem(importedId, vaultSession);
-          } catch {
-            /* session ended — do not restore plaintext into a locked vault */
-          }
-        }
       } catch (error) {
         deps.setStatus(
           "inbox-status",
@@ -592,14 +599,14 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
   $<HTMLInputElement>("history-opt-in")?.addEventListener("change", (event) => {
     const enabled = (event.target as HTMLInputElement).checked;
     const vaultSession = deps.vaultSessionGeneration();
-    const previous = deps.controller.state.settings.saveMessageHistory;
     const checkbox = event.target as HTMLInputElement;
     void persistMessengerChange({
       vaultSession,
       mutateAndCommit: async ({ registerMemoryRollback }) => {
+        const snapshot = cloneMessengerState(deps.controller.state);
         registerMemoryRollback(() => {
-          deps.controller.setHistoryOptIn(previous);
-          checkbox.checked = previous;
+          deps.controller.replaceState(snapshot);
+          checkbox.checked = snapshot.settings.saveMessageHistory;
         });
         deps.controller.setHistoryOptIn(enabled);
         await deps.commitVaultToDisk();
