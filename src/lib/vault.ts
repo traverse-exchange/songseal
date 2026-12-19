@@ -114,8 +114,15 @@ export async function openVault(
 /** @internal Simulated IndexedDB open latency for regression tests. */
 let openVaultDbDelayMs = 0;
 
+/** @internal Delay between `put` and transaction `complete` for lifecycle regression tests. */
+let saveVaultTxCompleteDelayMs = 0;
+
 export function __test_setOpenVaultDbDelayMs(ms: number): void {
   openVaultDbDelayMs = ms;
+}
+
+export function __test_setSaveVaultTxCompleteDelayMs(ms: number): void {
+  saveVaultTxCompleteDelayMs = ms;
 }
 
 function assertVaultWriteGeneration(expectedGeneration: number): void {
@@ -183,7 +190,24 @@ export async function saveVaultBlob(
       reject(error);
       return;
     }
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => {
+      const finish = (): void => {
+        if (generation !== undefined) {
+          try {
+            assertVaultWriteGeneration(generation);
+          } catch (error) {
+            reject(error);
+            return;
+          }
+        }
+        resolve();
+      };
+      if (saveVaultTxCompleteDelayMs > 0) {
+        setTimeout(finish, saveVaultTxCompleteDelayMs);
+        return;
+      }
+      finish();
+    };
     tx.onerror = () => reject(tx.error ?? new Error("Could not save the vault."));
   });
 }
