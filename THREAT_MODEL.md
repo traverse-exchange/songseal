@@ -28,7 +28,18 @@ Songseal is a browser-only tool that hides password-protected messages in the le
 | Authentication of the **musical recording** as a whole | Only embedded ciphertext is authenticated. Editing non-embedded samples (upper PCM bits) is not detected. |
 | Lossy re-compression or format conversion | Destroys LSB payload. |
 | Long-term secrecy if the password is recorded or leaked | Cryptography cannot fix credential compromise. |
-| Memory remanence on the device | JavaScript cannot guarantee OS-level wiping of strings; vault auto-lock clears references and zeros `Uint8Array` buffers where used. |
+| Memory remanence on the device | See **Honesty caveats** below; vault auto-lock clears references and zeros `Uint8Array` buffers where used. |
+| Specialized steganalysis | See **Honesty caveats** below; format v2 removes trivial magic-byte detection only. |
+
+## Honesty caveats
+
+### Steganography is not provably undetectable
+
+Removing the recognizable static header (format v2) stops **trivial signature detection**—for example, grepping LSBs for a fixed magic string. It does **not** prove or guarantee **statistical undetectability**. An adversary with a matching original file can still diff WAVs and see LSB changes; specialized steganalysis may also flag unnatural LSB patterns. Songseal’s goal is indistinguishability from casual inspection and absence of a public format marker, not resistance to a skilled steganalyst with side information.
+
+### Memory wiping is best-effort in the browser
+
+Calling `buffer.fill(0)` on `Uint8Array` values (vault lock, crypto helpers) is **best-effort hygiene**. It cannot guarantee that every copy of a secret has been erased from the JavaScript engine, browser internals, garbage-collected objects, WASM, WebCrypto handles, or OS memory. Passwords held as JavaScript **strings** are not zeroable at all; locking the vault clears application references but not underlying runtime copies.
 
 ## Decrypt behavior (v2)
 
