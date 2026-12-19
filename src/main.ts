@@ -12,6 +12,7 @@ import {
   type PassphraseOptions,
   type PasswordOptions,
 } from "./lib/password";
+import { saveWavBlob } from "./lib/save-wav";
 import {
   embedMessage,
   extractMessage,
@@ -235,38 +236,10 @@ async function handleEncryptFile(file: File): Promise<void> {
 }
 
 async function saveWavFile(blob: Blob, suggestedName: string): Promise<void> {
-  const picker = (
-    window as Window & {
-      showSaveFilePicker?: (options: {
-        suggestedName?: string;
-        types?: { description: string; accept: Record<string, string[]> }[];
-      }) => Promise<FileSystemFileHandle>;
-    }
-  ).showSaveFilePicker;
-
-  if (picker) {
-    try {
-      const handle = await picker({
-        suggestedName,
-        types: [{ description: "WAV audio", accept: { "audio/wav": [".wav"] } }],
-      });
-      const writable = await handle.createWritable();
-      await writable.write(blob);
-      await writable.close();
-      return;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw error;
-      }
-    }
+  const result = await saveWavBlob(blob, suggestedName, window.songsealDesktop);
+  if (result === "cancelled") {
+    throw new DOMException("The user aborted a request.", "AbortError");
   }
-
-  const link = document.createElement("a");
-  const url = URL.createObjectURL(blob);
-  link.href = url;
-  link.download = suggestedName;
-  link.click();
-  URL.revokeObjectURL(url);
 }
 
 async function encryptAndSave(): Promise<void> {

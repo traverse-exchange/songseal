@@ -33,7 +33,7 @@ Wrong passwords and tampered or re-compressed audio fail authentication without 
 
 See **[THREAT_MODEL.md](./THREAT_MODEL.md)** for what Songseal does and does not protect against, including format v2 (no static LSB header in new encodings).
 
-## Run locally
+## Run locally (web)
 
 ```bash
 npm install
@@ -48,6 +48,42 @@ To make a production build:
 ```bash
 npm run build
 ```
+
+## Desktop app (Electron)
+
+Songseal ships as a **double-clickable, strictly offline** desktop app for **macOS, Windows, and Linux**. The Electron shell uses `contextIsolation`, `sandbox`, and no `nodeIntegration`, blocks external network traffic, and exposes a small preload bridge so **Encrypt & Save** opens the native save dialog.
+
+### Run the desktop app in development
+
+Builds the Electron main/preload bundle, starts Vite, and opens the desktop window against `http://127.0.0.1:43123`:
+
+```bash
+npm run desktop:dev
+```
+
+### Build installers locally
+
+Generate icons (from `public/favicon.svg`), build the web bundle + Electron shell, then package with `electron-builder`:
+
+```bash
+npm run icons
+npm run desktop:dist          # current OS
+npm run desktop:dist:mac      # .dmg + .zip (arm64 & x64)
+npm run desktop:dist:win      # NSIS .exe + portable .exe
+npm run desktop:dist:linux    # .AppImage + .deb
+```
+
+Artifacts land in `release/`. `dist-electron/` holds compiled main/preload sources and is gitignored.
+
+### Download pre-built installers
+
+Push a version tag (for example `v1.0.1`) or run the **Release desktop** workflow manually. GitHub Actions builds on macOS, Windows, and Linux, uploads artifacts, and attaches them to the GitHub Release for that tag.
+
+| Platform | Outputs |
+| --- | --- |
+| macOS | `.dmg`, `.zip` (Apple Silicon + Intel) |
+| Windows | NSIS installer (`.exe`), portable `.exe` |
+| Linux | `.AppImage`, `.deb` |
 
 ## Word list
 
