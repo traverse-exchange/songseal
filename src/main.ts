@@ -31,6 +31,7 @@ import {
   clonePcm,
   durationSeconds,
   encodeWav,
+  yieldToUi,
   type PcmAudio,
 } from "./lib/wav";
 
@@ -47,6 +48,8 @@ const panels = Array.from(document.querySelectorAll<HTMLElement>(".panel"));
 
 let originalAudio: PcmAudio | null = null;
 let encodedAudio: PcmAudio | null = null;
+let originalBlob: Blob | null = null;
+let encodedBlob: Blob | null = null;
 let originalUrl: string | null = null;
 let encodedUrl: string | null = null;
 let playingEncoded = false;
@@ -94,7 +97,7 @@ function pcmToWavBlob(audio: PcmAudio): Blob {
   const bytes = encodeWav(audio);
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  return new Blob([copy], { type: "audio/wav" });
+  return new Blob([copy.buffer], { type: "audio/wav" });
 }
 
 function drawWaveform(original: PcmAudio | null, encoded: PcmAudio | null): void {
@@ -110,6 +113,7 @@ function drawWaveform(original: PcmAudio | null, encoded: PcmAudio | null): void
   const draw = (audio: PcmAudio, color: string, alpha: number) => {
     const samples = audio.samples;
     const step = Math.max(1, Math.floor(samples.length / width));
+    const stride = Math.max(1, Math.floor(step / 192));
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
     ctx.beginPath();
@@ -117,7 +121,7 @@ function drawWaveform(original: PcmAudio | null, encoded: PcmAudio | null): void
       let min = 1;
       let max = -1;
       const start = x * step;
-      for (let i = 0; i < step && start + i < samples.length; i++) {
+      for (let i = 0; i < step && start + i < samples.length; i += stride) {
         const value = samples[start + i]! / 32768;
         if (value < min) min = value;
         if (value > max) max = value;
@@ -161,12 +165,20 @@ function stopPlayback(): void {
   $("play-toggle").textContent = "Play";
 }
 
-function refreshPlayers(): void {
+async function refreshPlayers(rebuild: "all" | "encoded" | "none" = "all"): Promise<void> {
   stopPlayback();
-  revokeUrl(originalUrl);
-  revokeUrl(encodedUrl);
-  originalUrl = originalAudio ? URL.createObjectURL(pcmToWavBlob(originalAudio)) : null;
-  encodedUrl = encodedAudio ? URL.createObjectURL(pcmToWavBlob(encodedAudio)) : null;
+  if (rebuild === "all") {
+    revokeUrl(originalUrl);
+    originalBlob = originalAudio ? pcmToWavBlob(originalAudio) : null;
+    originalUrl = originalBlob ? URL.createObjectURL(originalBlob) : null;
+    await yieldToUi();
+  }
+  if (rebuild === "all" || rebuild === "encoded") {
+    revokeUrl(encodedUrl);
+    encodedBlob = encodedAudio ? pcmToWavBlob(encodedAudio) : null;
+    encodedUrl = encodedBlob ? URL.createObjectURL(encodedBlob) : null;
+    await yieldToUi();
+  }
   const player = $<HTMLAudioElement>("audio-player");
   player.src = (playingEncoded ? encodedUrl : originalUrl) ?? "";
   $<HTMLButtonElement>("play-toggle").disabled = !originalAudio;
@@ -179,15 +191,17 @@ function refreshPlayers(): void {
 
 async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
   originalAudio = clonePcm(audio);
+  await yieldToUi();
   encodedAudio = null;
+  encodedBlob = null;
   playingEncoded = false;
   $("play-original").classList.add("is-active");
   $("play-encoded").classList.remove("is-active");
   $("encrypt-file-meta").textContent =
     `${label} · ${formatDuration(durationSeconds(audio))} · ${audio.channels} ch · ${audio.sampleRate} Hz`;
-  refreshPlayers();
+  setStatus("encrypt-status", "Preparing playback and waveform…");
+  await refreshPlayers("all");
   updateCapacity();
-  setStatus("encrypt-status", "");
 }
 
 async function handleEncryptFile(file: File): Promise<void> {
@@ -266,9 +280,12 @@ async function encryptAndSave(): Promise<void> {
       channels: originalAudio.channels,
       samples: encodedSamples,
     };
-    refreshPlayers();
-    const blob = pcmToWavBlob(encodedAudio);
-    await saveWavFile(blob, "songseal-encoded.wav");
+    setStatus("encrypt-status", "Writing the encoded WAV…");
+    await refreshPlayers("encoded");
+    if (!encodedBlob) {
+      throw new Error("Could not write the encoded WAV.");
+    }
+    await saveWavFile(encodedBlob, "songseal-encoded.wav");
     setStatus(
       "encrypt-status",
       "Encrypted WAV saved. Keep it lossless, and share the password off-network.",
@@ -720,14 +737,14 @@ function bindUi(): void {
     playingEncoded = false;
     $("play-original").classList.add("is-active");
     $("play-encoded").classList.remove("is-active");
-    refreshPlayers();
+    void refreshPlayers("none");
   });
   $("play-encoded").addEventListener("click", () => {
     if (!encodedAudio) return;
     playingEncoded = true;
     $("play-encoded").classList.add("is-active");
     $("play-original").classList.remove("is-active");
-    refreshPlayers();
+    void refreshPlayers("none");
   });
   $("play-toggle").addEventListener("click", () => {
     const player = $<HTMLAudioElement>("audio-player");

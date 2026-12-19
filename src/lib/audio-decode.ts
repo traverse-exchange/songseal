@@ -1,4 +1,11 @@
-import { floatToInt16, isWavBuffer, parseWav, wavBitsPerSample, type PcmAudio } from "./wav";
+import {
+  floatToInt16,
+  isWavBuffer,
+  parseWav,
+  wavBitsPerSample,
+  yieldToUi,
+  type PcmAudio,
+} from "./wav";
 
 export async function decodeAudioFile(file: File): Promise<PcmAudio> {
   const buffer = await file.arrayBuffer();
@@ -34,9 +41,13 @@ async function decodeWithWebAudio(buffer: ArrayBuffer): Promise<PcmAudio> {
     const channelData = Array.from({ length: channels }, (_, index) =>
       decoded.getChannelData(index),
     );
+    const chunk = 65536;
     for (let frame = 0; frame < frameCount; frame++) {
       for (let channel = 0; channel < channels; channel++) {
         samples[frame * channels + channel] = floatToInt16(channelData[channel]![frame]!);
+      }
+      if (frame > 0 && frame % chunk === 0) {
+        await yieldToUi();
       }
     }
     return {

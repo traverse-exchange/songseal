@@ -31,6 +31,20 @@ export function floatToInt16(sample: number): number {
   return clampInt16(Math.round(clipped * 32767));
 }
 
+export function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+function isLittleEndian(): boolean {
+  const buffer = new ArrayBuffer(2);
+  new DataView(buffer).setUint16(0, 0x00ff, true);
+  return new Uint8Array(buffer)[0] === 0xff;
+}
+
+const LITTLE_ENDIAN = isLittleEndian();
+
 export function durationSeconds(audio: PcmAudio): number {
   if (audio.sampleRate <= 0 || audio.channels <= 0) return 0;
   return audio.samples.length / audio.channels / audio.sampleRate;
@@ -66,10 +80,17 @@ export function encodeWav(audio: PcmAudio): Uint8Array {
   writeString(36, "data");
   view.setUint32(40, dataSize, true);
 
-  let offset = 44;
-  for (let i = 0; i < samples.length; i++) {
-    view.setInt16(offset, samples[i]!, true);
-    offset += 2;
+  if (LITTLE_ENDIAN) {
+    bytes.set(
+      new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength),
+      44,
+    );
+  } else {
+    let offset = 44;
+    for (let i = 0; i < samples.length; i++) {
+      view.setInt16(offset, samples[i]!, true);
+      offset += 2;
+    }
   }
   return bytes;
 }
@@ -121,6 +142,21 @@ function decodePcmSamples(
 
   const frameCount = Math.floor(dataSize / frameSize);
   const samples = new Int16Array(frameCount * channels);
+
+  if (
+    LITTLE_ENDIAN &&
+    audioFormat === 1 &&
+    bitsPerSample === 16 &&
+    dataOffset % 2 === 0
+  ) {
+    const available = Math.min(samples.length, Math.floor(dataSize / 2));
+    const byteOffset = bytes.byteOffset + dataOffset;
+    if (byteOffset + available * 2 <= bytes.buffer.byteLength) {
+      samples.set(new Int16Array(bytes.buffer, byteOffset, available));
+      return samples;
+    }
+  }
+
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
   for (let frame = 0; frame < frameCount; frame++) {
