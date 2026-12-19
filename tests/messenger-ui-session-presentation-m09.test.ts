@@ -10,7 +10,7 @@ import { putMessengerBlob } from "../src/lib/messenger/blob-store";
 import { MessengerController } from "../src/lib/messenger/controller";
 import { defaultMessengerState } from "../src/lib/messenger/defaults";
 import { clearMessengerMemory } from "../src/lib/messenger/memory";
-import { bindMessengerUi, type MessengerUiDeps } from "../src/lib/messenger-ui";
+import { bindMessengerUi, clearMessengerUiOnLock, type MessengerUiDeps } from "../src/lib/messenger-ui";
 import { persistMessengerChange } from "../src/lib/messenger-ui-persist";
 import { drainVaultWriteQueue, enqueueVaultBlobWrite } from "../src/lib/vault-persist";
 import { sealVaultPayloadShape } from "../src/lib/vault-payload";
@@ -25,6 +25,8 @@ import {
 import {
   __test_setOnVaultBlobPut,
   __test_setSaveVaultTxCompleteDelayMs,
+  loadVaultBlob,
+  openVault,
   saveVaultBlob,
   sealVault,
 } from "../src/lib/vault";
@@ -204,6 +206,7 @@ describe("SS-M09-06 post-commit presentation guards", () => {
       messenger: controller.state,
     };
     await saveVaultBlob(await sealVault(masterPass, sealVaultPayloadShape([], controller.state)));
+    const vaultCiphertextBeforeDecrypt = (await loadVaultBlob())!.ciphertext;
 
     document.body.innerHTML = `
       <input id="inbox-active-item-id" />
@@ -222,6 +225,7 @@ describe("SS-M09-06 post-commit presentation guards", () => {
 
     const writeEnqueued = deferredBarrier();
     const vaultPutReached = deferredBarrier();
+    const decryptHandlerTerminal = deferredBarrier();
 
     const deps = (): MessengerUiDeps => ({
       controller,
@@ -243,7 +247,11 @@ describe("SS-M09-06 post-commit presentation guards", () => {
         await write;
       },
       switchTab: () => {},
-      setStatus: () => {},
+      setStatus: (id) => {
+        if (id === "inbox-status") {
+          decryptHandlerTerminal.resolve();
+        }
+      },
       formatBytes: (n) => `${n} B`,
       getDesktopBridge: () => undefined,
       fillEncryptPassword: () => {},
@@ -260,7 +268,6 @@ describe("SS-M09-06 post-commit presentation guards", () => {
     activeId.value = inboxId;
     passInput.value = fixture!.password;
 
-    const decryptDone = drainVaultWriteQueue();
     document.getElementById("inbox-decrypt-run")?.dispatchEvent(
       new Event("click", { bubbles: true }),
     );
@@ -269,7 +276,11 @@ describe("SS-M09-06 post-commit presentation guards", () => {
     await vaultPutReached.promise;
     vaultUnlocked = false;
     bumpVaultLockGeneration();
-    await decryptDone;
+    clearMessengerMemory(controller.state);
+    clearMessengerUiOnLock();
+
+    await decryptHandlerTerminal.promise;
+    await drainVaultWriteQueue();
 
     const messageEl = document.getElementById("inbox-decrypt-message");
     const resultEl = document.getElementById("inbox-decrypt-result");
@@ -277,5 +288,13 @@ describe("SS-M09-06 post-commit presentation guards", () => {
     expect(messageEl?.textContent).not.toContain(fixture!.message);
     expect(resultEl?.classList.contains("hidden")).toBe(true);
     expect(document.body.textContent).not.toContain(fixture!.message);
+
+    const vaultBlob = await loadVaultBlob();
+    expect(vaultBlob).not.toBeNull();
+    expect(vaultBlob!.ciphertext).not.toBe(vaultCiphertextBeforeDecrypt);
+    const reopened = await openVault(masterPass, vaultBlob!);
+    expect(reopened.messenger.inbox).toHaveLength(1);
+    expect(reopened.messenger.inbox[0]?.id).toBe(inboxId);
+    expect(reopened.messenger.inbox[0]?.status).toBe("opened");
   }, 60_000);
 });
