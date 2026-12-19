@@ -1,5 +1,9 @@
 # Songseal
 
+<p align="center">
+  <img src="./branding/master/songseal-mark.svg" width="120" height="120" alt="Songseal logo — vinyl record with seal mark and SS label" />
+</p>
+
 Songseal is a fully local web app for hiding authenticated, encrypted messages inside music files.
 
 Everything runs in the browser. Audio, messages, and passwords never leave the device.

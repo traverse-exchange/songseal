@@ -12,7 +12,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 43123",
     "test": "vitest run",
     "fixtures:historical": "node scripts/generate-historical-fixtures.mjs",
-    "icons": "node scripts/generate-icons.mjs && node scripts/generate-mobile-icons.mjs",
+    "icons": "node branding/scripts/generate-assets.mjs",
     "build:electron": "node scripts/build-electron.mjs",
     "desktop:dev": "npm run build:electron && concurrently -k \"npm:dev\" \"wait-on http://127.0.0.1:43123 && electron .\"",
     "desktop:build": "npm run build && npm run build:electron",
@@ -63,6 +63,13 @@
       "dist/**/*",
       "dist-electron/**/*",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/tray",
+        "to": "tray",
+        "filter": ["**/*"]
+      }
     ],
     "mac": {
       "category": "public.app-category.utilities",
