@@ -11,6 +11,7 @@
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   </head>
   <body>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
     <div class="app-shell">
       <header class="topbar">
         <div class="brand">
@@ -22,9 +23,20 @@
             <h1>Songseal</h1>
           </div>
         </div>
-        <div class="badge" title="No audio, message, or password ever leaves this device">
-          <span class="badge-dot"></span>
-          100% Local &amp; Offline Processing — Nothing leaves your device
+        <div class="topbar-actions">
+          <div class="badge" title="No audio, message, or password ever leaves this device">
+            <span class="badge-dot" aria-hidden="true"></span>
+            100% Local &amp; Offline Processing — Nothing leaves your device
+          </div>
+          <button
+            class="btn icon help-toggle"
+            id="first-run-help"
+            type="button"
+            aria-label="Show getting started guide"
+            title="Getting started"
+          >
+            ?
+          </button>
         </div>
       </header>
 
@@ -33,15 +45,27 @@
         The other person needs the file and the password — nothing is uploaded, streamed, or stored on a server.
       </p>
 
-      <nav class="tabs" aria-label="Songseal sections">
-        <button class="tab is-active" data-tab="encrypt" type="button">Encrypt</button>
-        <button class="tab" data-tab="decrypt" type="button">Decrypt</button>
-        <button class="tab" data-tab="vault" type="button">Password Vault</button>
-        <button class="tab" data-tab="passwords" type="button">Password Creator</button>
+      <nav class="tabs" aria-label="Songseal sections" role="tablist">
+        <button class="tab is-active" id="tab-encrypt" role="tab" data-tab="encrypt" type="button" aria-selected="true" aria-controls="panel-encrypt" tabindex="0">Encrypt</button>
+        <button class="tab" id="tab-decrypt" role="tab" data-tab="decrypt" type="button" aria-selected="false" aria-controls="panel-decrypt" tabindex="-1">Decrypt</button>
+        <button class="tab" id="tab-vault" role="tab" data-tab="vault" type="button" aria-selected="false" aria-controls="panel-vault" tabindex="-1">Password Vault</button>
+        <button class="tab" id="tab-passwords" role="tab" data-tab="passwords" type="button" aria-selected="false" aria-controls="panel-passwords" tabindex="-1">Password Creator</button>
       </nav>
 
-      <main>
-        <section class="panel is-active" id="panel-encrypt" data-panel="encrypt">
+      <main id="main-content">
+        <aside class="first-run-card" id="first-run-card" aria-labelledby="first-run-title">
+          <div class="first-run-head">
+            <h2 id="first-run-title">New here? Three quick steps</h2>
+            <button class="btn ghost" id="first-run-dismiss" type="button">Dismiss</button>
+          </div>
+          <ol class="first-run-steps">
+            <li><strong>Seal a song</strong> — Load audio (or generate a demo), add your message, and save the encoded WAV.</li>
+            <li><strong>Share the password offline</strong> — In person or via a printed pass card, never over email or chat.</li>
+            <li><strong>Unseal locally</strong> — Open the WAV on Decrypt and enter the password; nothing is uploaded.</li>
+          </ol>
+        </aside>
+
+        <section class="panel is-active" id="panel-encrypt" data-panel="encrypt" role="tabpanel" aria-labelledby="tab-encrypt" tabindex="0">
           <div class="panel-grid">
             <article class="card">
               <div class="card-head">
@@ -87,7 +111,7 @@
               </div>
 
               <button class="btn primary wide" id="encrypt-save" type="button">Encrypt &amp; Save</button>
-              <p class="status" id="encrypt-status" role="status"></p>
+              <p class="status" id="encrypt-status" aria-live="polite"></p>
               <div class="notice subtle">
                 <strong>What cryptography covers.</strong>
                 AES-256-GCM authenticates and seals the <em>hidden message payload</em> only.
@@ -107,8 +131,8 @@
               </div>
               <canvas id="waveform" width="720" height="160" aria-label="Waveform visualization"></canvas>
               <div class="player-controls">
-                <button class="btn primary" id="play-toggle" type="button" disabled>Play</button>
-                <audio id="audio-player" preload="auto"></audio>
+                <button class="btn primary" id="play-toggle" type="button" disabled aria-label="Play or pause audio">Play</button>
+                <audio id="audio-player" preload="auto" aria-label="Song preview"></audio>
                 <p class="hint" id="player-hint">Load a song to preview it here.</p>
               </div>
               <div class="notice">
@@ -119,7 +143,7 @@
           </div>
         </section>
 
-        <section class="panel" id="panel-decrypt" data-panel="decrypt">
+        <section class="panel" id="panel-decrypt" data-panel="decrypt" role="tabpanel" aria-labelledby="tab-decrypt" hidden tabindex="0">
           <article class="card narrow">
             <div class="card-head">
               <h2>Reveal a message</h2>
@@ -148,7 +172,7 @@
             </label>
 
             <button class="btn primary wide" id="decrypt-run" type="button">Decrypt</button>
-            <p class="status" id="decrypt-status" role="status"></p>
+            <p class="status" id="decrypt-status" aria-live="polite"></p>
 
             <div class="notice subtle">
               <strong>Integrity scope.</strong>
@@ -158,14 +182,14 @@
             <div class="result hidden" id="decrypt-result">
               <div class="result-head">
                 <h3>Decrypted message</h3>
-                <button class="btn ghost" id="copy-message" type="button">Copy</button>
+                <button class="btn ghost" id="copy-message" type="button" aria-label="Copy decrypted message">Copy</button>
               </div>
               <pre id="decrypt-message"></pre>
             </div>
           </article>
         </section>
 
-        <section class="panel" id="panel-vault" data-panel="vault">
+        <section class="panel" id="panel-vault" data-panel="vault" role="tabpanel" aria-labelledby="tab-vault" hidden tabindex="0">
           <div class="panel-grid">
             <article class="card">
               <div class="card-head">
@@ -226,7 +250,8 @@
                   <button class="btn primary" type="submit">Save entry</button>
                 </form>
               </div>
-              <p class="status" id="vault-status" role="status"></p>
+              <p class="status" id="vault-status" aria-live="polite"></p>
+              <p class="vault-lock-announce sr-only" id="vault-lock-announce" aria-live="assertive" role="alert"></p>
             </article>
 
             <article class="card">
@@ -240,7 +265,7 @@
           </div>
         </section>
 
-        <section class="panel" id="panel-passwords" data-panel="passwords">
+        <section class="panel" id="panel-passwords" data-panel="passwords" role="tabpanel" aria-labelledby="tab-passwords" hidden tabindex="0">
           <div class="panel-grid">
             <article class="card">
               <div class="card-head">
@@ -285,7 +310,7 @@
               <button class="btn primary" id="generate-secret" type="button">Generate</button>
               <div class="generated-box">
                 <code id="generated-secret">Click Generate to create a secret.</code>
-                <button class="btn ghost" id="copy-secret" type="button">Copy</button>
+                <button class="btn ghost" id="copy-secret" type="button" aria-label="Copy generated secret">Copy</button>
               </div>
               <div class="strength">
                 <div class="strength-bar" data-score="0"><span id="strength-fill"></span></div>
@@ -317,7 +342,7 @@
       </main>
 
       <footer class="footer">
-        <p>AES-256-GCM · PBKDF2-SHA256 · keyed LSB spread-spectrum · no network requests for audio, messages, or passwords.</p>
+        <p>AES-256-GCM · PBKDF2-SHA256 · keyed LSB spread-spectrum · no network requests for audio, messages, or passwords. <a href="SECURITY.md">Security</a> · <a href="THREAT_MODEL.md">Threat model</a></p>
       </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>

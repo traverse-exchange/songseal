@@ -37,7 +37,8 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2",
-    "wait-on": "^8.0.2"
+    "wait-on": "^8.0.2",
+    "yaml": "^2.8.2"
   },
   "build": {
     "appId": "app.songseal.desktop",

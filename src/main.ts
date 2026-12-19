@@ -38,6 +38,14 @@ import {
   writeVaultLockTimeoutMs,
   type VaultLockTimeoutMs,
 } from "./lib/vault-lock";
+import { mountFirstRunGuide } from "./lib/onboarding-ui";
+import {
+  applyStatusA11y,
+  handleTabListKeydown,
+  syncPasswordToggleButton,
+  updateTabListA11y,
+  type TabId,
+} from "./lib/ui-a11y";
 import {
   clonePcm,
   durationSeconds,
@@ -46,8 +54,6 @@ import {
   type PcmAudio,
 } from "./lib/wav";
 
-type TabId = "encrypt" | "decrypt" | "vault" | "passwords";
-
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
   if (!el) throw new Error(`Missing element #${id}`);
@@ -55,7 +61,6 @@ const $ = <T extends HTMLElement>(id: string): T => {
 };
 
 const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab"));
-const panels = Array.from(document.querySelectorAll<HTMLElement>(".panel"));
 
 let originalAudio: PcmAudio | null = null;
 let encodedAudio: PcmAudio | null = null;
@@ -75,12 +80,14 @@ const vaultLockTimer = new InactivityLockTimer(readVaultLockTimeoutMs(), () => {
 });
 let generatedSecret = "";
 let creatorMode: "password" | "passphrase" = "password";
+let activeTab: TabId = "encrypt";
 
 function setStatus(id: string, message: string, kind: "ok" | "error" | "" = ""): void {
   const el = $(id);
   el.textContent = message;
   el.classList.remove("ok", "error");
   if (kind) el.classList.add(kind);
+  applyStatusA11y(el, kind);
 }
 
 function formatBytes(bytes: number): string {
@@ -97,12 +104,11 @@ function formatDuration(seconds: number): string {
 }
 
 function switchTab(tab: TabId): void {
+  activeTab = tab;
   tabs.forEach((button) => {
     button.classList.toggle("is-active", button.dataset.tab === tab);
   });
-  panels.forEach((panel) => {
-    panel.classList.toggle("is-active", panel.dataset.panel === tab);
-  });
+  updateTabListA11y(tab);
 }
 
 function revokeUrl(url: string | null): void {
@@ -616,10 +622,12 @@ function lockVault(fromAutoLock = false): void {
   $<HTMLInputElement>("vault-master").value = "";
   fillVaultSelects();
   renderVaultList();
-  setStatus(
-    "vault-status",
-    fromAutoLock ? "Vault locked after inactivity." : "Vault locked.",
-  );
+  const lockMessage = fromAutoLock ? "Vault locked after inactivity." : "Vault locked.";
+  setStatus("vault-status", lockMessage);
+  if (fromAutoLock) {
+    const announce = document.getElementById("vault-lock-announce");
+    if (announce) announce.textContent = lockMessage;
+  }
 }
 
 async function deleteVaultEntry(id: string): Promise<void> {
@@ -686,7 +694,7 @@ function togglePassword(inputId: string, buttonId: string): void {
   const button = $<HTMLButtonElement>(buttonId);
   const hidden = input.type === "password";
   input.type = hidden ? "text" : "password";
-  button.textContent = hidden ? "Hide" : "Show";
+  syncPasswordToggleButton(input, button);
 }
 
 async function copyText(text: string, statusId?: string): Promise<void> {
@@ -695,9 +703,23 @@ async function copyText(text: string, statusId?: string): Promise<void> {
 }
 
 function bindUi(): void {
+  const tablist = document.querySelector('[role="tablist"]');
+  tablist?.addEventListener("keydown", (event) => {
+    handleTabListKeydown(event as KeyboardEvent, activeTab, switchTab);
+  });
+
   tabs.forEach((button) => {
     button.addEventListener("click", () => switchTab(button.dataset.tab as TabId));
   });
+
+  syncPasswordToggleButton(
+    $<HTMLInputElement>("encrypt-password"),
+    $<HTMLButtonElement>("toggle-encrypt-password"),
+  );
+  syncPasswordToggleButton(
+    $<HTMLInputElement>("decrypt-password"),
+    $<HTMLButtonElement>("toggle-decrypt-password"),
+  );
 
   bindDropzone("encrypt-drop", "encrypt-file", (file) => {
     void handleEncryptFile(file);
@@ -776,18 +798,23 @@ function bindUi(): void {
     $("play-original").classList.remove("is-active");
     void refreshPlayers("none");
   });
-  $("play-toggle").addEventListener("click", () => {
+  const playToggle = $<HTMLButtonElement>("play-toggle");
+  const syncPlayToggle = (playing: boolean) => {
+    playToggle.textContent = playing ? "Pause" : "Play";
+    playToggle.setAttribute("aria-label", playing ? "Pause audio" : "Play audio");
+  };
+  playToggle.addEventListener("click", () => {
     const player = $<HTMLAudioElement>("audio-player");
     if (player.paused) {
       void player.play();
-      $("play-toggle").textContent = "Pause";
+      syncPlayToggle(true);
     } else {
       player.pause();
-      $("play-toggle").textContent = "Play";
+      syncPlayToggle(false);
     }
   });
   $<HTMLAudioElement>("audio-player").addEventListener("ended", () => {
-    $("play-toggle").textContent = "Play";
+    syncPlayToggle(false);
   });
 
   $("copy-message").addEventListener("click", () => {
@@ -915,6 +942,8 @@ function bindUi(): void {
 
 async function init(): Promise<void> {
   bindUi();
+  mountFirstRunGuide();
+  updateTabListA11y(activeTab);
   drawWaveform(null, null);
   fillVaultSelects();
   renderVaultList();

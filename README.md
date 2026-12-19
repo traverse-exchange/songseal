@@ -85,6 +85,22 @@ Push a version tag (for example `v1.0.1`) or run the **Release desktop** workflo
 | Windows | NSIS installer (`.exe`), portable `.exe` |
 | Linux | `.AppImage`, `.deb` |
 
+## Verifying releases
+
+Tagged desktop releases include `SHA256SUMS.txt`, a CycloneDX SBOM (`songseal-sbom.cdx.json`), and GitHub build provenance attestations. Step-by-step verification (checksums, SBOM review, `gh attestation verify`) and an offline checklist are in **[SECURITY.md](./SECURITY.md)**.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [`SECURITY.md`](./SECURITY.md) | Security policy, disclosure, release verification |
+| [`THREAT_MODEL.md`](./THREAT_MODEL.md) | Threat boundaries and honesty caveats |
+| [`docs/`](./docs/) | Documentation index and [protocol notes](./docs/PROTOCOL.md) |
+| [`research/`](./research/) | Local experiments and benchmarks (no personal tracks in git) |
+| `src/` | Web UI and crypto/stego implementation |
+| `electron/` | Offline desktop shell |
+| `.github/workflows/` | CI and verifiable desktop release pipeline |
+
 ## Word list
 
 Passphrases use the EFF large wordlist by Joseph Bonneau / Electronic Frontier Foundation, licensed under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/).
