@@ -1,35 +1,25 @@
+import { VaultPersistNotCommittedError, VaultStorageError } from "./vault-persist-errors";
 import { currentVaultLockGeneration } from "./vault-session";
 import { saveVaultBlob, type VaultBlob } from "./vault";
 
+export {
+  isVaultPersistNotCommittedError,
+  VaultPersistNotCommittedError,
+  VaultStorageError,
+} from "./vault-persist-errors";
+
 let writeChain: Promise<void> = Promise.resolve();
-
-/** Persist was aborted (vault locked / stale session). On-disk vault must remain unchanged. */
-export class VaultPersistNotCommittedError extends Error {
-  constructor(
-    message = "Vault was locked before the save finished. Your encrypted vault on disk is unchanged.",
-  ) {
-    super(message);
-    this.name = "VaultPersistNotCommittedError";
-  }
-}
-
-/** IndexedDB or other storage backend failed while saving the vault blob. */
-export class VaultStorageError extends Error {
-  constructor(
-    message = "Could not save the encrypted vault to local storage. Check browser storage settings and try again.",
-    options?: { cause?: unknown },
-  ) {
-    super(message, options);
-    this.name = "VaultStorageError";
-  }
-}
-
-export function isVaultPersistNotCommittedError(error: unknown): boolean {
-  return error instanceof VaultPersistNotCommittedError;
-}
 
 /**
  * Serialize vault IndexedDB writes and refuse commits from a stale vault-lock generation.
+ *
+ * **Commit / lock ordering**
+ * 1. Capture lock generation `G` when a persist starts (`persistVault` / `persistInitialVaultBlob`).
+ * 2. Deep-snapshot vault plaintext, then await PBKDF2 + AES seal (mutable UI memory may change or clear on lock).
+ * 3. Re-check `G` before entering the write queue.
+ * 4. Each queued job re-checks `G`, then opens IndexedDB (`songseal-vault`).
+ * 5. Immediately before `put`, re-check `G` and abort the transaction if the vault locked (generation bumped).
+ * 6. `lockVault()` bumps generation before wiping in-memory secrets, so stale jobs fail at step 3, 4, or 5 — never overwriting on disk with an empty post-lock snapshot.
  */
 export function enqueueVaultBlobWrite(
   expectedGeneration: number,
@@ -40,8 +30,11 @@ export function enqueueVaultBlobWrite(
       throw new VaultPersistNotCommittedError();
     }
     try {
-      await saveVaultBlob(blob);
+      await saveVaultBlob(blob, { expectedGeneration });
     } catch (cause) {
+      if (cause instanceof VaultPersistNotCommittedError) {
+        throw cause;
+      }
       throw new VaultStorageError(undefined, { cause });
     }
   };

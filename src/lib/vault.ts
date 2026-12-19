@@ -14,6 +14,8 @@ import {
   PBKDF2_ITERATIONS,
   SALT_BYTES,
 } from "./crypto";
+import { VaultPersistNotCommittedError } from "./vault-persist-errors";
+import { currentVaultLockGeneration } from "./vault-session";
 import { assertVaultBlobKdfParameters } from "./vault-kdf";
 import {
   parseVaultPayload,
@@ -109,17 +111,37 @@ export async function openVault(
   }
 }
 
+/** @internal Simulated IndexedDB open latency for regression tests. */
+let openVaultDbDelayMs = 0;
+
+export function __test_setOpenVaultDbDelayMs(ms: number): void {
+  openVaultDbDelayMs = ms;
+}
+
+function assertVaultWriteGeneration(expectedGeneration: number): void {
+  if (expectedGeneration !== currentVaultLockGeneration()) {
+    throw new VaultPersistNotCommittedError();
+  }
+}
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    const open = () => {
+      const request = indexedDB.open(DB_NAME, 1);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB failed."));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("IndexedDB failed."));
+    };
+    if (openVaultDbDelayMs > 0) {
+      setTimeout(open, openVaultDbDelayMs);
+      return;
+    }
+    open();
   });
 }
 
@@ -133,11 +155,34 @@ export async function loadVaultBlob(): Promise<VaultBlob | null> {
   });
 }
 
-export async function saveVaultBlob(blob: VaultBlob): Promise<void> {
+export async function saveVaultBlob(
+  blob: VaultBlob,
+  options?: { expectedGeneration?: number },
+): Promise<void> {
+  const generation = options?.expectedGeneration;
+  if (generation !== undefined) {
+    assertVaultWriteGeneration(generation);
+  }
   const db = await openDb();
+  if (generation !== undefined) {
+    assertVaultWriteGeneration(generation);
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put(blob, RECORD_KEY);
+    try {
+      if (generation !== undefined) {
+        assertVaultWriteGeneration(generation);
+      }
+      tx.objectStore(STORE_NAME).put(blob, RECORD_KEY);
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        /* ignore */
+      }
+      reject(error);
+      return;
+    }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error("Could not save the vault."));
   });

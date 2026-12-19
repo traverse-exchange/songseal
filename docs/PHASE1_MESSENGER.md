@@ -51,7 +51,7 @@ The plaintext inside the vault ciphertext is JSON (`VaultPayload`):
 
 **Rollback:** Restore a pre–Phase 1 encrypted vault backup export, or abandon PR #9 without merging (see Rollback below). Newer `schemaVersion` values from a future app release require an app update.
 
-**Persist safety:** `sealVault` snapshots payload before PBKDF2; IndexedDB vault writes are queued and gated on the vault **lock generation** so a lock during KDF cannot overwrite on-disk data with an empty vault.
+**Persist safety:** `sealVault` snapshots payload before PBKDF2; IndexedDB vault writes are queued and gated on the vault **lock generation** so a lock during KDF cannot overwrite on-disk data with an empty vault. Generation is re-checked after IndexedDB `open()` and immediately before the `put` (see comment in `vault-persist.ts`). First-time vault creation uses `persistInitialVaultBlob` (no `vaultUnlocked` UI flag). Backup import commits the encrypted vault **before** attachment reconciliation runs.
 
 **Restore validation:** `saveMessageHistory` must be JSON boolean `true` (string `"false"` is treated as off). Restored messenger metadata is checked against the limits table; vault backup KDF iteration counts are validated **before** PBKDF2 runs.
 
