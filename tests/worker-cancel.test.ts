@@ -4,6 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PcmAudio } from "../src/lib/wav";
 import {
+  activeGateCountForTests,
+  decryptWithWorkerOrMain,
   encryptWithWorkerOrMain,
   pendingWorkerJobCountForTests,
   preferSongsealWorker,
@@ -16,6 +18,7 @@ class SlowMockWorker {
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   terminated = false;
+  postMessageCalls = 0;
 
   constructor() {
     SlowMockWorker.instances.push(this);
@@ -32,7 +35,7 @@ class SlowMockWorker {
   removeEventListener(): void {}
 
   postMessage(_data: unknown): void {
-    // Never respond — simulates a long-running crypto job.
+    this.postMessageCalls += 1;
   }
 
   terminate(): void {
@@ -46,9 +49,26 @@ const pcm: PcmAudio = {
   samples: new Int16Array(2048),
 };
 
+function slowFile(): File {
+  let resolveRead: ((buffer: ArrayBuffer) => void) | null = null;
+  const pending = new Promise<ArrayBuffer>((resolve) => {
+    resolveRead = resolve;
+  });
+  const file = {
+    name: "slow.wav",
+    type: "audio/wav",
+    arrayBuffer: () => pending,
+  } as unknown as File & { _finish(): void };
+  (file as File & { _finish(): void })._finish = () => {
+    resolveRead?.(new ArrayBuffer(8));
+  };
+  return file;
+}
+
 describe("worker cancellation", () => {
   beforeEach(() => {
     vi.stubGlobal("Worker", SlowMockWorker as unknown as typeof Worker);
+    preferSongsealWorker(() => new SlowMockWorker() as unknown as Worker);
   });
 
   afterEach(() => {
@@ -57,14 +77,19 @@ describe("worker cancellation", () => {
     vi.restoreAllMocks();
   });
 
+  it("rejects immediately when AbortSignal is already aborted (no worker spawned)", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      encryptWithWorkerOrMain({ pcm }, "hello", "password", { signal: controller.signal }),
+    ).rejects.toBeInstanceOf(WorkerCancelledError);
+    expect(SlowMockWorker.instances).toHaveLength(0);
+    expect(pendingWorkerJobCountForTests()).toBe(0);
+  });
+
   it("rejects promptly when terminateActiveCryptoWorker is called mid-flight", async () => {
-    preferSongsealWorker(() => new SlowMockWorker() as unknown as Worker);
     const started = performance.now();
-    const job = encryptWithWorkerOrMain(
-      { pcm },
-      "hello",
-      "password",
-    );
+    const job = encryptWithWorkerOrMain({ pcm }, "hello", "password");
     await Promise.resolve();
     expect(pendingWorkerJobCountForTests()).toBe(1);
     terminateActiveCryptoWorker();
@@ -76,17 +101,32 @@ describe("worker cancellation", () => {
   });
 
   it("rejects when AbortSignal aborts before the worker finishes", async () => {
-    preferSongsealWorker(() => new SlowMockWorker() as unknown as Worker);
     const controller = new AbortController();
-    const job = encryptWithWorkerOrMain(
-      { pcm },
-      "hello",
-      "password",
-      { signal: controller.signal },
-    );
+    const job = encryptWithWorkerOrMain({ pcm }, "hello", "password", { signal: controller.signal });
     await Promise.resolve();
     controller.abort();
     await expect(job).rejects.toBeInstanceOf(WorkerCancelledError);
     expect(pendingWorkerJobCountForTests()).toBe(0);
+  });
+
+  it("rejects during a pending file read without posting to a worker", async () => {
+    const file = slowFile() as File & { _finish(): void };
+    const job = decryptWithWorkerOrMain(file, "password");
+    await Promise.resolve();
+    expect(activeGateCountForTests()).toBe(1);
+    expect(SlowMockWorker.instances).toHaveLength(0);
+
+    terminateActiveCryptoWorker();
+    await expect(job).rejects.toBeInstanceOf(WorkerCancelledError);
+    expect(SlowMockWorker.instances).toHaveLength(0);
+    expect(pendingWorkerJobCountForTests()).toBe(0);
+    expect(activeGateCountForTests()).toBe(0);
+
+    file._finish();
+    await Promise.resolve();
+    expect(SlowMockWorker.instances).toHaveLength(0);
+    for (const instance of SlowMockWorker.instances) {
+      expect(instance.postMessageCalls).toBe(0);
+    }
   });
 });

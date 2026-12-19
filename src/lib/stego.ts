@@ -441,7 +441,7 @@ async function extractMessageV2(
   assertSampleCountWithinLimits(samples.length);
   const maxPayload = maxPayloadBytesV2(samples.length);
   if (maxPayload < V2_EMBED_OVERHEAD_BYTES) {
-    throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
+    throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
 
   const saltSlots = await saltPositionsV2(samples.length);
@@ -649,7 +649,7 @@ async function extractMessageV4(
   assertSampleCountWithinLimits(samples.length);
   const maxPayload = maxPayloadBytesV4(samples.length);
   if (maxPayload < V4_EMBED_OVERHEAD_BYTES) {
-    throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
+    throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
 
   const saltSlots = await saltPositionsV4(samples.length);
@@ -719,7 +719,7 @@ async function extractMessageV3(
   assertSampleCountWithinLimits(samples.length);
   const maxPayload = maxPayloadBytesV3(samples.length);
   if (maxPayload < V3_EMBED_OVERHEAD_BYTES) {
-    throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
+    throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
 
   const saltSlots = await saltPositionsV3(samples.length);
@@ -1163,6 +1163,9 @@ export async function extractMessage(
       return await attempt();
     } catch (error) {
       if (error instanceof StegoError && error.code === "INVALID") {
+        throw error;
+      }
+      if (error instanceof StegoError && error.code === "CAPACITY") {
         throw error;
       }
       if (error instanceof StegoError && error.code === "AUTH_FAILED") {

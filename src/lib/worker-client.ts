@@ -17,7 +17,16 @@ interface PendingWorkerJob {
   detachListeners: () => void;
 }
 
+interface CancellableGate {
+  readonly cancelled: boolean;
+  throwIfCancelled(): void;
+  race<T>(promise: Promise<T>): Promise<T>;
+  cancel(error: Error): void;
+  dispose(): void;
+}
+
 const pendingJobs = new Map<string, PendingWorkerJob>();
+const activeGates = new Set<CancellableGate>();
 
 function settleJob(id: string, outcome: "resolve" | "reject", error?: Error): boolean {
   const job = pendingJobs.get(id);
@@ -40,16 +49,72 @@ function rejectAllJobsOnWorker(worker: Worker, error: Error): void {
   }
 }
 
+function createCancellableGate(signal?: AbortSignal): CancellableGate {
+  let cancelled = false;
+  let pendingReject: ((error: Error) => void) | null = null;
+
+  const cancel = (error: Error) => {
+    if (cancelled) return;
+    cancelled = true;
+    pendingReject?.(error);
+  };
+
+  const onAbort = () => cancel(new WorkerCancelledError());
+  signal?.addEventListener("abort", onAbort);
+
+  const gate: CancellableGate = {
+    get cancelled() {
+      return cancelled;
+    },
+    throwIfCancelled() {
+      if (cancelled) throw new WorkerCancelledError();
+    },
+    cancel,
+    race<T>(promise: Promise<T>): Promise<T> {
+      if (cancelled) {
+        return Promise.reject(new WorkerCancelledError());
+      }
+      return new Promise<T>((resolve, reject) => {
+        pendingReject = reject;
+        void promise.then(
+          (value) => {
+            pendingReject = null;
+            if (cancelled) {
+              reject(new WorkerCancelledError());
+              return;
+            }
+            resolve(value);
+          },
+          (err) => {
+            pendingReject = null;
+            reject(err);
+          },
+        );
+      });
+    },
+    dispose() {
+      signal?.removeEventListener("abort", onAbort);
+      activeGates.delete(gate);
+    },
+  };
+
+  activeGates.add(gate);
+  return gate;
+}
+
 export function preferSongsealWorker(factory: () => Worker): void {
   workerFactory = factory;
 }
 
 export function terminateActiveCryptoWorker(): void {
+  const err = new WorkerCancelledError();
+  for (const gate of [...activeGates]) {
+    gate.cancel(err);
+  }
   const workers = new Set<Worker>();
   for (const job of pendingJobs.values()) {
     workers.add(job.worker);
   }
-  const err = new WorkerCancelledError();
   for (const worker of workers) {
     rejectAllJobsOnWorker(worker, err);
     worker.terminate();
@@ -74,115 +139,126 @@ export async function encryptWithWorkerOrMain(
     forceMainThread?: boolean;
   },
 ): Promise<EncryptJobResult> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    throw new WorkerCancelledError();
+  }
+
   if (options?.forceMainThread || !canUseWorker()) {
     return runEncryptPipeline(input, message, password, options);
   }
 
-  const worker = workerFactory!();
-  const id = createId();
-  const signal = options?.signal;
-  const onAbort = () => {
-    worker.postMessage({ type: "cancel", id });
-    if (!settleJob(id, "reject", new WorkerCancelledError())) {
-      rejectAllJobsOnWorker(worker, new WorkerCancelledError());
-    }
-    worker.terminate();
-  };
-  signal?.addEventListener("abort", onAbort);
-
+  const gate = createCancellableGate(signal);
   try {
     let fileBuffer: ArrayBuffer | undefined;
     if (input.file) {
-      fileBuffer = await input.file.arrayBuffer();
-      if (signal?.aborted) throw new WorkerCancelledError();
+      fileBuffer = await gate.race(input.file.arrayBuffer());
     }
+    gate.throwIfCancelled();
 
-    return await new Promise<EncryptJobResult>((resolve, reject) => {
-      const onMessage = (event: MessageEvent) => {
-        const data = event.data;
-        if (data.id !== id) return;
-        if (data.type === "progress") {
-          options?.onProgress?.(data.progress);
-          return;
-        }
-        if (data.type === "aborted") {
-          settleJob(id, "reject", new WorkerCancelledError());
-          worker.terminate();
-          return;
-        }
-        if (data.type === "error") {
+    const worker = workerFactory!();
+    const id = createId();
+    const onAbort = () => {
+      worker.postMessage({ type: "cancel", id });
+      if (!settleJob(id, "reject", new WorkerCancelledError())) {
+        rejectAllJobsOnWorker(worker, new WorkerCancelledError());
+      }
+      worker.terminate();
+    };
+    signal?.addEventListener("abort", onAbort);
+
+    try {
+      gate.throwIfCancelled();
+
+      return await new Promise<EncryptJobResult>((resolve, reject) => {
+        const onMessage = (event: MessageEvent) => {
+          const data = event.data;
+          if (data.id !== id) return;
+          if (data.type === "progress") {
+            options?.onProgress?.(data.progress);
+            return;
+          }
+          if (data.type === "aborted") {
+            settleJob(id, "reject", new WorkerCancelledError());
+            worker.terminate();
+            return;
+          }
+          if (data.type === "error") {
+            pendingJobs.delete(id);
+            detach();
+            reject(Object.assign(new Error(data.message), { name: data.name ?? "Error" }));
+            worker.terminate();
+            return;
+          }
+          if (data.type === "encrypt-result") {
+            pendingJobs.delete(id);
+            detach();
+            const original: PcmAudio = {
+              sampleRate: data.original.sampleRate,
+              channels: data.original.channels,
+              samples: new Int16Array(data.original.samples),
+            };
+            const encoded: PcmAudio = {
+              sampleRate: data.encoded.sampleRate,
+              channels: data.encoded.channels,
+              samples: new Int16Array(data.encoded.samples),
+            };
+            resolve({
+              original,
+              encoded,
+              encodedWav: new Uint8Array(data.encodedWav),
+              integrity: data.integrity,
+            });
+            worker.terminate();
+          }
+        };
+        const onError = (err: ErrorEvent) => {
           pendingJobs.delete(id);
           detach();
-          reject(Object.assign(new Error(data.message), { name: data.name ?? "Error" }));
+          reject(err.error ?? new Error("Worker failed."));
           worker.terminate();
-          return;
-        }
-        if (data.type === "encrypt-result") {
-          pendingJobs.delete(id);
-          detach();
-          const original: PcmAudio = {
-            sampleRate: data.original.sampleRate,
-            channels: data.original.channels,
-            samples: new Int16Array(data.original.samples),
-          };
-          const encoded: PcmAudio = {
-            sampleRate: data.encoded.sampleRate,
-            channels: data.encoded.channels,
-            samples: new Int16Array(data.encoded.samples),
-          };
-          resolve({
-            original,
-            encoded,
-            encodedWav: new Uint8Array(data.encodedWav),
-            integrity: data.integrity,
-          });
-          worker.terminate();
-        }
-      };
-      const onError = (err: ErrorEvent) => {
-        pendingJobs.delete(id);
-        detach();
-        reject(err.error ?? new Error("Worker failed."));
-        worker.terminate();
-      };
-      const detach = () => {
-        worker.removeEventListener("message", onMessage);
-        worker.removeEventListener("error", onError);
-      };
+        };
+        const detach = () => {
+          worker.removeEventListener("message", onMessage);
+          worker.removeEventListener("error", onError);
+        };
 
-      worker.addEventListener("message", onMessage);
-      worker.addEventListener("error", onError);
-      pendingJobs.set(id, { worker, reject, detachListeners: detach });
+        worker.addEventListener("message", onMessage);
+        worker.addEventListener("error", onError);
+        pendingJobs.set(id, { worker, reject, detachListeners: detach });
 
-      const msg = {
-        id,
-        type: "encrypt" as const,
-        message,
-        password,
-        ...(input.pcm
-          ? {
-              pcm: {
-                sampleRate: input.pcm.sampleRate,
-                channels: input.pcm.channels,
-                samples: input.pcm.samples.buffer.slice(
-                  input.pcm.samples.byteOffset,
-                  input.pcm.samples.byteOffset + input.pcm.samples.byteLength,
-                ),
-              },
-            }
-          : {
-              file: fileBuffer,
-              fileName: input.file!.name,
-              fileType: input.file!.type,
-            }),
-      };
-      const transfers: Transferable[] = [];
-      if ("pcm" in msg && msg.pcm) transfers.push(msg.pcm.samples);
-      if (fileBuffer) transfers.push(fileBuffer);
-      worker.postMessage(msg, transfers);
-    });
+        const msg = {
+          id,
+          type: "encrypt" as const,
+          message,
+          password,
+          ...(input.pcm
+            ? {
+                pcm: {
+                  sampleRate: input.pcm.sampleRate,
+                  channels: input.pcm.channels,
+                  samples: input.pcm.samples.buffer.slice(
+                    input.pcm.samples.byteOffset,
+                    input.pcm.samples.byteOffset + input.pcm.samples.byteLength,
+                  ),
+                },
+              }
+            : {
+                file: fileBuffer,
+                fileName: input.file!.name,
+                fileType: input.file!.type,
+              }),
+        };
+        const transfers: Transferable[] = [];
+        if ("pcm" in msg && msg.pcm) transfers.push(msg.pcm.samples);
+        if (fileBuffer) transfers.push(fileBuffer);
+        worker.postMessage(msg, transfers);
+      });
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    gate.dispose();
   }
 }
 
@@ -195,87 +271,103 @@ export async function decryptWithWorkerOrMain(
     forceMainThread?: boolean;
   },
 ): Promise<string> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    throw new WorkerCancelledError();
+  }
+
   if (options?.forceMainThread || !canUseWorker()) {
     const result = await runDecryptPipeline(file, password, options);
     return result.message;
   }
 
-  const worker = workerFactory!();
-  const id = createId();
-  const signal = options?.signal;
-  const onAbort = () => {
-    worker.postMessage({ type: "cancel", id });
-    if (!settleJob(id, "reject", new WorkerCancelledError())) {
-      rejectAllJobsOnWorker(worker, new WorkerCancelledError());
-    }
-    worker.terminate();
-  };
-  signal?.addEventListener("abort", onAbort);
-
+  const gate = createCancellableGate(signal);
   try {
-    const fileBuffer = await file.arrayBuffer();
-    if (signal?.aborted) throw new WorkerCancelledError();
+    const fileBuffer = await gate.race(file.arrayBuffer());
+    gate.throwIfCancelled();
 
-    return await new Promise<string>((resolve, reject) => {
-      const onMessage = (event: MessageEvent) => {
-        const data = event.data;
-        if (data.id !== id) return;
-        if (data.type === "progress") {
-          options?.onProgress?.(data.progress);
-          return;
-        }
-        if (data.type === "aborted") {
-          settleJob(id, "reject", new WorkerCancelledError());
-          worker.terminate();
-          return;
-        }
-        if (data.type === "error") {
+    const worker = workerFactory!();
+    const id = createId();
+    const onAbort = () => {
+      worker.postMessage({ type: "cancel", id });
+      if (!settleJob(id, "reject", new WorkerCancelledError())) {
+        rejectAllJobsOnWorker(worker, new WorkerCancelledError());
+      }
+      worker.terminate();
+    };
+    signal?.addEventListener("abort", onAbort);
+
+    try {
+      gate.throwIfCancelled();
+
+      return await new Promise<string>((resolve, reject) => {
+        const onMessage = (event: MessageEvent) => {
+          const data = event.data;
+          if (data.id !== id) return;
+          if (data.type === "progress") {
+            options?.onProgress?.(data.progress);
+            return;
+          }
+          if (data.type === "aborted") {
+            settleJob(id, "reject", new WorkerCancelledError());
+            worker.terminate();
+            return;
+          }
+          if (data.type === "error") {
+            pendingJobs.delete(id);
+            detach();
+            reject(new Error(data.message));
+            worker.terminate();
+            return;
+          }
+          if (data.type === "decrypt-result") {
+            pendingJobs.delete(id);
+            detach();
+            resolve(data.message);
+            worker.terminate();
+          }
+        };
+        const onError = (err: ErrorEvent) => {
           pendingJobs.delete(id);
           detach();
-          reject(new Error(data.message));
+          reject(err.error ?? new Error("Worker failed."));
           worker.terminate();
-          return;
-        }
-        if (data.type === "decrypt-result") {
-          pendingJobs.delete(id);
-          detach();
-          resolve(data.message);
-          worker.terminate();
-        }
-      };
-      const onError = (err: ErrorEvent) => {
-        pendingJobs.delete(id);
-        detach();
-        reject(err.error ?? new Error("Worker failed."));
-        worker.terminate();
-      };
-      const detach = () => {
-        worker.removeEventListener("message", onMessage);
-        worker.removeEventListener("error", onError);
-      };
+        };
+        const detach = () => {
+          worker.removeEventListener("message", onMessage);
+          worker.removeEventListener("error", onError);
+        };
 
-      worker.addEventListener("message", onMessage);
-      worker.addEventListener("error", onError);
-      pendingJobs.set(id, { worker, reject, detachListeners: detach });
+        worker.addEventListener("message", onMessage);
+        worker.addEventListener("error", onError);
+        pendingJobs.set(id, { worker, reject, detachListeners: detach });
 
-      worker.postMessage(
-        {
-          id,
-          type: "decrypt",
-          file: fileBuffer,
-          fileName: file.name,
-          fileType: file.type,
-          password,
-        },
-        [fileBuffer],
-      );
-    });
+        worker.postMessage(
+          {
+            id,
+            type: "decrypt",
+            file: fileBuffer,
+            fileName: file.name,
+            fileType: file.type,
+            password,
+          },
+          [fileBuffer],
+        );
+      });
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    gate.dispose();
   }
 }
 
 /** @internal Test hook — count of in-flight worker promises not yet settled. */
 export function pendingWorkerJobCountForTests(): number {
   return pendingJobs.size;
+}
+
+/** @internal Test hook — active pre-worker cancellation gates. */
+export function activeGateCountForTests(): number {
+  return activeGates.size;
 }
