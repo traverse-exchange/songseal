@@ -1,3 +1,4 @@
+import { VaultPersistCommittedButSessionEndedError } from "./vault-persist-errors";
 import { currentVaultLockGeneration } from "./vault-session";
 
 /**
@@ -13,4 +14,9 @@ export function runRollbackIfVaultSessionMatches(
     return;
   }
   rollback();
+}
+
+/** Do not undo RAM state when the vault blob on disk already committed (session ended after commit). */
+export function shouldRevertMemoryAfterMutationFailure(error: unknown): boolean {
+  return !(error instanceof VaultPersistCommittedButSessionEndedError);
 }

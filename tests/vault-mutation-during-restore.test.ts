@@ -186,7 +186,7 @@ describe("mutations during backup restore (UI handler regression)", () => {
     ]);
     await drainVaultWriteQueue();
 
-    expect(contactSaved).toBe(true);
+    expect(contactSaved.saved).toBe(true);
     const blob = await loadVaultBlob();
     const opened = await openVault(master, blob!);
     expect(opened.messenger.contacts).toHaveLength(1);

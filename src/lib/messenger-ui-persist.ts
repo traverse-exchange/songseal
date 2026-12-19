@@ -5,7 +5,10 @@ import {
   VaultStorageError,
 } from "./vault-persist-errors";
 import { runVaultSessionMutation } from "./vault-session-mutation";
-import { runRollbackIfVaultSessionMatches } from "./vault-session-rollback";
+import {
+  runRollbackIfVaultSessionMatches,
+  shouldRevertMemoryAfterMutationFailure,
+} from "./vault-session-rollback";
 
 export function formatPersistenceFailure(
   error: unknown,
@@ -24,25 +27,39 @@ export function formatPersistenceFailure(
   return fallback;
 }
 
+export type MessengerPersistOutcome =
+  | { saved: true }
+  | { saved: false; error: unknown };
+
 export async function persistMessengerChange(options: {
   vaultSession: number;
-  mutateAndCommit: () => Promise<void>;
+  mutateAndCommit: (ctx: {
+    registerMemoryRollback: (rollback: () => void) => void;
+  }) => Promise<void>;
   setStatus: (message: string, kind: "ok" | "error") => void;
   successMessage: string;
   failureFallback?: string;
-  rollback?: () => void;
   onSuccess?: () => void;
-}): Promise<boolean> {
+}): Promise<MessengerPersistOutcome> {
+  let memoryRollback: (() => void) | undefined;
   try {
-    await runVaultSessionMutation(options.vaultSession, options.mutateAndCommit);
+    await runVaultSessionMutation(options.vaultSession, async () => {
+      await options.mutateAndCommit({
+        registerMemoryRollback: (rollback) => {
+          memoryRollback = rollback;
+        },
+      });
+    });
     options.onSuccess?.();
     options.setStatus(options.successMessage, "ok");
-    return true;
+    return { saved: true };
   } catch (error) {
-    runRollbackIfVaultSessionMatches(options.vaultSession, options.rollback);
+    if (shouldRevertMemoryAfterMutationFailure(error)) {
+      runRollbackIfVaultSessionMatches(options.vaultSession, memoryRollback);
+    }
     options.setStatus(formatPersistenceFailure(error, options.failureFallback), "error");
-    return false;
+    return { saved: false, error };
   }
 }
 
-export { isVaultPersistNotCommittedError };
+export { isVaultPersistNotCommittedError, shouldRevertMemoryAfterMutationFailure };

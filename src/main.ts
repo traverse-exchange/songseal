@@ -19,7 +19,10 @@ import { clearMessengerMemory } from "./lib/messenger/memory";
 import { defaultMessengerState } from "./lib/messenger/defaults";
 import { encryptSaveStatusAfterOutboxPersist } from "./lib/encrypt-save-status";
 import { formatPersistenceFailure } from "./lib/messenger-ui-persist";
-import { runRollbackIfVaultSessionMatches } from "./lib/vault-session-rollback";
+import {
+  runRollbackIfVaultSessionMatches,
+  shouldRevertMemoryAfterMutationFailure,
+} from "./lib/vault-session-rollback";
 import {
   beginVaultLifecycle,
   assertVaultLifecycleUiTransition,
@@ -879,16 +882,22 @@ function lockVault(fromAutoLock = false): void {
 
 async function deleteVaultEntry(id: string): Promise<void> {
   const vaultSession = currentVaultLockGeneration();
-  const previous = vaultEntries;
   try {
     await runVaultSessionMutation(vaultSession, async () => {
+      const previous = vaultEntries;
       vaultEntries = vaultEntries.filter((entry) => entry.id !== id);
-      await commitUnlockedVaultToDisk();
+      try {
+        await commitUnlockedVaultToDisk();
+      } catch (error) {
+        if (shouldRevertMemoryAfterMutationFailure(error)) {
+          runRollbackIfVaultSessionMatches(vaultSession, () => {
+            vaultEntries = previous;
+          });
+        }
+        throw error;
+      }
     });
   } catch (error) {
-    runRollbackIfVaultSessionMatches(vaultSession, () => {
-      vaultEntries = previous;
-    });
     setStatus(
       "vault-status",
       formatPersistenceFailure(error, "Could not delete that vault entry."),
@@ -1173,8 +1182,18 @@ function bindUi(): void {
     void (async () => {
       try {
         await runVaultSessionMutation(vaultSession, async () => {
+          const previous = vaultEntries;
           vaultEntries = [...vaultEntries, entry];
-          await commitUnlockedVaultToDisk();
+          try {
+            await commitUnlockedVaultToDisk();
+          } catch (error) {
+            if (shouldRevertMemoryAfterMutationFailure(error)) {
+              runRollbackIfVaultSessionMatches(vaultSession, () => {
+                vaultEntries = previous;
+              });
+            }
+            throw error;
+          }
         });
         $<HTMLInputElement>("vault-label").value = "";
         $<HTMLInputElement>("vault-password").value = "";
@@ -1184,9 +1203,6 @@ function bindUi(): void {
         bumpVaultActivity();
         setStatus("vault-status", "Password saved in the encrypted vault.", "ok");
       } catch (error) {
-        runRollbackIfVaultSessionMatches(vaultSession, () => {
-          vaultEntries = vaultEntries.filter((item) => item.id !== entry.id);
-        });
         fillVaultSelects();
         renderVaultList();
         setStatus(

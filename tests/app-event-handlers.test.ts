@@ -65,15 +65,15 @@ describe("application event-handler flows", () => {
     let rollbackRan = false;
     await persistMessengerChange({
       vaultSession: session,
-      mutateAndCommit: async () => {
+      mutateAndCommit: async ({ registerMemoryRollback }) => {
+        registerMemoryRollback(() => {
+          rollbackRan = true;
+          controller.replaceState(snapshot);
+        });
         throw new VaultPersistNotCommittedError();
       },
       setStatus: () => {},
       successMessage: "never",
-      rollback: () => {
-        rollbackRan = true;
-        controller.replaceState(snapshot);
-      },
     });
     expect(rollbackRan).toBe(false);
     expect(controller.state.contacts).toHaveLength(0);
