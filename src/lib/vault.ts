@@ -14,6 +14,17 @@ import {
   PBKDF2_ITERATIONS,
   SALT_BYTES,
 } from "./crypto";
+import {
+  VaultPersistCommittedButSessionEndedError,
+  VaultPersistNotCommittedError,
+} from "./vault-persist-errors";
+import { currentVaultLockGeneration } from "./vault-session";
+import { assertVaultBlobKdfParameters } from "./vault-kdf";
+import {
+  parseVaultPayload,
+  snapshotVaultPayload,
+  type VaultPayload,
+} from "./vault-payload";
 
 export interface VaultEntry {
   id: string;
@@ -42,12 +53,13 @@ export function createEntryId(): string {
 
 export async function sealVault(
   masterPassphrase: string,
-  entries: VaultEntry[],
+  payload: VaultPayload,
   iterations = PBKDF2_ITERATIONS,
 ): Promise<VaultBlob> {
   if (!masterPassphrase) {
     throw new Error("A master passphrase is required.");
   }
+  const frozen = snapshotVaultPayload(payload);
   const salt = randomBytes(SALT_BYTES);
   const iv = randomBytes(IV_BYTES);
   const raw = await deriveBitsFromPassword(masterPassphrase, salt, 256, iterations);
@@ -57,7 +69,7 @@ export async function sealVault(
     await crypto.subtle.encrypt(
       { name: "AES-GCM", iv: toArrayBuffer(iv) },
       key,
-      toArrayBuffer(utf8Bytes(JSON.stringify(entries))),
+      toArrayBuffer(utf8Bytes(JSON.stringify(frozen))),
     ),
   );
   return {
@@ -73,13 +85,11 @@ export async function sealVault(
 export async function openVault(
   masterPassphrase: string,
   blob: VaultBlob,
-): Promise<VaultEntry[]> {
+): Promise<VaultPayload> {
   if (!masterPassphrase) {
     throw new Error("A master passphrase is required.");
   }
-  if (blob.v !== 1 || blob.kdf !== "PBKDF2-SHA256") {
-    throw new Error("This vault backup uses an unsupported format.");
-  }
+  assertVaultBlobKdfParameters(blob);
   const salt = base64ToBytes(blob.salt);
   const iv = base64ToBytes(blob.iv);
   const ciphertext = base64ToBytes(blob.ciphertext);
@@ -97,33 +107,58 @@ export async function openVault(
       key,
       toArrayBuffer(ciphertext),
     );
-    const parsed = JSON.parse(utf8Text(new Uint8Array(plain))) as VaultEntry[];
-    if (!Array.isArray(parsed)) {
-      throw new Error("Vault contents are invalid.");
-    }
-    return parsed.map((entry) => ({
-      id: String(entry.id ?? createEntryId()),
-      label: String(entry.label ?? ""),
-      password: String(entry.password ?? ""),
-      note: String(entry.note ?? ""),
-      createdAt: Number(entry.createdAt ?? Date.now()),
-    }));
+    const parsed = JSON.parse(utf8Text(new Uint8Array(plain)));
+    return parseVaultPayload(parsed);
   } catch {
     throw new Error("Could not unlock the vault. Check the master passphrase.");
   }
 }
 
+/** @internal Simulated IndexedDB open latency for regression tests. */
+let openVaultDbDelayMs = 0;
+
+/** @internal Delay between `put` and transaction `complete` for lifecycle regression tests. */
+let saveVaultTxCompleteDelayMs = 0;
+
+export function __test_setOpenVaultDbDelayMs(ms: number): void {
+  openVaultDbDelayMs = ms;
+}
+
+export function __test_setSaveVaultTxCompleteDelayMs(ms: number): void {
+  saveVaultTxCompleteDelayMs = ms;
+}
+
+/** @internal Fires once after vault blob `put` (tests only — deterministic lock-during-commit barriers). */
+let onVaultBlobPut: (() => void) | null = null;
+
+export function __test_setOnVaultBlobPut(handler: (() => void) | null): void {
+  onVaultBlobPut = handler;
+}
+
+function assertVaultWriteGeneration(expectedGeneration: number): void {
+  if (expectedGeneration !== currentVaultLockGeneration()) {
+    throw new VaultPersistNotCommittedError();
+  }
+}
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
+    const open = () => {
+      const request = indexedDB.open(DB_NAME, 1);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB failed."));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error("IndexedDB failed."));
+    };
+    if (openVaultDbDelayMs > 0) {
+      setTimeout(open, openVaultDbDelayMs);
+      return;
+    }
+    open();
   });
 }
 
@@ -137,12 +172,51 @@ export async function loadVaultBlob(): Promise<VaultBlob | null> {
   });
 }
 
-export async function saveVaultBlob(blob: VaultBlob): Promise<void> {
+export async function saveVaultBlob(
+  blob: VaultBlob,
+  options?: { expectedGeneration?: number },
+): Promise<void> {
+  const generation = options?.expectedGeneration;
+  if (generation !== undefined) {
+    assertVaultWriteGeneration(generation);
+  }
   const db = await openDb();
+  if (generation !== undefined) {
+    assertVaultWriteGeneration(generation);
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put(blob, RECORD_KEY);
-    tx.oncomplete = () => resolve();
+    try {
+      if (generation !== undefined) {
+        assertVaultWriteGeneration(generation);
+      }
+      tx.objectStore(STORE_NAME).put(blob, RECORD_KEY);
+      onVaultBlobPut?.();
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        /* ignore */
+      }
+      reject(error);
+      return;
+    }
+    tx.oncomplete = () => {
+      const finish = (): void => {
+        if (generation !== undefined) {
+          if (generation !== currentVaultLockGeneration()) {
+            reject(new VaultPersistCommittedButSessionEndedError());
+            return;
+          }
+        }
+        resolve();
+      };
+      if (saveVaultTxCompleteDelayMs > 0) {
+        setTimeout(finish, saveVaultTxCompleteDelayMs);
+        return;
+      }
+      finish();
+    };
     tx.onerror = () => reject(tx.error ?? new Error("Could not save the vault."));
   });
 }
@@ -167,11 +241,13 @@ export function clearVaultEntries(entries: VaultEntry[]): void {
   entries.length = 0;
 }
 
-export function vaultBlobLooksEncrypted(blob: VaultBlob, entries: VaultEntry[]): boolean {
+export function vaultBlobLooksEncrypted(blob: VaultBlob, payload: VaultPayload): boolean {
   const serialized = JSON.stringify(blob);
-  return entries.every(
+  return payload.entries.every(
     (entry) =>
       !serialized.includes(entry.password) &&
       (entry.label.length < 4 || !serialized.includes(entry.label)),
   );
 }
+
+export type { VaultPayload } from "./vault-payload";

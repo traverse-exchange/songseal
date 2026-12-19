@@ -28,8 +28,23 @@ export function readVaultLockTimeoutMs(): VaultLockTimeoutMs {
   }
 }
 
+export class LocalPreferenceStorageError extends Error {
+  constructor(message = "Could not save preference (browser storage may be full or blocked).") {
+    super(message);
+    this.name = "LocalPreferenceStorageError";
+  }
+}
+
+function writeLocalPreference(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    throw new LocalPreferenceStorageError();
+  }
+}
+
 export function writeVaultLockTimeoutMs(timeout: VaultLockTimeoutMs): void {
-  localStorage.setItem(VAULT_LOCK_STORAGE_KEY, String(timeout));
+  writeLocalPreference(VAULT_LOCK_STORAGE_KEY, String(timeout));
 }
 
 export function readVaultLockOnHidden(): boolean {
@@ -43,7 +58,7 @@ export function readVaultLockOnHidden(): boolean {
 }
 
 export function writeVaultLockOnHidden(enabled: boolean): void {
-  localStorage.setItem(VAULT_LOCK_ON_HIDDEN_KEY, enabled ? "1" : "0");
+  writeLocalPreference(VAULT_LOCK_ON_HIDDEN_KEY, enabled ? "1" : "0");
 }
 
 export class InactivityLockTimer {

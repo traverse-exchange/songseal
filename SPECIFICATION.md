@@ -1,6 +1,6 @@
 # Songseal Audio Privacy Protocol
 
-**Normative specification for format v3** (current encodings), **format v2** (read-only compatibility), and **legacy format v1** (read-only compatibility).
+**Normative specification for format v4** (current default encodings), **format v3** (read-only compatibility), **format v2** (read-only compatibility), and **legacy format v1** (read-only compatibility).
 
 Independent implementations MUST produce bit-identical LSB embeddings and successful decryption for the golden vectors in [`spec/test-vectors.json`](./spec/test-vectors.json). Security limitations are defined in [`THREAT_MODEL.md`](./THREAT_MODEL.md).
 
@@ -79,15 +79,16 @@ Implementations using WebCrypto import `aesKey` as a raw AES-GCM key.
 
 | Format | ID | Status |
 |--------|-----|--------|
-| **v3** | Inner plaintext byte `0x03` | **Default for all new encodings** |
+| **v4** | Inner plaintext byte `0x04` | **Default for all new encodings** |
+| **v3** | Inner plaintext byte `0x03` | Decrypt-only compatibility |
 | **v2** | Inner plaintext byte `0x02` | Decrypt-only compatibility |
 | **v1 (legacy)** | Header magic `SS01`, version byte `0x01` | Decrypt-only compatibility |
 
-**Decrypt order:** Attempt **v3**, then **v2**, then **v1**. Authentication failure on one format tries the next. Plain `INVALID` from inner metadata (wrong format version byte) is fatal for that decrypt path.
+**Decrypt order:** Attempt **v4**, then **v3**, then **v2**, then **v1** (v1 only after a v1 magic peek). Authentication failure on one format tries the next. Plain `INVALID` from inner metadata (wrong format version byte) is fatal for that decrypt path.
 
 Wrong password on non-Songseal audio: each format’s authentication fails; v1 finds no valid header → same user-visible error as wrong password.
 
-**Resource limits (v3):** Encoders and decoders MUST reject `sampleCount > 158_760_000` (~30 minutes of 44.1 kHz stereo interleaved PCM) with a capacity error before scatter.
+**Resource limits (v3/v4):** Encoders and decoders MUST reject `sampleCount > 158_760_000` (~30 minutes of 44.1 kHz stereo interleaved PCM) with a capacity error before scatter.
 
 ---
 
@@ -259,7 +260,7 @@ Any authentication failure → reject (wrong password, tampering, or recompressi
 
 ---
 
-## 5.9 Format v3 — data layout (current default)
+## 5.9 Format v3 — data layout (read-only compatibility)
 
 v3 uses the **same wire payload, inner plaintext, and capacity rules as format v2** (§5.1–§5.5). The inner plaintext version byte MUST be `0x03`. Domain-separated labels and scatter algorithms differ:
 

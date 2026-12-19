@@ -14,13 +14,40 @@ import {
 } from "./lib/password";
 import { saveWavBlob } from "./lib/save-wav";
 import { maxMessageBytes, StegoError } from "./lib/stego";
+import { MessengerController } from "./lib/messenger/controller";
+import { clearMessengerMemory } from "./lib/messenger/memory";
+import { defaultMessengerState } from "./lib/messenger/defaults";
+import { encryptSaveStatusAfterOutboxPersist } from "./lib/encrypt-save-status";
+import { formatPersistenceFailure } from "./lib/messenger-ui-persist";
+import {
+  runRollbackIfVaultSessionMatches,
+  shouldRevertMemoryAfterMutationFailure,
+} from "./lib/vault-session-rollback";
+import {
+  beginVaultLifecycle,
+  assertVaultLifecycleUiTransition,
+  runVaultOperationExclusive,
+} from "./lib/vault-lifecycle";
+import {
+  createNewVaultOnDevice,
+  restoreVaultBackupFromFileCore,
+  unlockExistingVaultFromDisk,
+} from "./lib/vault-unlock-flow";
+import { VaultPersistNotCommittedError } from "./lib/vault-persist";
+import {
+  commitVaultPayloadToDisk,
+  runVaultSessionMutation,
+} from "./lib/vault-session-mutation";
+import {
+  bindMessengerUi,
+  clearMessengerUiOnLock,
+  renderMessengerPanels,
+  type MessengerUiDeps,
+} from "./lib/messenger-ui";
 import {
   clearVaultEntries,
   createEntryId,
   loadVaultBlob,
-  openVault,
-  saveVaultBlob,
-  sealVault,
   type VaultBlob,
   type VaultEntry,
 } from "./lib/vault";
@@ -29,6 +56,7 @@ import {
   InactivityLockTimer,
   readVaultLockOnHidden,
   readVaultLockTimeoutMs,
+  LocalPreferenceStorageError,
   writeVaultLockOnHidden,
   writeVaultLockTimeoutMs,
   type VaultLockTimeoutMs,
@@ -85,6 +113,7 @@ let encodedUrl: string | null = null;
 let playingEncoded = false;
 let decryptAudio: PcmAudio | null = null;
 let vaultEntries: VaultEntry[] = [];
+const messengerController = new MessengerController();
 let vaultUnlocked = false;
 let vaultExists = false;
 let lockCountdownTimer: ReturnType<typeof setInterval> | null = null;
@@ -97,6 +126,33 @@ let creatorMode: "password" | "passphrase" = "password";
 let activeTab: TabId = "encrypt";
 let encryptAbort: AbortController | null = null;
 let decryptAbort: AbortController | null = null;
+let inboxDecryptAbort: AbortController | null = null;
+
+function messengerUiDeps(): MessengerUiDeps {
+  return {
+    controller: messengerController,
+    isVaultUnlocked: () => vaultUnlocked,
+    bumpVaultActivity,
+    commitVaultToDisk: commitUnlockedVaultToDisk,
+    switchTab,
+    setStatus,
+    formatBytes,
+    getDesktopBridge: () => window.songsealDesktop,
+    fillEncryptPassword: (password) => {
+      $<HTMLInputElement>("encrypt-password").value = password;
+    },
+    fillDecryptPassword: (password) => {
+      $<HTMLInputElement>("decrypt-password").value = password;
+    },
+    vaultSessionGeneration: currentVaultLockGeneration,
+    assertVaultSessionActive,
+    beginInboxDecrypt: () => {
+      inboxDecryptAbort?.abort();
+      inboxDecryptAbort = new AbortController();
+      return inboxDecryptAbort.signal;
+    },
+  };
+}
 
 function setStatus(id: string, message: string, kind: "ok" | "error" | "" = ""): void {
   const el = $(id);
@@ -328,6 +384,8 @@ function cancelDecryptPipeline(): void {
 function cancelAllCryptoWork(): void {
   cancelEncryptPipeline();
   cancelDecryptPipeline();
+  inboxDecryptAbort?.abort();
+  inboxDecryptAbort = null;
 }
 
 async function encryptAndSave(): Promise<void> {
@@ -382,12 +440,39 @@ async function encryptAndSave(): Promise<void> {
     if (!encodedBlob) {
       throw new Error("Could not write the encoded WAV.");
     }
-    await saveWavFile(encodedBlob, "songseal-encoded.wav");
-    setStatus(
-      "encrypt-status",
-      "Encrypted WAV saved. Keep it lossless, and share the password off-network.",
-      "ok",
-    );
+    const suggestedName = "songseal-encoded.wav";
+    await saveWavFile(encodedBlob, suggestedName);
+    const trackOutbox = vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked;
+    let outboxPersistCommitted = true;
+    let persistErrorMessage: string | undefined;
+    if (trackOutbox) {
+      const contactId = $<HTMLSelectElement>("encrypt-contact-fill").value || null;
+      const outboxBlob = encodedBlob;
+      try {
+        await runVaultSessionMutation(vaultSession, async () => {
+          await messengerController.addOutboxBlob(
+            outboxBlob,
+            suggestedName,
+            contactId,
+            vaultSession,
+          );
+          await commitUnlockedVaultToDisk();
+        });
+        renderMessengerPanels(messengerUiDeps());
+      } catch (persistError) {
+        outboxPersistCommitted = false;
+        persistErrorMessage = formatPersistenceFailure(persistError);
+      }
+    }
+    const finalStatus = encryptSaveStatusAfterOutboxPersist({
+      trackOutbox,
+      outboxPersistCommitted,
+      persistErrorMessage,
+    });
+    setStatus("encrypt-status", finalStatus.message, finalStatus.kind);
+    if (!outboxPersistCommitted) {
+      return;
+    }
   } catch (error) {
     encodedAudio = null;
     encodedBlob = null;
@@ -458,6 +543,30 @@ async function decryptCurrent(): Promise<void> {
     assertVaultSessionActive(vaultSession);
     $("decrypt-message").textContent = message;
     $("decrypt-result").classList.remove("hidden");
+    if (vaultUnlocked && messengerController.state.settings.saveMessageHistory) {
+      const contactId = $<HTMLSelectElement>("decrypt-contact-fill").value || null;
+      try {
+        await runVaultSessionMutation(vaultSession, async () => {
+          messengerController.addHistoryItem({
+            id: createEntryId(),
+            body: message,
+            contactId: contactId || null,
+            sourceFilename: $("decrypt-file-meta").textContent?.split(" · ")[0] ?? "decoded.wav",
+            recoveredAt: Date.now(),
+            inboxItemId: null,
+          });
+          await commitUnlockedVaultToDisk();
+        });
+        renderMessengerPanels(messengerUiDeps());
+      } catch (persistError) {
+        setStatus(
+          "decrypt-status",
+          `Message recovered, but history could not be saved: ${formatPersistenceFailure(persistError)}`,
+          "error",
+        );
+        return;
+      }
+    }
     setStatus("decrypt-status", "Message recovered.", "ok");
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
@@ -656,10 +765,19 @@ function renderVaultList(): void {
   }
 }
 
-async function persistVault(): Promise<void> {
-  const master = $<HTMLInputElement>("vault-master").value;
-  const blob = await sealVault(master, vaultEntries);
-  await saveVaultBlob(blob);
+function vaultCommitPayload() {
+  return {
+    masterPassphrase: $<HTMLInputElement>("vault-master").value,
+    entries: vaultEntries,
+    messenger: messengerController.state,
+  };
+}
+
+async function commitUnlockedVaultToDisk(): Promise<void> {
+  if (!vaultUnlocked) {
+    throw new VaultPersistNotCommittedError("Vault is locked; changes were not saved to disk.");
+  }
+  await commitVaultPayloadToDisk(vaultCommitPayload());
 }
 
 async function unlockOrCreate(create: boolean): Promise<void> {
@@ -669,29 +787,27 @@ async function unlockOrCreate(create: boolean): Promise<void> {
     return;
   }
   setStatus("vault-status", create ? "Creating encrypted vault…" : "Unlocking vault…");
+  const lifecycle = beginVaultLifecycle();
   try {
-    const existing = await loadVaultBlob();
     if (create) {
-      if (existing) {
-        setStatus("vault-status", "A vault already exists on this device. Unlock it instead.", "error");
-        return;
-      }
       vaultEntries = [];
-      await persistVault();
+      messengerController.replaceState(defaultMessengerState());
+      await createNewVaultOnDevice(master, messengerController.state, lifecycle);
       vaultExists = true;
     } else {
-      if (!existing) {
-        setStatus("vault-status", "No vault found yet. Create one with a master passphrase.", "error");
-        return;
-      }
-      vaultEntries = await openVault(master, existing);
+      await unlockExistingVaultFromDisk(master, lifecycle, (snapshot) => {
+        vaultEntries = snapshot.entries;
+        messengerController.replaceState(snapshot.messenger);
+      });
       vaultExists = true;
     }
+    assertVaultLifecycleUiTransition(lifecycle);
     vaultUnlocked = true;
     $("vault-locked").classList.add("hidden");
     $("vault-unlocked").classList.remove("hidden");
     fillVaultSelects();
     renderVaultList();
+    renderMessengerPanels(messengerUiDeps());
     startVaultLockWatch();
     setStatus("vault-status", "Vault unlocked. Entries stay encrypted on disk.", "ok");
   } catch (error) {
@@ -746,6 +862,8 @@ function lockVault(fromAutoLock = false): void {
   stopVaultLockWatch();
   vaultUnlocked = false;
   clearVaultEntries(vaultEntries);
+  clearMessengerMemory(messengerController.state);
+  clearMessengerUiOnLock();
   generatedSecret = "";
   clearSensitiveUi(querySensitiveUiElements(document));
   $("vault-locked").classList.remove("hidden");
@@ -753,6 +871,7 @@ function lockVault(fromAutoLock = false): void {
   $<HTMLInputElement>("vault-master").value = "";
   fillVaultSelects();
   renderVaultList();
+  renderMessengerPanels(messengerUiDeps());
   const lockMessage = fromAutoLock ? "Vault locked after inactivity." : "Vault locked.";
   setStatus("vault-status", lockMessage);
   if (fromAutoLock) {
@@ -762,10 +881,33 @@ function lockVault(fromAutoLock = false): void {
 }
 
 async function deleteVaultEntry(id: string): Promise<void> {
-  vaultEntries = vaultEntries.filter((entry) => entry.id !== id);
-  await persistVault();
+  const vaultSession = currentVaultLockGeneration();
+  try {
+    await runVaultSessionMutation(vaultSession, async () => {
+      const previous = vaultEntries;
+      vaultEntries = vaultEntries.filter((entry) => entry.id !== id);
+      try {
+        await commitUnlockedVaultToDisk();
+      } catch (error) {
+        if (shouldRevertMemoryAfterMutationFailure(error)) {
+          runRollbackIfVaultSessionMatches(vaultSession, () => {
+            vaultEntries = previous;
+          });
+        }
+        throw error;
+      }
+    });
+  } catch (error) {
+    setStatus(
+      "vault-status",
+      formatPersistenceFailure(error, "Could not delete that vault entry."),
+      "error",
+    );
+    return;
+  }
   fillVaultSelects();
   renderVaultList();
+  setStatus("vault-status", "Vault entry removed.", "ok");
 }
 
 async function exportVault(): Promise<void> {
@@ -785,14 +927,31 @@ async function exportVault(): Promise<void> {
 }
 
 async function importVault(file: File): Promise<void> {
+  const lifecycle = beginVaultLifecycle();
   try {
-    const parsed = JSON.parse(await file.text()) as VaultBlob;
     const master = $<HTMLInputElement>("vault-master").value;
-    vaultEntries = await openVault(master, parsed);
-    await saveVaultBlob(parsed);
+    await runVaultOperationExclusive(async () => {
+      const parsed = JSON.parse(await file.text()) as VaultBlob;
+      await restoreVaultBackupFromFileCore({
+        masterPassphrase: master,
+        backupJson: parsed,
+        fileSizeBytes: file.size,
+        lifecycle,
+        readMemory: () => ({
+          entries: vaultEntries,
+          messenger: messengerController.state,
+        }),
+        applyMemory: (snapshot) => {
+          vaultEntries = snapshot.entries;
+          messengerController.replaceState(snapshot.messenger);
+        },
+      });
+      assertVaultLifecycleUiTransition(lifecycle);
+    });
     vaultExists = true;
     fillVaultSelects();
     renderVaultList();
+    renderMessengerPanels(messengerUiDeps());
     setStatus("vault-status", "Encrypted backup imported and unlocked.", "ok");
   } catch (error) {
     setStatus(
@@ -963,12 +1122,32 @@ function bindUi(): void {
   });
   $("vault-lock").addEventListener("click", () => lockVault(false));
   $<HTMLSelectElement>("vault-lock-timeout").addEventListener("change", (event) => {
-    const value = Number((event.target as HTMLSelectElement).value) as VaultLockTimeoutMs;
-    writeVaultLockTimeoutMs(value);
-    if (vaultUnlocked) startVaultLockWatch();
+    const select = event.target as HTMLSelectElement;
+    const value = Number(select.value) as VaultLockTimeoutMs;
+    try {
+      writeVaultLockTimeoutMs(value);
+      if (vaultUnlocked) startVaultLockWatch();
+    } catch (error) {
+      const message =
+        error instanceof LocalPreferenceStorageError
+          ? error.message
+          : "Could not save auto-lock preference.";
+      setStatus("vault-status", message, "error");
+      select.value = String(readVaultLockTimeoutMs());
+    }
   });
   $<HTMLInputElement>("vault-lock-hidden").addEventListener("change", (event) => {
-    writeVaultLockOnHidden((event.target as HTMLInputElement).checked);
+    const input = event.target as HTMLInputElement;
+    try {
+      writeVaultLockOnHidden(input.checked);
+    } catch (error) {
+      const message =
+        error instanceof LocalPreferenceStorageError
+          ? error.message
+          : "Could not save auto-lock preference.";
+      setStatus("vault-status", message, "error");
+      input.checked = readVaultLockOnHidden();
+    }
   });
   document.addEventListener("pointerdown", bumpVaultActivity);
   document.addEventListener("keydown", bumpVaultActivity);
@@ -998,19 +1177,41 @@ function bindUi(): void {
       setStatus("vault-status", "A label and password are required.", "error");
       return;
     }
-    vaultEntries = [
-      ...vaultEntries,
-      { id: createEntryId(), label, password, note, createdAt: Date.now() },
-    ];
-    void persistVault().then(() => {
-      $<HTMLInputElement>("vault-label").value = "";
-      $<HTMLInputElement>("vault-password").value = "";
-      $<HTMLInputElement>("vault-note").value = "";
-      fillVaultSelects();
-      renderVaultList();
-      bumpVaultActivity();
-      setStatus("vault-status", "Password saved in the encrypted vault.", "ok");
-    });
+    const vaultSession = currentVaultLockGeneration();
+    const entry = { id: createEntryId(), label, password, note, createdAt: Date.now() };
+    void (async () => {
+      try {
+        await runVaultSessionMutation(vaultSession, async () => {
+          const previous = vaultEntries;
+          vaultEntries = [...vaultEntries, entry];
+          try {
+            await commitUnlockedVaultToDisk();
+          } catch (error) {
+            if (shouldRevertMemoryAfterMutationFailure(error)) {
+              runRollbackIfVaultSessionMatches(vaultSession, () => {
+                vaultEntries = previous;
+              });
+            }
+            throw error;
+          }
+        });
+        $<HTMLInputElement>("vault-label").value = "";
+        $<HTMLInputElement>("vault-password").value = "";
+        $<HTMLInputElement>("vault-note").value = "";
+        fillVaultSelects();
+        renderVaultList();
+        bumpVaultActivity();
+        setStatus("vault-status", "Password saved in the encrypted vault.", "ok");
+      } catch (error) {
+        fillVaultSelects();
+        renderVaultList();
+        setStatus(
+          "vault-status",
+          formatPersistenceFailure(error, "Could not save password to the vault."),
+          "error",
+        );
+      }
+    })();
   });
 
   for (const id of ["encrypt-vault-fill", "decrypt-vault-fill"]) {
@@ -1077,6 +1278,7 @@ function bindUi(): void {
 async function init(): Promise<void> {
   preferSongsealWorker(() => new SongsealWorker());
   bindUi();
+  bindMessengerUi(messengerUiDeps());
   mountFirstRunGuide();
   updateTabListA11y(activeTab);
   drawWaveform(null, null);

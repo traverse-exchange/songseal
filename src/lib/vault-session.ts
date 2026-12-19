@@ -19,6 +19,12 @@ export function assertVaultSessionActive(capturedGeneration: number): void {
   }
 }
 
+export function assertVaultGenerationUnchanged(expectedGeneration: number): void {
+  if (expectedGeneration !== lockGeneration) {
+    throw new DOMException("Vault session ended.", "AbortError");
+  }
+}
+
 export class VaultSessionEndedError extends DOMException {
   constructor(message = "Vault session ended.") {
     super(message, "AbortError");
