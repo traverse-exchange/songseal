@@ -9,7 +9,8 @@ export type VaultLifecycleTicket = {
   vaultSession: number;
 };
 
-let lifecycleMutex: Promise<void> = Promise.resolve();
+/** Single queue for restore, unlock, create, ordinary saves, and seal→IndexedDB commits. */
+let vaultOperationChain: Promise<unknown> = Promise.resolve();
 
 export function beginVaultLifecycle(): VaultLifecycleTicket {
   lifecycleSlot += 1;
@@ -34,17 +35,25 @@ export function assertVaultLifecycleUiTransition(ticket: VaultLifecycleTicket): 
 }
 
 /**
- * Serialize unlock, create, restore, and related persistence so concurrent actions
- * cannot interleave decrypted memory commits.
+ * Serialize vault mutations and lifecycle operations so concurrent restore/unlock/save
+ * cannot interleave decrypted memory snapshots with on-disk commits.
  */
-export function runVaultLifecycleExclusive<T>(operation: () => Promise<T>): Promise<T> {
+export function runVaultOperationExclusive<T>(operation: () => Promise<T>): Promise<T> {
   const run = () => operation();
-  const next = lifecycleMutex.then(run, run);
-  lifecycleMutex = next.then(
+  const next = vaultOperationChain.then(run, run);
+  vaultOperationChain = next.then(
     () => {},
     () => {},
   );
-  return next;
+  return next as Promise<T>;
+}
+
+/** @alias runVaultOperationExclusive */
+export const runVaultLifecycleExclusive = runVaultOperationExclusive;
+
+/** @internal Test helper — wait until the vault operation queue is idle. */
+export async function drainVaultOperationQueue(): Promise<void> {
+  await vaultOperationChain;
 }
 
 /** @internal Test helper — current lifecycle slot. */

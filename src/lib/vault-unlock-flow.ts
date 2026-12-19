@@ -3,9 +3,10 @@ import type { MessengerState } from "./messenger/types";
 import { assertVaultBlobKdfParameters } from "./vault-kdf";
 import {
   assertVaultLifecycleMayApplyMemory,
+  runVaultOperationExclusive,
   type VaultLifecycleTicket,
 } from "./vault-lifecycle";
-import { runSerializedVaultPersist } from "./vault-persist";
+import { executeVaultSealAndCommit } from "./vault-persist";
 import { sealVaultPayloadShape } from "./vault-payload";
 import { assertVaultSessionActive, currentVaultLockGeneration } from "./vault-session";
 import type { VaultBlob, VaultEntry } from "./vault";
@@ -28,7 +29,7 @@ export async function persistInitialVaultBlob(
   lifecycle?: VaultLifecycleTicket,
 ): Promise<void> {
   const generation = currentVaultLockGeneration();
-  await runSerializedVaultPersist(generation, async () => {
+  await executeVaultSealAndCommit(generation, async () => {
     const payload = sealVaultPayloadShape(entries, messenger);
     return sealVault(masterPassphrase, payload);
   });
@@ -42,11 +43,13 @@ export async function createNewVaultOnDevice(
   emptyMessenger: MessengerState,
   lifecycle?: VaultLifecycleTicket,
 ): Promise<void> {
-  const existing = await loadVaultBlob();
-  if (existing) {
-    throw new Error("A vault already exists on this device. Unlock it instead.");
-  }
-  await persistInitialVaultBlob(masterPassphrase, [], emptyMessenger, lifecycle);
+  return runVaultOperationExclusive(async () => {
+    const existing = await loadVaultBlob();
+    if (existing) {
+      throw new Error("A vault already exists on this device. Unlock it instead.");
+    }
+    await persistInitialVaultBlob(masterPassphrase, [], emptyMessenger, lifecycle);
+  });
 }
 
 export async function restoreVaultBackupFromFile(options: {
@@ -57,29 +60,31 @@ export async function restoreVaultBackupFromFile(options: {
   readMemory: () => VaultMemorySnapshot;
   applyMemory: (snapshot: VaultMemorySnapshot) => void;
 }): Promise<void> {
-  assertVaultBackupImportSize(options.fileSizeBytes);
-  assertVaultBlobKdfParameters(options.backupJson);
-  const payload = await openVault(options.masterPassphrase, options.backupJson);
-  assertVaultSessionActive(options.lifecycle.vaultSession);
-  assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  const generation = currentVaultLockGeneration();
-  assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  await runSerializedVaultPersist(generation, async () =>
-    sealVault(
-      options.masterPassphrase,
-      sealVaultPayloadShape(payload.entries, payload.messenger),
-    ),
-  );
-  assertVaultSessionActive(options.lifecycle.vaultSession);
-  assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  const snapshot: VaultMemorySnapshot = {
-    entries: payload.entries,
-    messenger: payload.messenger,
-  };
-  options.applyMemory(snapshot);
-  assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  await reconcileMessengerAttachments(options.readMemory().messenger);
-  assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  return runVaultOperationExclusive(async () => {
+    assertVaultBackupImportSize(options.fileSizeBytes);
+    assertVaultBlobKdfParameters(options.backupJson);
+    const payload = await openVault(options.masterPassphrase, options.backupJson);
+    assertVaultSessionActive(options.lifecycle.vaultSession);
+    assertVaultLifecycleMayApplyMemory(options.lifecycle);
+    const generation = currentVaultLockGeneration();
+    assertVaultLifecycleMayApplyMemory(options.lifecycle);
+    await executeVaultSealAndCommit(generation, async () =>
+      sealVault(
+        options.masterPassphrase,
+        sealVaultPayloadShape(payload.entries, payload.messenger),
+      ),
+    );
+    assertVaultSessionActive(options.lifecycle.vaultSession);
+    assertVaultLifecycleMayApplyMemory(options.lifecycle);
+    const snapshot: VaultMemorySnapshot = {
+      entries: payload.entries,
+      messenger: payload.messenger,
+    };
+    options.applyMemory(snapshot);
+    assertVaultLifecycleMayApplyMemory(options.lifecycle);
+    await reconcileMessengerAttachments(options.readMemory().messenger);
+    assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  });
 }
 
 export async function unlockExistingVaultFromDisk(
@@ -87,20 +92,22 @@ export async function unlockExistingVaultFromDisk(
   lifecycle: VaultLifecycleTicket,
   applyMemory: (snapshot: VaultMemorySnapshot) => void,
 ): Promise<VaultMemorySnapshot> {
-  const existing = await loadVaultBlob();
-  if (!existing) {
-    throw new Error("No vault found yet. Create one with a master passphrase.");
-  }
-  const payload = await openVault(masterPassphrase, existing);
-  assertVaultSessionActive(lifecycle.vaultSession);
-  assertVaultLifecycleMayApplyMemory(lifecycle);
-  const snapshot: VaultMemorySnapshot = {
-    entries: payload.entries,
-    messenger: payload.messenger,
-  };
-  applyMemory(snapshot);
-  assertVaultLifecycleMayApplyMemory(lifecycle);
-  await reconcileMessengerAttachments(snapshot.messenger);
-  assertVaultLifecycleMayApplyMemory(lifecycle);
-  return snapshot;
+  return runVaultOperationExclusive(async () => {
+    const existing = await loadVaultBlob();
+    if (!existing) {
+      throw new Error("No vault found yet. Create one with a master passphrase.");
+    }
+    const payload = await openVault(masterPassphrase, existing);
+    assertVaultSessionActive(lifecycle.vaultSession);
+    assertVaultLifecycleMayApplyMemory(lifecycle);
+    const snapshot: VaultMemorySnapshot = {
+      entries: payload.entries,
+      messenger: payload.messenger,
+    };
+    applyMemory(snapshot);
+    assertVaultLifecycleMayApplyMemory(lifecycle);
+    await reconcileMessengerAttachments(snapshot.messenger);
+    assertVaultLifecycleMayApplyMemory(lifecycle);
+    return snapshot;
+  });
 }
