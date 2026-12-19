@@ -51,4 +51,4 @@ Older encodings include a detectable `SS01` header in the LSB stream. Songseal s
 
 ## Reporting
 
-If you find a security issue in Songseal, report it responsibly to the repository maintainers rather than opening a public issue with exploit details.
+If you find a security issue in Songseal, follow [SECURITY.md](./SECURITY.md) (GitHub private advisories preferred). Do not open a public issue with exploit details.

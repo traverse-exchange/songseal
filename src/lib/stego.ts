@@ -122,7 +122,7 @@ function sampleCountSeed(sampleCount: number): Uint8Array {
   return buf;
 }
 
-async function saltPositionsV2(sampleCount: number): Promise<Uint32Array> {
+export async function saltPositionsV2(sampleCount: number): Promise<Uint32Array> {
   if (sampleCount < SALT_BITS) {
     throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
@@ -211,11 +211,22 @@ function parseV2InnerPlaintext(bytes: Uint8Array): string {
   return utf8Text(bytes.subarray(V2_INNER_META_BYTES, V2_INNER_META_BYTES + msgLen));
 }
 
+export interface EmbedEntropy {
+  salt: Uint8Array;
+  iv: Uint8Array;
+}
+
+export interface EmbedOptions {
+  iterations?: number;
+  entropy?: EmbedEntropy;
+}
+
 async function embedMessageV2(
   samples: Int16Array,
   message: string,
   password: string,
   iterations = PBKDF2_ITERATIONS,
+  entropy?: EmbedEntropy,
 ): Promise<Int16Array> {
   const inner = buildV2InnerPlaintext(message);
   const ciphertextLength = inner.length + GCM_TAG_BYTES;
@@ -229,8 +240,11 @@ async function embedMessageV2(
     );
   }
 
-  const salt = randomBytes(SALT_BYTES);
-  const iv = randomBytes(IV_BYTES);
+  const salt = entropy?.salt ? entropy.salt.slice() : randomBytes(SALT_BYTES);
+  const iv = entropy?.iv ? entropy.iv.slice() : randomBytes(IV_BYTES);
+  if (salt.length !== SALT_BYTES || iv.length !== IV_BYTES) {
+    throw new StegoError("INVALID", "Salt and IV must match the protocol lengths.");
+  }
   const { aesKey, stegoKey } = await deriveMessageKeys(password, salt, iterations);
 
   let ciphertext: Uint8Array;
@@ -444,7 +458,8 @@ export async function embedMessage(
   samples: Int16Array,
   message: string,
   password: string,
-  iterations = PBKDF2_ITERATIONS,
+  iterationsOrOptions: number | EmbedOptions = PBKDF2_ITERATIONS,
+  entropy?: EmbedEntropy,
 ): Promise<Int16Array> {
   if (!password) {
     throw new StegoError("INVALID", "A password is required.");
@@ -452,7 +467,91 @@ export async function embedMessage(
   if (!message) {
     throw new StegoError("INVALID", "A message is required.");
   }
-  return embedMessageV2(samples, message, password, iterations);
+  const options: EmbedOptions =
+    typeof iterationsOrOptions === "number"
+      ? { iterations: iterationsOrOptions, entropy }
+      : iterationsOrOptions;
+  return embedMessageV2(
+    samples,
+    message,
+    password,
+    options.iterations ?? PBKDF2_ITERATIONS,
+    options.entropy,
+  );
+}
+
+/** Build the v2 wire payload bytes (padded) without embedding — for spec test vectors. */
+export async function buildV2WirePayload(
+  message: string,
+  password: string,
+  sampleCount: number,
+  entropy: EmbedEntropy,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<{ payload: Uint8Array; salt: Uint8Array; iv: Uint8Array; ciphertext: Uint8Array; innerPlaintext: Uint8Array }> {
+  const innerPlaintext = buildV2InnerPlaintext(message);
+  const ciphertextLength = innerPlaintext.length + GCM_TAG_BYTES;
+  const bodyLength = IV_BYTES + ciphertextLength;
+  const wireLength = V2_WIRE_PREFIX_BYTES + bodyLength;
+  const maxPayload = maxPayloadBytesV2(sampleCount);
+  if (wireLength > maxPayload) {
+    throw new StegoError("CAPACITY", "This message is too large for the selected song.");
+  }
+
+  const { salt, iv } = entropy;
+  if (salt.length !== SALT_BYTES || iv.length !== IV_BYTES) {
+    throw new StegoError("INVALID", "Salt and IV must match the protocol lengths.");
+  }
+
+  const { aesKey, stegoKey } = await deriveMessageKeys(password, salt, iterations);
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: toArrayBuffer(iv) },
+      aesKey,
+      toArrayBuffer(innerPlaintext),
+    ),
+  );
+
+  const body = new Uint8Array(bodyLength);
+  body.set(iv, 0);
+  body.set(ciphertext, IV_BYTES);
+
+  const payload = new Uint8Array(maxPayload);
+  new DataView(payload.buffer).setUint32(0, bodyLength, true);
+  payload.set(body, V2_WIRE_PREFIX_BYTES);
+
+  const padSeed = await domainSeed("songseal.pad.v2", stegoKey);
+  const pad = pseudoRandomPadSync(maxPayload - wireLength, padSeed);
+  payload.set(pad, wireLength);
+  wipe(stegoKey);
+  wipe(pad);
+
+  return {
+    payload,
+    salt: salt.slice(),
+    iv: iv.slice(),
+    ciphertext: ciphertext.slice(),
+    innerPlaintext: innerPlaintext.slice(),
+  };
+}
+
+export async function payloadPositionsV2(
+  sampleCount: number,
+  password: string,
+  salt: Uint8Array,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<Uint32Array> {
+  const maxPayload = maxPayloadBytesV2(sampleCount);
+  const { stegoKey } = await deriveMessageKeys(password, salt, iterations);
+  const saltSlots = await saltPositionsV2(sampleCount);
+  const payloadSeed = await domainSeed("songseal.payload.v2", stegoKey);
+  const positions = selectUniqueIndicesSync(
+    sampleCount,
+    maxPayload * 8,
+    payloadSeed,
+    new Set(saltSlots),
+  );
+  wipe(stegoKey);
+  return positions;
 }
 
 export async function extractHeader(samples: Int16Array): Promise<StegoHeader> {

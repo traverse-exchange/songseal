@@ -1,0 +1,33 @@
+# Songseal research workspace
+
+This folder is for **local experiments** — steganalysis probes, capacity benchmarks, and waveform diffs — without checking personal music into the repository.
+
+## Guidelines
+
+1. **Do not commit copyrighted or private audio.** Use the in-app **Generate Demo Track**, synthetic WAVs from `src/lib/demo.ts`, or your own royalty-free samples kept outside git.
+2. **Keep outputs local.** Write results under `research/.local/` (gitignored) or another path listed in `.gitignore`.
+3. **Reproduce from tests first.** `npm test` includes round-trip and adversarial coverage; use research scripts only for exploratory work.
+
+## Suggested workflow
+
+```bash
+npm install
+npm test
+
+# Example: encode/decode round-trip in Node (see tests/roundtrip.test.ts)
+npm test -- tests/roundtrip.test.ts
+```
+
+### Steganalysis-style checks (manual)
+
+1. Export two WAVs from the Encrypt tab: original preview and encoded output.
+2. In Python or similar, subtract PCM sample LSB planes or compute chi-square on LSB distribution — expect changes only where payload was embedded.
+3. Re-encode encoded WAV to MP3 and confirm decrypt fails (integrity / lossy-channel test).
+
+### Benchmarking capacity
+
+`maxMessageBytes(sampleCount)` in `src/lib/stego.ts` defines upper bounds. For a given file, load audio in the UI and watch the capacity meter on the Encrypt tab.
+
+## Adding scripts
+
+If you add reusable benchmark scripts, place them in `research/scripts/` and document invocations here. Avoid new npm dependencies unless they are dev-only and justified in the PR description.
