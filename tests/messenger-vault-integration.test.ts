@@ -337,7 +337,7 @@ describe("persistence acceptance criteria", () => {
       (_message, kind) => {
         if (kind === "ok") successReported = true;
       },
-      { successMessage: "should-not-show" },
+      { vaultSession: generation, successMessage: "should-not-show" },
     );
     expect(saved).toBe(false);
     expect(successReported).toBe(false);

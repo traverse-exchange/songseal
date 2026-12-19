@@ -2,7 +2,8 @@ import {
   isVaultPersistNotCommittedError,
   VaultPersistNotCommittedError,
   VaultStorageError,
-} from "./vault-persist";
+} from "./vault-persist-errors";
+import { runRollbackIfVaultSessionMatches } from "./vault-session-rollback";
 
 export function formatPersistenceFailure(
   error: unknown,
@@ -21,6 +22,7 @@ export async function persistMessengerChange(
   persistVault: () => Promise<void>,
   setStatus: (message: string, kind: "ok" | "error") => void,
   options: {
+    vaultSession: number;
     successMessage: string;
     failureFallback?: string;
     rollback?: () => void;
@@ -33,7 +35,7 @@ export async function persistMessengerChange(
     setStatus(options.successMessage, "ok");
     return true;
   } catch (error) {
-    options.rollback?.();
+    runRollbackIfVaultSessionMatches(options.vaultSession, options.rollback);
     setStatus(formatPersistenceFailure(error, options.failureFallback), "error");
     return false;
   }
