@@ -5,6 +5,12 @@ import {
   getMessengerBlob,
   putMessengerBlob,
 } from "./blob-store";
+import {
+  assertContactCapacity,
+  assertHistoryCapacity,
+  assertMailboxHasCapacity,
+  assertMessengerAttachmentSize,
+} from "./limits";
 import { defaultMessengerState } from "./defaults";
 import { cloneMessengerState } from "./memory";
 import { shareOrSaveWavBlob } from "./share";
@@ -52,6 +58,9 @@ export class MessengerController {
     if (!contact.displayName || !contact.password) {
       throw new Error("Display name and shared password are required.");
     }
+    if (!existing) {
+      assertContactCapacity(this.state.contacts.length);
+    }
     this.state.contacts = [
       ...this.state.contacts.filter((c) => c.id !== contact.id),
       contact,
@@ -73,6 +82,8 @@ export class MessengerController {
   }
 
   async importInboxFile(file: File, contactId: string | null): Promise<InboxItemMeta> {
+    assertMessengerAttachmentSize(file.size);
+    assertMailboxHasCapacity(this.state.inbox.length, "Inbox");
     const id = createEntryId();
     await putMessengerBlob("inbox", id, file);
     const meta: InboxItemMeta = {
@@ -88,8 +99,11 @@ export class MessengerController {
   }
 
   async deleteInboxItem(id: string): Promise<void> {
-    this.state.inbox = this.state.inbox.filter((item) => item.id !== id);
+    if (!this.state.inbox.some((item) => item.id === id)) {
+      return;
+    }
     await deleteMessengerBlob("inbox", id);
+    this.state.inbox = this.state.inbox.filter((item) => item.id !== id);
   }
 
   listInbox(): InboxItemMeta[] {
@@ -101,6 +115,8 @@ export class MessengerController {
     filename: string,
     contactId: string | null,
   ): Promise<OutboxItemMeta> {
+    assertMessengerAttachmentSize(blob.size);
+    assertMailboxHasCapacity(this.state.outbox.length, "Outbox");
     const id = createEntryId();
     await putMessengerBlob("outbox", id, blob);
     const meta: OutboxItemMeta = {
@@ -116,8 +132,11 @@ export class MessengerController {
   }
 
   async deleteOutboxItem(id: string): Promise<void> {
-    this.state.outbox = this.state.outbox.filter((item) => item.id !== id);
+    if (!this.state.outbox.some((item) => item.id === id)) {
+      return;
+    }
     await deleteMessengerBlob("outbox", id);
+    this.state.outbox = this.state.outbox.filter((item) => item.id !== id);
   }
 
   listOutbox(): OutboxItemMeta[] {
@@ -144,6 +163,7 @@ export class MessengerController {
 
   addHistoryItem(item: MessageHistoryItem): void {
     if (!this.state.settings.saveMessageHistory) return;
+    assertHistoryCapacity(this.state.history.length);
     this.state.history = [item, ...this.state.history];
   }
 

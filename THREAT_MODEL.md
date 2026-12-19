@@ -96,6 +96,23 @@ Messenger (contacts, inbox, outbox, opt-in history) is **local-only**; there is 
 
 Auto-lock clears decrypted contacts, history, and inbox decrypt UI from memory; it does not delete sealed WAV blobs from IndexedDB.
 
+### Identity and shared passwords (not authentication)
+
+Messenger **does not authenticate senders**. A contact’s shared password only proves that someone knew that secret at decrypt time — **not** who created or sent a sealed WAV. Anyone with the password can forge a plausible sealed song offline. Treat shared passwords like offline symmetric keys, not digital identity.
+
+### Local resource limits (Messenger)
+
+Aligned with hardened `main` audio memory policy (`MAX_MEMORY_BITMAP_BYTES`):
+
+| Limit | Value |
+|-------|--------|
+| Max single inbox/outbox WAV attachment | 200 MiB (same ceiling as PCM bitmap processing) |
+| Max inbox or outbox items | 200 each |
+| Max contacts / history entries | 200 / 500 |
+| Max encrypted vault **backup JSON** import size | 8 MiB (metadata only; WAV blobs stay in separate IndexedDB) |
+
+Deleting an inbox/outbox entry removes its IndexedDB audio blob **before** dropping vault metadata so orphaned attachments are not left behind.
+
 ## Reporting
 
 If you find a security issue in Songseal, follow [SECURITY.md](./SECURITY.md) (GitHub private advisories preferred). Do not open a public issue with exploit details.
