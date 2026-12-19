@@ -31,6 +31,8 @@ Songseal has no backend. Encryption, steganography, password generation, QR rend
 
 Wrong passwords and tampered or re-compressed audio fail authentication without revealing partial plaintext.
 
+See **[SPECIFICATION.md](./SPECIFICATION.md)** for the formal Songseal Audio Privacy Protocol (format v2, legacy v1, KDF, scatter algorithm, and golden test vectors).
+
 See **[THREAT_MODEL.md](./THREAT_MODEL.md)** for what Songseal does and does not protect against, including format v2 (no static LSB header in new encodings).
 
 ## Run locally (web)
@@ -95,7 +97,9 @@ Tagged desktop releases include `SHA256SUMS.txt`, a CycloneDX SBOM (`songseal-sb
 | --- | --- |
 | [`SECURITY.md`](./SECURITY.md) | Security policy, disclosure, release verification |
 | [`THREAT_MODEL.md`](./THREAT_MODEL.md) | Threat boundaries and honesty caveats |
+| [`SPECIFICATION.md`](./SPECIFICATION.md) | Formal protocol spec and golden vectors index |
 | [`docs/`](./docs/) | Documentation index and [protocol notes](./docs/PROTOCOL.md) |
+| [`spec/`](./spec/) | Machine-readable golden test vectors |
 | [`research/`](./research/) | Local experiments and benchmarks (no personal tracks in git) |
 | `src/` | Web UI and crypto/stego implementation |
 | `electron/` | Offline desktop shell |

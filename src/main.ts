@@ -13,12 +13,7 @@ import {
   type PasswordOptions,
 } from "./lib/password";
 import { saveWavBlob } from "./lib/save-wav";
-import {
-  embedMessage,
-  extractMessage,
-  maxMessageBytes,
-  StegoError,
-} from "./lib/stego";
+import { extractMessage, maxMessageBytes, StegoError } from "./lib/stego";
 import {
   clearVaultEntries,
   createEntryId,
@@ -38,7 +33,9 @@ import {
   writeVaultLockTimeoutMs,
   type VaultLockTimeoutMs,
 } from "./lib/vault-lock";
+import type { AudioIntegrityReport } from "./lib/audio-integrity";
 import { mountFirstRunGuide } from "./lib/onboarding-ui";
+import type { PipelineProgress } from "./lib/songseal-pipeline";
 import {
   applyStatusA11y,
   handleTabListKeydown,
@@ -47,12 +44,18 @@ import {
   type TabId,
 } from "./lib/ui-a11y";
 import {
+  integritySummaryBadge,
+  renderIntegrityReportHtml,
+} from "./lib/ui-integrity";
+import { encryptWithWorkerOrMain, preferSongsealWorker } from "./lib/worker-client";
+import {
   clonePcm,
   durationSeconds,
   encodeWav,
   yieldToUi,
   type PcmAudio,
 } from "./lib/wav";
+import SongsealWorker from "./workers/songseal.worker?worker";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -81,6 +84,7 @@ const vaultLockTimer = new InactivityLockTimer(readVaultLockTimeoutMs(), () => {
 let generatedSecret = "";
 let creatorMode: "password" | "passphrase" = "password";
 let activeTab: TabId = "encrypt";
+let encryptAbort: AbortController | null = null;
 
 function setStatus(id: string, message: string, kind: "ok" | "error" | "" = ""): void {
   const el = $(id);
@@ -159,6 +163,57 @@ function drawWaveform(original: PcmAudio | null, encoded: PcmAudio | null): void
 
   if (original) draw(original, "#8fbfb0", encoded ? 0.55 : 1);
   if (encoded) draw(encoded, "#e4b56a", 0.9);
+}
+
+function stageLabel(progress: PipelineProgress): string {
+  switch (progress.stage) {
+    case "decode":
+      return progress.detail ?? "Decoding audio…";
+    case "derive":
+      return progress.detail ?? "Deriving keys (PBKDF2)…";
+    case "embed":
+      return progress.detail ?? "Embedding message…";
+    case "wav":
+      return progress.detail ?? "Building WAV…";
+    case "verify":
+      return progress.detail ?? "Verifying integrity…";
+    case "done":
+      return "Complete";
+    default:
+      return progress.detail ?? "Working…";
+  }
+}
+
+function setEncryptProgress(progress: PipelineProgress | null): void {
+  const panel = $("encrypt-pipeline");
+  const fill = $<HTMLSpanElement>("encrypt-progress-fill");
+  const label = $("encrypt-progress-label");
+  const percent = $("encrypt-progress-percent");
+  if (!progress) {
+    panel.classList.add("hidden");
+    fill.style.width = "0%";
+    return;
+  }
+  panel.classList.remove("hidden");
+  fill.style.width = `${Math.round(progress.percent)}%`;
+  label.textContent = stageLabel(progress);
+  percent.textContent = `${Math.round(progress.percent)}%`;
+}
+
+function renderIntegrityReport(report: AudioIntegrityReport): void {
+  const card = $("integrity-report");
+  const badge = $("integrity-badge");
+  const body = $("integrity-report-body");
+  const summary = integritySummaryBadge(report);
+  badge.textContent = summary.text;
+  badge.className = `integrity-badge is-${summary.kind}`;
+  body.innerHTML = renderIntegrityReportHtml(report);
+  card.classList.remove("hidden");
+}
+
+function hideIntegrityReport(): void {
+  $("integrity-report").classList.add("hidden");
+  $("integrity-report-body").innerHTML = "";
 }
 
 function updateCapacity(): void {
@@ -248,6 +303,10 @@ async function saveWavFile(blob: Blob, suggestedName: string): Promise<void> {
   }
 }
 
+function cancelEncryptPipeline(): void {
+  encryptAbort?.abort();
+}
+
 async function encryptAndSave(): Promise<void> {
   if (!originalAudio) {
     setStatus("encrypt-status", "Load a song or generate a demo track first.", "error");
@@ -265,17 +324,28 @@ async function encryptAndSave(): Promise<void> {
   }
 
   const button = $<HTMLButtonElement>("encrypt-save");
+  const cancelButton = $<HTMLButtonElement>("encrypt-cancel");
   button.disabled = true;
-  setStatus("encrypt-status", "Deriving keys and sealing the message into the song…");
+  cancelButton.disabled = false;
+  hideIntegrityReport();
+  encryptAbort?.abort();
+  encryptAbort = new AbortController();
+  setEncryptProgress({ stage: "derive", percent: 0 });
+  setStatus("encrypt-status", "");
   try {
-    const encodedSamples = await embedMessage(originalAudio.samples, message, password);
-    encodedAudio = {
-      sampleRate: originalAudio.sampleRate,
-      channels: originalAudio.channels,
-      samples: encodedSamples,
-    };
+    const result = await encryptWithWorkerOrMain(
+      { pcm: originalAudio },
+      message,
+      password,
+      {
+        signal: encryptAbort.signal,
+        onProgress: setEncryptProgress,
+      },
+    );
+    encodedAudio = clonePcm(result.encoded);
     setStatus("encrypt-status", "Writing the encoded WAV…");
     await refreshPlayers("encoded");
+    renderIntegrityReport(result.integrity);
     if (!encodedBlob) {
       throw new Error("Could not write the encoded WAV.");
     }
@@ -287,7 +357,8 @@ async function encryptAndSave(): Promise<void> {
     );
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      setStatus("encrypt-status", "Save cancelled. The encoded song is still ready to preview.");
+      setStatus("encrypt-status", "Encryption cancelled.");
+      hideIntegrityReport();
     } else {
       setStatus(
         "encrypt-status",
@@ -296,7 +367,10 @@ async function encryptAndSave(): Promise<void> {
       );
     }
   } finally {
+    setEncryptProgress(null);
     button.disabled = false;
+    cancelButton.disabled = true;
+    encryptAbort = null;
   }
 }
 
@@ -736,6 +810,9 @@ function bindUi(): void {
   $("encrypt-save").addEventListener("click", () => {
     void encryptAndSave();
   });
+  $("encrypt-cancel").addEventListener("click", () => {
+    cancelEncryptPipeline();
+  });
   $("encrypt-password-form").addEventListener("submit", (event) => {
     event.preventDefault();
     void encryptAndSave();
@@ -941,6 +1018,7 @@ function bindUi(): void {
 }
 
 async function init(): Promise<void> {
+  preferSongsealWorker(() => new SongsealWorker());
   bindUi();
   mountFirstRunGuide();
   updateTabListA11y(activeTab);
