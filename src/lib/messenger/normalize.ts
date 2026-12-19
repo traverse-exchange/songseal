@@ -64,7 +64,7 @@ function normalizeSettings(raw: unknown): MessengerSettings {
   if (!raw || typeof raw !== "object") return base;
   const obj = raw as Record<string, unknown>;
   return {
-    saveMessageHistory: Boolean(obj.saveMessageHistory),
+    saveMessageHistory: obj.saveMessageHistory === true,
   };
 }
 
@@ -72,11 +72,17 @@ export function normalizeMessengerState(raw: unknown): MessengerState {
   const base = defaultMessengerState();
   if (!raw || typeof raw !== "object") return base;
   const obj = raw as Record<string, unknown>;
+  const settings = normalizeSettings(obj.settings);
+  const history = settings.saveMessageHistory
+    ? Array.isArray(obj.history)
+      ? obj.history.map(normalizeHistory)
+      : []
+    : [];
   return {
     contacts: Array.isArray(obj.contacts) ? obj.contacts.map(normalizeContact) : [],
     inbox: Array.isArray(obj.inbox) ? obj.inbox.map(normalizeInbox) : [],
     outbox: Array.isArray(obj.outbox) ? obj.outbox.map(normalizeOutbox) : [],
-    history: Array.isArray(obj.history) ? obj.history.map(normalizeHistory) : [],
-    settings: normalizeSettings(obj.settings),
+    history,
+    settings,
   };
 }

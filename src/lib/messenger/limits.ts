@@ -10,6 +10,62 @@ export const MAX_MESSENGER_ITEMS_PER_MAILBOX = 200;
 export const MAX_MESSENGER_CONTACTS = 200;
 export const MAX_MESSENGER_HISTORY_ITEMS = 500;
 
+/** Combined raw WAV bytes across inbox and outbox IndexedDB attachments. */
+export const MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES =
+  MAX_MESSENGER_ATTACHMENT_BYTES * MAX_MESSENGER_ITEMS_PER_MAILBOX;
+
+export function messengerAttachmentBytesUsed(
+  inbox: { sizeBytes: number }[],
+  outbox: { sizeBytes: number }[],
+): number {
+  return (
+    inbox.reduce((sum, item) => sum + item.sizeBytes, 0) +
+    outbox.reduce((sum, item) => sum + item.sizeBytes, 0)
+  );
+}
+
+export function assertMessengerAggregateAttachmentBytes(
+  currentBytes: number,
+  addBytes: number,
+): void {
+  const next = currentBytes + addBytes;
+  if (next > MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES) {
+    const capMiB = Math.round(MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES / (1024 * 1024));
+    throw new Error(
+      `Messenger attachment storage is full (aggregate limit ${capMiB} MiB across inbox and outbox). Delete WAVs to free space.`,
+    );
+  }
+}
+
+/** Reject restored or imported metadata that exceeds Phase 1 caps. */
+export function assertMessengerStateWithinLimits(state: {
+  contacts: unknown[];
+  inbox: unknown[];
+  outbox: unknown[];
+  history: unknown[];
+}): void {
+  if (state.contacts.length > MAX_MESSENGER_CONTACTS) {
+    throw new Error(
+      `This backup has too many contacts (maximum ${MAX_MESSENGER_CONTACTS}).`,
+    );
+  }
+  if (state.inbox.length > MAX_MESSENGER_ITEMS_PER_MAILBOX) {
+    throw new Error(
+      `This backup has too many inbox items (maximum ${MAX_MESSENGER_ITEMS_PER_MAILBOX}).`,
+    );
+  }
+  if (state.outbox.length > MAX_MESSENGER_ITEMS_PER_MAILBOX) {
+    throw new Error(
+      `This backup has too many outbox items (maximum ${MAX_MESSENGER_ITEMS_PER_MAILBOX}).`,
+    );
+  }
+  if (state.history.length > MAX_MESSENGER_HISTORY_ITEMS) {
+    throw new Error(
+      `This backup has too many history entries (maximum ${MAX_MESSENGER_HISTORY_ITEMS}).`,
+    );
+  }
+}
+
 export function assertMessengerAttachmentSize(sizeBytes: number): void {
   if (sizeBytes <= 0) {
     throw new Error("The audio file is empty.");

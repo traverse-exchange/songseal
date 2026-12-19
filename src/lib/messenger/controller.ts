@@ -1,5 +1,6 @@
-import { decodeEncodedWav } from "../audio-decode";
 import { createEntryId } from "../vault";
+import { assertVaultSessionActive } from "../vault-session";
+import { decryptWithWorkerOrMain } from "../worker-client";
 import {
   deleteMessengerBlob,
   getMessengerBlob,
@@ -9,7 +10,9 @@ import {
   assertContactCapacity,
   assertHistoryCapacity,
   assertMailboxHasCapacity,
+  assertMessengerAggregateAttachmentBytes,
   assertMessengerAttachmentSize,
+  messengerAttachmentBytesUsed,
 } from "./limits";
 import { defaultMessengerState } from "./defaults";
 import { cloneMessengerState } from "./memory";
@@ -21,11 +24,30 @@ import type {
   MessengerState,
   OutboxItemMeta,
 } from "./types";
-import { extractMessage, StegoError } from "../stego";
+import { StegoError } from "../stego";
 import type { SongsealDesktopSave } from "../save-wav";
 
+export type VaultSessionToken = number;
+
+export type InboxDecryptFn = (
+  file: File,
+  password: string,
+  signal?: AbortSignal,
+) => Promise<string>;
+
+function defaultInboxDecrypt(file: File, password: string, signal?: AbortSignal): Promise<string> {
+  return decryptWithWorkerOrMain(file, password, { signal, forceMainThread: true });
+}
+
+function assertSession(token: VaultSessionToken): void {
+  assertVaultSessionActive(token);
+}
+
 export class MessengerController {
-  constructor(public state: MessengerState = defaultMessengerState()) {}
+  constructor(
+    public state: MessengerState = defaultMessengerState(),
+    private inboxDecrypt: InboxDecryptFn = defaultInboxDecrypt,
+  ) {}
 
   replaceState(next: MessengerState): void {
     this.state = cloneMessengerState(next);
@@ -81,28 +103,43 @@ export class MessengerController {
     }
   }
 
-  async importInboxFile(file: File, contactId: string | null): Promise<InboxItemMeta> {
+  async importInboxFile(
+    file: File,
+    contactId: string | null,
+    vaultSession: VaultSessionToken,
+  ): Promise<InboxItemMeta> {
+    assertSession(vaultSession);
     assertMessengerAttachmentSize(file.size);
     assertMailboxHasCapacity(this.state.inbox.length, "Inbox");
+    const used = messengerAttachmentBytesUsed(this.state.inbox, this.state.outbox);
+    assertMessengerAggregateAttachmentBytes(used, file.size);
     const id = createEntryId();
-    await putMessengerBlob("inbox", id, file);
-    const meta: InboxItemMeta = {
-      id,
-      filename: file.name,
-      sizeBytes: file.size,
-      importedAt: Date.now(),
-      contactId,
-      status: "sealed",
-    };
-    this.state.inbox = [meta, ...this.state.inbox];
-    return meta;
+    try {
+      await putMessengerBlob("inbox", id, file);
+      assertSession(vaultSession);
+      const meta: InboxItemMeta = {
+        id,
+        filename: file.name,
+        sizeBytes: file.size,
+        importedAt: Date.now(),
+        contactId,
+        status: "sealed",
+      };
+      this.state.inbox = [meta, ...this.state.inbox];
+      return meta;
+    } catch (error) {
+      await deleteMessengerBlob("inbox", id).catch(() => {});
+      throw error;
+    }
   }
 
-  async deleteInboxItem(id: string): Promise<void> {
+  async deleteInboxItem(id: string, vaultSession: VaultSessionToken): Promise<void> {
+    assertSession(vaultSession);
     if (!this.state.inbox.some((item) => item.id === id)) {
       return;
     }
     await deleteMessengerBlob("inbox", id);
+    assertSession(vaultSession);
     this.state.inbox = this.state.inbox.filter((item) => item.id !== id);
   }
 
@@ -114,28 +151,40 @@ export class MessengerController {
     blob: Blob,
     filename: string,
     contactId: string | null,
+    vaultSession: VaultSessionToken,
   ): Promise<OutboxItemMeta> {
+    assertSession(vaultSession);
     assertMessengerAttachmentSize(blob.size);
     assertMailboxHasCapacity(this.state.outbox.length, "Outbox");
+    const used = messengerAttachmentBytesUsed(this.state.inbox, this.state.outbox);
+    assertMessengerAggregateAttachmentBytes(used, blob.size);
     const id = createEntryId();
-    await putMessengerBlob("outbox", id, blob);
-    const meta: OutboxItemMeta = {
-      id,
-      filename,
-      sizeBytes: blob.size,
-      createdAt: Date.now(),
-      contactId,
-      markedSent: false,
-    };
-    this.state.outbox = [meta, ...this.state.outbox];
-    return meta;
+    try {
+      await putMessengerBlob("outbox", id, blob);
+      assertSession(vaultSession);
+      const meta: OutboxItemMeta = {
+        id,
+        filename,
+        sizeBytes: blob.size,
+        createdAt: Date.now(),
+        contactId,
+        markedSent: false,
+      };
+      this.state.outbox = [meta, ...this.state.outbox];
+      return meta;
+    } catch (error) {
+      await deleteMessengerBlob("outbox", id).catch(() => {});
+      throw error;
+    }
   }
 
-  async deleteOutboxItem(id: string): Promise<void> {
+  async deleteOutboxItem(id: string, vaultSession: VaultSessionToken): Promise<void> {
+    assertSession(vaultSession);
     if (!this.state.outbox.some((item) => item.id === id)) {
       return;
     }
     await deleteMessengerBlob("outbox", id);
+    assertSession(vaultSession);
     this.state.outbox = this.state.outbox.filter((item) => item.id !== id);
   }
 
@@ -143,10 +192,16 @@ export class MessengerController {
     return [...this.state.outbox].sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  async shareOutboxItem(id: string, desktop?: SongsealDesktopSave | null): Promise<void> {
+  async shareOutboxItem(
+    id: string,
+    vaultSession: VaultSessionToken,
+    desktop?: SongsealDesktopSave | null,
+  ): Promise<void> {
+    assertSession(vaultSession);
     const meta = this.state.outbox.find((item) => item.id === id);
     if (!meta) throw new Error("Outbox item not found.");
     const blob = await getMessengerBlob("outbox", id);
+    assertSession(vaultSession);
     if (!blob) throw new Error("Audio file is missing from local storage.");
     await shareOrSaveWavBlob(blob, meta.filename, desktop);
   }
@@ -178,17 +233,21 @@ export class MessengerController {
   async decryptInboxItem(
     id: string,
     password: string,
+    options: { vaultSession: VaultSessionToken; signal?: AbortSignal },
   ): Promise<{ message: string; meta: InboxItemMeta }> {
+    assertSession(options.vaultSession);
     const meta = this.state.inbox.find((item) => item.id === id);
     if (!meta) throw new Error("Inbox item not found.");
     const blob = await getMessengerBlob("inbox", id);
+    assertSession(options.vaultSession);
     if (!blob) throw new Error("Audio file is missing from local storage.");
     const file = new File([blob], meta.filename, { type: "audio/wav" });
-    const audio = await decodeEncodedWav(file);
     try {
-      const message = await extractMessage(audio.samples, password);
+      const message = await this.inboxDecrypt(file, password, options.signal);
+      assertSession(options.vaultSession);
       meta.status = "opened";
       if (this.state.settings.saveMessageHistory) {
+        assertSession(options.vaultSession);
         this.addHistoryItem({
           id: createEntryId(),
           body: message,
@@ -198,8 +257,12 @@ export class MessengerController {
           inboxItemId: meta.id,
         });
       }
+      assertSession(options.vaultSession);
       return { message, meta };
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw error;
+      }
       if (error instanceof StegoError && error.code === "NO_PAYLOAD") {
         throw new Error("This file does not contain a Songseal message.");
       }

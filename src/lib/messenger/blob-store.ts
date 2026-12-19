@@ -26,18 +26,49 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+/** @internal Simulated IndexedDB latency for integration tests. */
+let putMessengerBlobDelayMs = 0;
+
+export function __test_setPutMessengerBlobDelayMs(ms: number): void {
+  putMessengerBlobDelayMs = ms;
+}
+
 export async function putMessengerBlob(
   kind: MessengerBlobKind,
   id: string,
   blob: Blob,
 ): Promise<void> {
+  if (putMessengerBlobDelayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, putMessengerBlobDelayMs));
+  }
   const bytes = await blob.arrayBuffer();
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName(kind), "readwrite");
     tx.objectStore(storeName(kind)).put(bytes, id);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("Could not store audio."));
+    tx.onerror = () => {
+      const err = tx.error;
+      if (err && (err as DOMException).name === "QuotaExceededError") {
+        reject(
+          new Error(
+            "Could not store audio: local attachment storage is full. Delete inbox or outbox WAVs to free space.",
+          ),
+        );
+        return;
+      }
+      reject(err ?? new Error("Could not store audio."));
+    };
+  });
+}
+
+export async function listMessengerBlobIds(kind: MessengerBlobKind): Promise<string[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName(kind), "readonly");
+    const request = tx.objectStore(storeName(kind)).getAllKeys();
+    request.onsuccess = () => resolve((request.result as IDBValidKey[]).map(String));
+    request.onerror = () => reject(request.error ?? new Error("Could not list audio keys."));
   });
 }
 

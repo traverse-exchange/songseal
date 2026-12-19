@@ -109,9 +109,17 @@ Aligned with hardened `main` audio memory policy (`MAX_MEMORY_BITMAP_BYTES`):
 | Max single inbox/outbox WAV attachment | 200 MiB (same ceiling as PCM bitmap processing) |
 | Max inbox or outbox items | 200 each |
 | Max contacts / history entries | 200 / 500 |
+| Max combined inbox + outbox attachment bytes | Product of per-file and per-mailbox caps (`MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES`) |
 | Max encrypted vault **backup JSON** import size | 8 MiB (metadata only; WAV blobs stay in separate IndexedDB) |
+| Vault inner JSON `schemaVersion` | `2` current; absent/`1` = legacy vault array or early messenger payloads |
 
-Deleting an inbox/outbox entry removes its IndexedDB audio blob **before** dropping vault metadata so orphaned attachments are not left behind.
+Deleting an inbox/outbox entry removes its IndexedDB audio blob **before** dropping vault metadata. On unlock, **reconciliation** removes orphaned blobs and metadata whose blob is missing after an interrupted transaction.
+
+**Vault persist:** Plaintext payload is snapshotted before async key derivation; writes to `songseal-vault` IndexedDB are serialized and rejected if the vault lock generation changed (prevents empty vault overwrites during auto-lock).
+
+**Backup import:** Messenger limits and strict `saveMessageHistory === true` are enforced when parsing restored JSON; vault KDF parameters are validated before PBKDF2.
+
+**Vault session:** Messenger async operations (import, decrypt, delete, share) capture the lock generation and abort state changes if the vault locks or a new session starts; inbox decrypt uses the cancellable worker/main decrypt pipeline tied to vault lock.
 
 ## Reporting
 

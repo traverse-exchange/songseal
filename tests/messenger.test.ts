@@ -16,7 +16,12 @@ import {
 } from "../src/lib/messenger/limits";
 import { vaultPayloadFromEntries, vaultPayloadLooksEncrypted } from "../src/lib/vault-payload";
 import { bytesToBase64 } from "../src/lib/bytes";
+import { currentVaultLockGeneration } from "../src/lib/vault-session";
 import { openVault, sealVault, type VaultEntry } from "../src/lib/vault";
+import { normalizeMessengerState } from "../src/lib/messenger/normalize";
+import { assertMessengerStateWithinLimits, MAX_MESSENGER_CONTACTS } from "../src/lib/messenger/limits";
+import { assertVaultBlobKdfParameters } from "../src/lib/vault-kdf";
+import { parseVaultPayload } from "../src/lib/vault-payload";
 import { clearSensitiveUi, querySensitiveUiElements } from "../src/lib/ui-secrets";
 import { clearMessengerUiOnLock } from "../src/lib/messenger-ui";
 
@@ -71,6 +76,10 @@ describe("messenger vault encryption at rest", () => {
   }, 30_000);
 });
 
+function vaultSession(): number {
+  return currentVaultLockGeneration();
+}
+
 describe("inbox and outbox blob lifecycle", () => {
   beforeEach(async () => {
     const controller = new MessengerController();
@@ -80,20 +89,23 @@ describe("inbox and outbox blob lifecycle", () => {
   it("removes IndexedDB blobs when individual inbox/outbox rows are deleted", async () => {
     const fixture = readFileSync(join(import.meta.dirname, "../spec/fixtures/v2-regression.wav"));
     const controller = new MessengerController();
+    const session = vaultSession();
     const a = await controller.importInboxFile(
       new File([fixture], "a.wav", { type: "audio/wav" }),
       null,
+      session,
     );
     const b = await controller.importInboxFile(
       new File([fixture], "b.wav", { type: "audio/wav" }),
       null,
+      session,
     );
     expect(await countMessengerBlobs("inbox")).toBe(2);
-    await controller.deleteInboxItem(a.id);
+    await controller.deleteInboxItem(a.id, session);
     expect(await countMessengerBlobs("inbox")).toBe(1);
     expect(await getMessengerBlob("inbox", a.id)).toBeNull();
     expect(await getMessengerBlob("inbox", b.id)).not.toBeNull();
-    await controller.deleteInboxItem(b.id);
+    await controller.deleteInboxItem(b.id, session);
     expect(await countMessengerBlobs("inbox")).toBe(0);
   });
 
@@ -101,13 +113,14 @@ describe("inbox and outbox blob lifecycle", () => {
     const fixture = readFileSync(join(import.meta.dirname, "../spec/fixtures/v2-regression.wav"));
     const file = new File([fixture], "sealed-friend.wav", { type: "audio/wav" });
     const controller = new MessengerController();
-    const meta = await controller.importInboxFile(file, null);
+    const session = vaultSession();
+    const meta = await controller.importInboxFile(file, null, session);
     expect(meta.status).toBe("sealed");
     const stored = await getMessengerBlob("inbox", meta.id);
     expect(stored?.size).toBe(file.size);
     const roundTrip = new Uint8Array(await stored!.arrayBuffer());
     expect(Buffer.compare(fixture, roundTrip)).toBe(0);
-    await controller.deleteInboxItem(meta.id);
+    await controller.deleteInboxItem(meta.id, session);
     expect(await getMessengerBlob("inbox", meta.id)).toBeNull();
   });
 
@@ -120,9 +133,14 @@ describe("inbox and outbox blob lifecycle", () => {
     expect(metaFixture).toBeTruthy();
     const file = new File([wavBytes], "vector.wav", { type: "audio/wav" });
     const controller = new MessengerController();
-    const meta = await controller.importInboxFile(file, null);
-    await expect(controller.decryptInboxItem(meta.id, "definitely-wrong")).rejects.toThrow();
-    const result = await controller.decryptInboxItem(meta.id, metaFixture!.password);
+    const session = vaultSession();
+    const meta = await controller.importInboxFile(file, null, session);
+    await expect(
+      controller.decryptInboxItem(meta.id, "definitely-wrong", { vaultSession: session }),
+    ).rejects.toThrow();
+    const result = await controller.decryptInboxItem(meta.id, metaFixture!.password, {
+      vaultSession: session,
+    });
     expect(result.message).toBe(metaFixture!.message);
     expect(result.meta.status).toBe("opened");
   }, 60_000);
@@ -131,12 +149,51 @@ describe("inbox and outbox blob lifecycle", () => {
     const fixture = readFileSync(join(import.meta.dirname, "../spec/fixtures/v2-regression.wav"));
     const blob = new Blob([fixture], { type: "audio/wav" });
     const controller = new MessengerController();
-    const meta = await controller.addOutboxBlob(blob, "out.wav", null);
+    const session = vaultSession();
+    const meta = await controller.addOutboxBlob(blob, "out.wav", null, session);
     const stored = await getMessengerBlob("outbox", meta.id);
     const roundTrip = new Uint8Array(await stored!.arrayBuffer());
     expect(Buffer.compare(fixture, roundTrip)).toBe(0);
-    await controller.deleteOutboxItem(meta.id);
+    await controller.deleteOutboxItem(meta.id, session);
   });
+});
+
+describe("backup restore schema validation", () => {
+  it('treats string "false" for saveMessageHistory as off and drops history', () => {
+    const state = normalizeMessengerState({
+      contacts: [],
+      inbox: [],
+      outbox: [],
+      history: [{ id: "h", body: "secret", sourceFilename: "x.wav", recoveredAt: 1 }],
+      settings: { saveMessageHistory: "false" },
+    });
+    expect(state.settings.saveMessageHistory).toBe(false);
+    expect(state.history).toHaveLength(0);
+  });
+
+  it("rejects backups with too many contacts before vault open", () => {
+    const contacts = Array.from({ length: MAX_MESSENGER_CONTACTS + 1 }, (_, i) => ({
+      id: `c-${i}`,
+      displayName: `C${i}`,
+      password: "p",
+    }));
+    expect(() =>
+      parseVaultPayload({
+        entries: vaultEntries,
+        messenger: { contacts, inbox: [], outbox: [], history: [], settings: {} },
+      }),
+    ).toThrow(/too many contacts/);
+    expect(() => assertMessengerStateWithinLimits({ contacts, inbox: [], outbox: [], history: [] })).toThrow();
+  });
+
+  it("rejects out-of-bounds vault KDF iterations before PBKDF2", async () => {
+    const controller = new MessengerController();
+    const blob = await sealVault("master", { entries: vaultEntries, messenger: controller.state });
+    const low = { ...blob, iterations: 1_000 };
+    expect(() => assertVaultBlobKdfParameters(low)).toThrow(/KDF parameters/);
+    const high = { ...blob, iterations: 9_000_000 };
+    expect(() => assertVaultBlobKdfParameters(high)).toThrow(/KDF parameters/);
+  }, 30_000);
 });
 
 describe("messenger resource limits", () => {

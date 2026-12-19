@@ -1,12 +1,35 @@
 import { bytesToBase64, randomBytes } from "./bytes";
 import { defaultMessengerState } from "./messenger/defaults";
-import type { VaultEntry } from "./vault";
+import { assertMessengerStateWithinLimits } from "./messenger/limits";
 import { normalizeMessengerState } from "./messenger/normalize";
+import { cloneMessengerState } from "./messenger/memory";
 import type { MessengerState } from "./messenger/types";
+import type { VaultEntry } from "./vault";
+
+/** Inner JSON schema written by current Songseal builds (`schemaVersion` on vault plaintext). */
+export const VAULT_INNER_SCHEMA_VERSION = 2;
 
 export interface VaultPayload {
+  /** Absent or `1` — legacy array-only or pre-version messenger payloads. `2` — explicit schema. */
+  schemaVersion?: number;
   entries: VaultEntry[];
   messenger: MessengerState;
+}
+
+/** Deep clone vault plaintext before any async KDF work (immune to lock-time mutation). */
+export function snapshotVaultPayload(payload: VaultPayload): VaultPayload {
+  return JSON.parse(JSON.stringify(payload)) as VaultPayload;
+}
+
+export function sealVaultPayloadShape(
+  entries: VaultEntry[],
+  messenger: MessengerState,
+): VaultPayload {
+  return {
+    schemaVersion: VAULT_INNER_SCHEMA_VERSION,
+    entries: entries.map((entry) => ({ ...entry })),
+    messenger: cloneMessengerState(messenger),
+  };
 }
 
 function newEntryId(): string {
@@ -26,6 +49,7 @@ function normalizeEntry(raw: unknown): VaultEntry {
 
 export function vaultPayloadFromEntries(entries: VaultEntry[]): VaultPayload {
   return {
+    schemaVersion: 1,
     entries,
     messenger: defaultMessengerState(),
   };
@@ -33,19 +57,31 @@ export function vaultPayloadFromEntries(entries: VaultEntry[]): VaultPayload {
 
 export function parseVaultPayload(parsed: unknown): VaultPayload {
   if (Array.isArray(parsed)) {
-    return {
+    const payload: VaultPayload = {
+      schemaVersion: 1,
       entries: parsed.map(normalizeEntry),
       messenger: defaultMessengerState(),
     };
+    assertMessengerStateWithinLimits(payload.messenger);
+    return payload;
   }
   if (parsed && typeof parsed === "object") {
     const obj = parsed as Record<string, unknown>;
+    const schemaVersion =
+      typeof obj.schemaVersion === "number" ? obj.schemaVersion : 1;
+    if (schemaVersion > VAULT_INNER_SCHEMA_VERSION) {
+      throw new Error(
+        "This vault was saved with a newer Songseal version. Update the app to open it.",
+      );
+    }
     const entries = Array.isArray(obj.entries) ? obj.entries.map(normalizeEntry) : [];
     const messenger = normalizeMessengerState(obj.messenger);
     if (!Array.isArray(obj.entries) && entries.length === 0) {
       throw new Error("Vault contents are invalid.");
     }
-    return { entries, messenger };
+    const payload: VaultPayload = { schemaVersion, entries, messenger };
+    assertMessengerStateWithinLimits(payload.messenger);
+    return payload;
   }
   throw new Error("Vault contents are invalid.");
 }
