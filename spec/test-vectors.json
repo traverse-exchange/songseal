@@ -304,7 +304,7 @@
       "innerPlaintextHex": "03011300000048656c6c6f2c20536f6e677365616c20763321",
       "aesCiphertextHex": "c26e6a5f6f76e67f8290ee70258d368d0793a7e74b1e9d77bcb92d3558969692149a162da25aa5bb0c",
       "wirePayloadPrefixHex": "35000000a1b2c3d4e5f60708090a0b0cc26e6a5f6f76e67f8290ee70258d368d0793a7e74b1e9d77bcb92d3558969692149a162da25aa5bb0c",
-      "payloadPaddedHex": "35000000a1b2c3d4e5f60708090a0b0cc26e6a5f6f76e67f8290ee70258d368d0793a7e74b1e9d77bcb92d3558969692149a162da25aa5bb0c288c89d722297841b3fde263e17f4e269555fd7352889c7e6f04e4cf62032e5e08874518871ba9ed234c4e4395267af5fd4f412403d98028377e30f9f223a53f61609b75c79f97b03e084dc7c24bcdf8d185fcc4a593211797c6f7c13d469eb4d7b61d342a6bfab464b88c388a1325c7f7cbf3fd565d9f644455910802aa08147144c1000181a4f7e9c815d5ec4314418fe7a01bb69345369a42147be2ddd17e7c306b87fa90d166c538e1afe44a922e81f686ad276833bffd1a5db678c7df7d30bd23f1681469c45d12772c0526d92f49c11fa3e6e421903270448360a114ba728c5bfd2c1bee4b6c14bd5a1e0efefe6cc3ae2e09e1f366b31ffcae39cbe02f406b653060f1d9a71ee0119925e75f63af17e83339ac74fe74ac54781ed21304e7f5eea3f94389124b26729daebcc687cb38c1aed87de7608478c48f68143d2c8e05b094ff2c35a283d07b63bc7f7d91f2a15bcd85e820655fa3a832e4934999e846e394ac82f440a1035e674dbed94f3b1bddb6b04e70744c9771ee285e648ee281b7ed012cd6a9f326529251d0d1f8f43a8535e86391666ef05b8edaa3d973eb157eab576c34f38030dd70c877c4c400e20c6dcf8728f0fb4afa2cc52810e5dfdf85d2454ba196c9224259f6f051b39c2ef80f4baa9544b280914b8a77c8e31db1c8eca6cd0b37ee5d3fa408e05df07d07b4fb964ce7b68ad79c4edc947862e440b22019ac0971390ff18e8b87888f1a5f0224997d8b2d56394a334e84d007cf29a7ed24461a63e335ec32956099c5d19e65db6955b0a44961afdca92c4abd76350cbe7331d4109813a93429ac483bf6a4021cf7f1324e8136ce1a6db50142954d6808877b853aaed457dd6fde72b1aaa7db2c5df65f77fa3d66939c71dd1844623bf6038c2a295c2f2b54a5ffd2d0129973d1d03604ae58b991a301be6971683f32ba6aacb4034015c6e82e78e3761fc677c6fc70628d2b3cebea984e50ba97a3917416c3ac780f95031ee7d272db96a3d4c76ffd6a7befd50b70c6acf46721e7ce45ed5fd0bcef76a1a126686ec6f57f0b73a8ad850216d0b2bd59241cf353162e23f18656133b11262e229170e1873bdfe238b8e86d8d368cb54789317a40d5a8dd028d6b25f0e5c54012ff7379555ef042cc6327d9f60487260f92e46295cc1c0fcfd45fcbe4622b36873355a5749463472ccecb0d884a0a4d74efc0d997b686d3db2d4c8eae5c7b988403a35b48a1dbf282f22232664cb241bf6affb363e97330878d199bbae09720fd84bfadd814284af10ada3dfc54262a0b7e98f218163dd9716cd80b5612ef7c31c9a596a9db93980affe4b09140609073adf80e64abfe01096e92627bc2ba30cd005087559ae6cd21ca5f6e3b803c49ebbbe442ef509acbad51760550ac57d3725287746d11adf19239bb287f3b5c86f7f0427832e433eb0f22c2c409dff1e6f5a811aeed7a8d09bdc083466d9f13f73244fb46d8e8e32ea6c62c9f7a8996e34fe714c8eb35a69415942a0f7167a0192de20c74855018640c76f5f54da6c095d1540e06912ef40bb9080efa395d629e1a97edc8bdc8ce7162fbbef8af3b0b80b2185d08303d33094731a35a8ae123daf54f78b3cdb4e86feabfe177fde76d8473809d3e668c1de4276130694d",
+      "payloadPaddedHex": "35000000a1b2c3d4e5f60708090a0b0cc26e6a5f6f76e67f8290ee70258d368d0793a7e74b1e9d77bcb92d3558969692149a162da25aa5bb0cf1d43834cc97979a6dcd7532dc5a0683847402bc12fef538a8ebded97d36e509d736e6d5ebcafbab962ce22c3f759c3d78958ca9cdcd62aa3acb9298466c087ab54088cfcc08e4f8ada27d1376015c8cb0049c2ace4252bca2c8226894501927aee5d5a28e65a85c1126d0032907923b1b40ff8a5afd9f3d83af912be6123e218fde1c73f45968d2025f0c061d820fa706976dca16ff01afdf61ae455658b3e68a1a0e4a1413e557407c8235839f2608e659bbb7bb0a08d7cfa0fde513ad0f6b1b01d4533f54e5eae40dc12318d4b0cbb3e758474f8081d2bccd1b37ef29deb870a11212e0d755b1ae868261e84d4cc1d17f24b973019ed01a74c0f9e8c189137fb1e9b13002229e6adc49827407ffd968e45ce1a32e17afa6e5fa3d5db612bc79691d352c38fab639597c3286ae5a9048b4ff25306b1516301a7e0ba02b3830c810e9ea6ae5499d36e60b746c63e51a86ca7228b29f727f101d6b556f5a9681d414346534333cbb80ae2431752b0b429ece810babfa353ca1255ef204c3399885bf7ada00f51787ed40cc87c7f83354def3792d3fb55f5746beeb578a950bab000f0ece2f0fd3190310f8c593a63d49e52e2f92acbfbc4ee21c9450608db97dff844183f545d400989210394b89ce43a6f4b2f03adecc7608c9234b9af92b10fe6949866b2aa5db0832947571b9ba108b55e8c9125528b605fae151d327fce18ed12fc90b25af6fece2ad3d9a5045b65cfac1aea1ccf48693534ab0032b25ae2ae5a5bf4a3b20bd870b521014e6db5bf1477fa95b1c9a06cee25a34463d9ae9aaff949db0eb1400463fa911a93d7dfd8ec33c15a090260a3823d9b2b846c620f3b799bf0554add3456db1c1fe9ff4e6a88a2dc32db9a9cd0fdc7ade948237158082653311d48ddb52478154a463a965940e335be8f4fb029b0b042f1912f567cefec65b9a5911d2296129efe53fb7276a6d08545113d242e3c6897d2402618c29cbd8eb5fdad606805dd4be5b973e3a0649537dfb8046e446e43f308959245415f8201e815cbbc42b9adab44d2a03ceda064125ad09e661d173ff5dbbef39c657e4488209142c32d7e2d32243475af348fe4d4189df9bc19283c368883a0ed3160fd22d1f175a458c67a215dc79fe93d650a089c2659e1fee0ff759da2ef61cc59e2880699724786761cc0f6e56ebcfc6c051fd3534341f4b5bc5082468ffe1a0ea706264ba681b17a0167a045dc66437052761957f36ad4dc97879f0bc4f62b4cf9b132c13f1e6a80e3ad19c8ad155c2dada49a8bc26ef6d09fc83b5e9ceb01a3ebc6633e6d965e2848a25df3f001f5835447257b446128e9a2729125116cf461f27e0b9719a231ab21ada858d347c520c6b6c3edfb963f76ddf3c6689d84637d213f370116f4b781bae9b1be6796c37fd69c24f85bc93e98ced4aa976e745667fc4bc9b3a63fe2316fffa366f65966f1b497616e8f2307764a2242e759e680a0d78af28d1c52e8e3065e47141e366774313601ae2bda14f5159a96a9883e0e3800c73205e802889af9978b0fac0906d678cbc3c745fc21d77460107e564fb44f7bf3f3233262ac1ffc11ffeb290511260bae3173925cc430eeb78f8896c1fb5593d3efaf751525c870d1b85a85743672afbeabebd73c79b",
       "saltSampleIndices": [
         404,
         7773,
@@ -438,136 +438,136 @@
       "payloadSampleIndexCount": 9872,
       "encodedSampleChangesPreview": [
         {
-          "index": 4,
-          "value": 549
-        },
-        {
-          "index": 6,
-          "value": 823
-        },
-        {
-          "index": 8,
-          "value": -906
-        },
-        {
-          "index": 11,
-          "value": -493
-        },
-        {
-          "index": 14,
-          "value": -84
-        },
-        {
-          "index": 23,
-          "value": -852
-        },
-        {
-          "index": 24,
-          "value": -713
-        },
-        {
-          "index": 26,
-          "value": -439
-        },
-        {
-          "index": 29,
-          "value": -30
-        },
-        {
-          "index": 34,
-          "value": 657
-        },
-        {
-          "index": 35,
-          "value": 792
-        },
-        {
-          "index": 36,
-          "value": 931
-        },
-        {
-          "index": 38,
-          "value": -798
-        },
-        {
-          "index": 39,
-          "value": -659
-        },
-        {
-          "index": 46,
-          "value": 298
-        },
-        {
-          "index": 48,
-          "value": 572
-        },
-        {
-          "index": 50,
-          "value": 846
-        },
-        {
-          "index": 52,
-          "value": -879
-        },
-        {
-          "index": 53,
-          "value": -744
-        },
-        {
-          "index": 55,
-          "value": -470
-        },
-        {
-          "index": 56,
-          "value": -331
-        },
-        {
-          "index": 58,
-          "value": -57
-        },
-        {
           "index": 59,
           "value": 78
-        },
-        {
-          "index": 62,
-          "value": 491
-        },
-        {
-          "index": 67,
-          "value": -825
-        },
-        {
-          "index": 68,
-          "value": -690
-        },
-        {
-          "index": 72,
-          "value": -142
-        },
-        {
-          "index": 75,
-          "value": 271
-        },
-        {
-          "index": 76,
-          "value": 406
         },
         {
           "index": 79,
           "value": 819
         },
         {
-          "index": 81,
-          "value": -910
+          "index": 98,
+          "value": -582
         },
         {
-          "index": 83,
-          "value": -636
+          "index": 117,
+          "value": 20
+        },
+        {
+          "index": 139,
+          "value": -968
+        },
+        {
+          "index": 169,
+          "value": -860
+        },
+        {
+          "index": 177,
+          "value": 236
+        },
+        {
+          "index": 235,
+          "value": 178
+        },
+        {
+          "index": 247,
+          "value": -177
+        },
+        {
+          "index": 275,
+          "value": -343
+        },
+        {
+          "index": 296,
+          "value": 533
+        },
+        {
+          "index": 355,
+          "value": 610
+        },
+        {
+          "index": 370,
+          "value": 664
+        },
+        {
+          "index": 440,
+          "value": 251
+        },
+        {
+          "index": 444,
+          "value": 799
+        },
+        {
+          "index": 451,
+          "value": -243
+        },
+        {
+          "index": 479,
+          "value": -409
+        },
+        {
+          "index": 498,
+          "value": 193
+        },
+        {
+          "index": 652,
+          "value": -722
+        },
+        {
+          "index": 659,
+          "value": 239
+        },
+        {
+          "index": 664,
+          "value": 922
+        },
+        {
+          "index": 695,
+          "value": -834
+        },
+        {
+          "index": 713,
+          "value": -367
+        },
+        {
+          "index": 744,
+          "value": -124
+        },
+        {
+          "index": 771,
+          "value": -425
+        },
+        {
+          "index": 775,
+          "value": 123
+        },
+        {
+          "index": 888,
+          "value": -406
+        },
+        {
+          "index": 919,
+          "value": -159
+        },
+        {
+          "index": 946,
+          "value": -464
+        },
+        {
+          "index": 993,
+          "value": -28
+        },
+        {
+          "index": 1034,
+          "value": -414
+        },
+        {
+          "index": 1038,
+          "value": 134
         }
       ],
-      "encodedSampleChangeCount": 4920,
-      "wavSha256": "c9a4bd66b74240d3219f9a8c64fc2881e34e6fa99bc27540ec6c9c3c4e7c52f0",
+      "encodedSampleChangeCount": 303,
+      "wavSha256": "db0017b05140bb7a4ac386f59f9ec91be5bd0ca5af0030199b2c594e50e393d0",
       "decodedMessage": "Hello, Songseal v3!"
     }
   ]

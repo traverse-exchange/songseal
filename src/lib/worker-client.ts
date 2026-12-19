@@ -9,9 +9,28 @@ import type { PcmAudio } from "./wav";
 export interface EncryptJobResult extends EncryptPipelineResult {}
 
 let workerFactory: (() => Worker) | null = null;
+let activeWorker: Worker | null = null;
 
 export function preferSongsealWorker(factory: () => Worker): void {
   workerFactory = factory;
+}
+
+export function terminateActiveCryptoWorker(): void {
+  if (activeWorker) {
+    activeWorker.terminate();
+    activeWorker = null;
+  }
+}
+
+function trackWorker(worker: Worker): Worker {
+  activeWorker = worker;
+  return worker;
+}
+
+function clearWorker(worker: Worker): void {
+  if (activeWorker === worker) {
+    activeWorker = null;
+  }
 }
 
 function canUseWorker(): boolean {
@@ -36,7 +55,7 @@ export async function encryptWithWorkerOrMain(
     return runEncryptPipeline(input, message, password, options);
   }
 
-  const worker = workerFactory!();
+  const worker = trackWorker(workerFactory!());
   const id = createId();
   const signal = options?.signal;
   const onAbort = () => worker.postMessage({ type: "cancel", id });
@@ -59,11 +78,13 @@ export async function encryptWithWorkerOrMain(
         }
         if (data.type === "aborted") {
           reject(new DOMException("Songseal operation cancelled.", "AbortError"));
+          clearWorker(worker);
           worker.terminate();
           return;
         }
         if (data.type === "error") {
           reject(Object.assign(new Error(data.message), { name: data.name ?? "Error" }));
+          clearWorker(worker);
           worker.terminate();
           return;
         }
@@ -84,11 +105,13 @@ export async function encryptWithWorkerOrMain(
             encodedWav: new Uint8Array(data.encodedWav),
             integrity: data.integrity,
           });
+          clearWorker(worker);
           worker.terminate();
         }
       };
       worker.onerror = (err) => {
         reject(err.error ?? new Error("Worker failed."));
+        clearWorker(worker);
         worker.terminate();
       };
 
@@ -138,7 +161,7 @@ export async function decryptWithWorkerOrMain(
     return result.message;
   }
 
-  const worker = workerFactory!();
+  const worker = trackWorker(workerFactory!());
   const id = createId();
   const signal = options?.signal;
   const onAbort = () => worker.postMessage({ type: "cancel", id });
@@ -158,21 +181,25 @@ export async function decryptWithWorkerOrMain(
         }
         if (data.type === "aborted") {
           reject(new DOMException("Songseal operation cancelled.", "AbortError"));
+          clearWorker(worker);
           worker.terminate();
           return;
         }
         if (data.type === "error") {
           reject(new Error(data.message));
+          clearWorker(worker);
           worker.terminate();
           return;
         }
         if (data.type === "decrypt-result") {
           resolve(data.message);
+          clearWorker(worker);
           worker.terminate();
         }
       };
       worker.onerror = (err) => {
         reject(err.error ?? new Error("Worker failed."));
+        clearWorker(worker);
         worker.terminate();
       };
 

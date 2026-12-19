@@ -7,7 +7,7 @@ import {
   StegoError,
 } from "../src/lib/stego";
 
-describe("v3 large-buffer stress", () => {
+describe("v4 large-buffer stress", () => {
   const sampleRate = 44_100;
   const channels = 2;
   /** ~30 s stereo @ 44.1 kHz — CI timing budget; multi-minute files are supported up to `MAX_SAMPLE_COUNT`. */
@@ -31,9 +31,21 @@ describe("v3 large-buffer stress", () => {
     const heapAfter = process.memoryUsage().heapUsed;
 
     expect(decoded).toBe(message);
-    expect(t1 - t0).toBeLessThan(90_000);
-    expect(heapAfter - heapBefore).toBeLessThan(512 * 1024 * 1024);
-    expect(mid - t0).toBeLessThan(60_000);
+    const embedMs = mid - t0;
+    const totalMs = t1 - t0;
+    const heapDelta = heapAfter - heapBefore;
+    // eslint-disable-next-line no-console
+    console.log(
+      JSON.stringify({
+        benchmark: "v4-stress-30s-stereo",
+        embedMs: Math.round(embedMs),
+        totalMs: Math.round(totalMs),
+        heapDeltaBytes: heapDelta,
+      }),
+    );
+    expect(totalMs).toBeLessThan(45_000);
+    expect(heapDelta).toBeLessThan(120 * 1024 * 1024);
+    expect(embedMs).toBeLessThan(30_000);
   }, 120_000);
 
   it("rejects songs above MAX_SAMPLE_COUNT with a clear error", () => {

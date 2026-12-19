@@ -13,7 +13,7 @@ import {
   type PasswordOptions,
 } from "./lib/password";
 import { saveWavBlob } from "./lib/save-wav";
-import { extractMessage, maxMessageBytes, StegoError } from "./lib/stego";
+import { maxMessageBytes, StegoError } from "./lib/stego";
 import {
   clearVaultEntries,
   createEntryId,
@@ -36,7 +36,12 @@ import {
 import { clearSensitiveUi, querySensitiveUiElements } from "./lib/ui-secrets";
 import type { AudioIntegrityReport } from "./lib/audio-integrity";
 import { mountFirstRunGuide } from "./lib/onboarding-ui";
-import type { PipelineProgress } from "./lib/songseal-pipeline";
+import { EncryptVerificationError, type PipelineProgress } from "./lib/songseal-pipeline";
+import {
+  assertVaultSessionActive,
+  bumpVaultLockGeneration,
+  currentVaultLockGeneration,
+} from "./lib/vault-session";
 import {
   applyStatusA11y,
   handleTabListKeydown,
@@ -48,7 +53,12 @@ import {
   integritySummaryBadge,
   renderIntegrityReportHtml,
 } from "./lib/ui-integrity";
-import { encryptWithWorkerOrMain, preferSongsealWorker } from "./lib/worker-client";
+import {
+  decryptWithWorkerOrMain,
+  encryptWithWorkerOrMain,
+  preferSongsealWorker,
+  terminateActiveCryptoWorker,
+} from "./lib/worker-client";
 import {
   clonePcm,
   durationSeconds,
@@ -86,6 +96,7 @@ let generatedSecret = "";
 let creatorMode: "password" | "passphrase" = "password";
 let activeTab: TabId = "encrypt";
 let encryptAbort: AbortController | null = null;
+let decryptAbort: AbortController | null = null;
 
 function setStatus(id: string, message: string, kind: "ok" | "error" | "" = ""): void {
   const el = $(id);
@@ -306,6 +317,17 @@ async function saveWavFile(blob: Blob, suggestedName: string): Promise<void> {
 
 function cancelEncryptPipeline(): void {
   encryptAbort?.abort();
+  terminateActiveCryptoWorker();
+}
+
+function cancelDecryptPipeline(): void {
+  decryptAbort?.abort();
+  terminateActiveCryptoWorker();
+}
+
+function cancelAllCryptoWork(): void {
+  cancelEncryptPipeline();
+  cancelDecryptPipeline();
 }
 
 async function encryptAndSave(): Promise<void> {
@@ -333,6 +355,7 @@ async function encryptAndSave(): Promise<void> {
   encryptAbort = new AbortController();
   setEncryptProgress({ stage: "derive", percent: 0 });
   setStatus("encrypt-status", "");
+  const vaultSession = currentVaultLockGeneration();
   try {
     const result = await encryptWithWorkerOrMain(
       { pcm: originalAudio },
@@ -343,10 +366,19 @@ async function encryptAndSave(): Promise<void> {
         onProgress: setEncryptProgress,
       },
     );
+    assertVaultSessionActive(vaultSession);
+    if (result.integrity.payloadAuthenticated !== "pass") {
+      encodedAudio = null;
+      await refreshPlayers("encoded");
+      throw new EncryptVerificationError(
+        "Post-encode verification failed. The output was discarded and cannot be saved.",
+      );
+    }
     encodedAudio = clonePcm(result.encoded);
     setStatus("encrypt-status", "Writing the encoded WAV…");
     await refreshPlayers("encoded");
     renderIntegrityReport(result.integrity);
+    assertVaultSessionActive(vaultSession);
     if (!encodedBlob) {
       throw new Error("Could not write the encoded WAV.");
     }
@@ -357,9 +389,15 @@ async function encryptAndSave(): Promise<void> {
       "ok",
     );
   } catch (error) {
+    encodedAudio = null;
+    encodedBlob = null;
+    await refreshPlayers("encoded");
     if (error instanceof DOMException && error.name === "AbortError") {
       setStatus("encrypt-status", "Encryption cancelled.");
       hideIntegrityReport();
+    } else if (error instanceof EncryptVerificationError) {
+      hideIntegrityReport();
+      setStatus("encrypt-status", error.message, "error");
     } else {
       setStatus(
         "encrypt-status",
@@ -407,12 +445,25 @@ async function decryptCurrent(): Promise<void> {
   const button = $<HTMLButtonElement>("decrypt-run");
   button.disabled = true;
   setStatus("decrypt-status", "Checking the hidden payload and decrypting…");
+  const vaultSession = currentVaultLockGeneration();
+  cancelDecryptPipeline();
+  decryptAbort = new AbortController();
   try {
-    const message = await extractMessage(decryptAudio.samples, password);
+    const wavBlob = pcmToWavBlob(decryptAudio);
+    const file = new File([wavBlob], "songseal-decrypt.wav", { type: "audio/wav" });
+    const message = await decryptWithWorkerOrMain(file, password, {
+      signal: decryptAbort.signal,
+      forceMainThread: true,
+    });
+    assertVaultSessionActive(vaultSession);
     $("decrypt-message").textContent = message;
     $("decrypt-result").classList.remove("hidden");
     setStatus("decrypt-status", "Message recovered.", "ok");
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      setStatus("decrypt-status", "Decryption cancelled.");
+      return;
+    }
     if (error instanceof StegoError && error.code === "NO_PAYLOAD") {
       setStatus("decrypt-status", "This file does not contain a Songseal message.", "error");
     } else if (error instanceof StegoError && error.code === "AUTH_FAILED") {
@@ -429,6 +480,7 @@ async function decryptCurrent(): Promise<void> {
       );
     }
   } finally {
+    decryptAbort = null;
     button.disabled = false;
   }
 }
@@ -689,6 +741,8 @@ function bumpVaultActivity(): void {
 }
 
 function lockVault(fromAutoLock = false): void {
+  bumpVaultLockGeneration();
+  cancelAllCryptoWork();
   stopVaultLockWatch();
   vaultUnlocked = false;
   clearVaultEntries(vaultEntries);

@@ -273,15 +273,36 @@ v3 uses the **same wire payload, inner plaintext, and capacity rules as format v
 
 1. `block = SHA256(seed || counter_BE32)` for `counter = 0, 1, …`.
 2. Draw 32-bit big-endian values from each block; reject values `≥ floor(2³² / sampleCount) * sampleCount`; map `value % sampleCount` with rejection on duplicates / excluded indices (same collision handling as legacy v1 / §5.7).
-3. Memory: only a `Set` of chosen indices sized to `bitCount` (plus excluded), never `O(sampleCount)`.
+3. Memory while selecting indices: an `IndexBitmap` over `sampleCount` (one byte per sample marked used) plus streaming embed/extract — **no** `Uint32Array` of length `maxPayloadBytes * 8` (which would be `O(sampleCount)` and hundreds of MB on long tracks).
 
 **v3 salt:** `selectUniqueIndicesKeystream(sampleCount, 128, SHA256("songseal.salt.v3" || sampleCountSeed))`
 
 **v3 payload:** `selectUniqueIndicesKeystream(sampleCount, maxPayloadBytes * 8, SHA256("songseal.payload.v3" || stegoKey), excluded=saltSlots)`
 
+**v3 padding:** `pseudoRandomPadDrbg` — SHA-256 counter DRBG over `SHA256("songseal.pad.v3" || stegoKey)` (unauthenticated; decoders ignore padding bytes).
+
 Decryption mirrors §5.8 with v3 labels, `parseWireInnerPlaintext(..., 0x03)`, and `assertSampleCountWithinLimits`.
 
-New encoders MUST use v3. Encoders MUST NOT write v2 or v1.
+Encoders MUST NOT write v2 or v1. Decoders MUST support v1, v2, and v3 indefinitely.
+
+---
+
+## 5.10 Format v4 — data layout (current default)
+
+v4 uses the same authenticated wire body and inner plaintext envelope as v2/v3. Inner version byte MUST be `0x04`.
+
+| Purpose | Label | Key material |
+|---------|--------|----------------|
+| Salt scatter | `songseal.salt.v4` | `sampleCountSeed` |
+| Payload scatter | `songseal.payload.v4` | `stegoKey` (32 bytes) |
+
+**Scatter count:** only `wireLength * 8` bits (not full `maxPayloadBytes * 8`). Unused LSB capacity outside the wire is left unchanged. This bounds encode/decode time and working memory on long tracks and mobile.
+
+**Sample-index selection:** same SHA-256 counter DRBG as v3 (`forEachScatterIndexKeystream`).
+
+**Limits (reference):** desktop `MAX_SAMPLE_COUNT` = 158_760_000 interleaved PCM samples (~30 min stereo @ 44.1 kHz); mobile `MOBILE_MAX_SAMPLE_COUNT` = 26_460_000 (~5 min stereo @ 44.1 kHz). Exceeding limits → `StegoError` `CAPACITY` with a friendly message.
+
+New encoders MUST use v4.
 
 ---
 

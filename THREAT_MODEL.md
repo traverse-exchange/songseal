@@ -47,7 +47,15 @@ Without the correct password, decryption fails with the same authentication erro
 
 ## Legacy formats v1 and v2
 
-v1 encodings include a detectable `SS01` header in the LSB stream. v2 used a 32-bit-folded mulberry32 scatter (weaker index selection). Songseal still decrypts both, but **new encodings always use v3** (HMAC-SHA-256 keystream scatter and explicit sample-count limits).
+v1 encodings include a detectable `SS01` header in the LSB stream. v2 used a 32-bit-folded mulberry32 scatter (weaker index selection). v3 uses a **SHA-256 counter DRBG** (`HashDrbg`: `SHA-256(seed ‖ uint32_be(counter))`) for scatter indices and scatters payload bits across almost all available LSB capacity.
+
+**New encodings use format v4**: same authenticated wire body as v2/v3, but scatter only the actual wire bytes (not the full track capacity), using the same SHA-256 counter DRBG with v4 domain labels (`songseal.salt.v4`, `songseal.payload.v4`). Padding in v3/v2 uses a keyed DRBG stream derived from `songseal.pad.v3` / `songseal.pad.v2` (not authenticated; decoders ignore padding).
+
+### Mobile networking and backups
+
+- **Android**: `android:allowBackup="false"`, `fullBackupContent="false"`, and data-extraction rules exclude vault data from cloud/device backup. `network_security_config.xml` disallows cleartext; the Capacitor WebView loads bundled assets from `https://localhost` only.
+- **iOS**: App Transport Security disallows arbitrary loads; `ITSAppUsesNonExemptEncryption` is `false` (standard AES in the app only — verify annually for export compliance).
+- Songseal does not open application network sockets for user content; `INTERNET` on Android is required by the Capacitor host WebView, not for exfiltration.
 
 ## Reporting
 
