@@ -75,6 +75,27 @@ Other mobile notes:
 - **iOS**: `ITSAppUsesNonExemptEncryption` is `false` (standard AES in the app only — verify annually for export compliance).
 - Songseal does not open application network sockets for user content; `INTERNET` on Android is required by the Capacitor host WebView, not for exfiltration.
 
+## Phase 1 Messenger — local inbox/outbox storage
+
+Messenger (contacts, inbox, outbox, opt-in history) is **local-only**; there is no sync or messaging relay.
+
+### What is encrypted vs not
+
+| Data | At rest on device |
+|------|-------------------|
+| Contact names, notes, shared passwords | Inside the **vault blob** (AES-256-GCM + master passphrase) in IndexedDB `songseal-vault` |
+| Inbox/outbox **metadata** (filename, timestamps, contact link, sealed/opened status) | Same vault blob (`VaultPayload.messenger`) |
+| Opt-in **recovered message history** | Same vault blob, only if the user enables history |
+| **Inbox/outbox WAV attachments** | IndexedDB `songseal-messenger-blobs` as the **raw carrier audio** (`ArrayBuffer` round-trip) |
+
+**Inbox WAV attachments are not encrypted as a whole file.** The sealed song is stored as an **unencrypted audio blob** so it stays playable and **byte-for-byte identical** to the imported file. Security boundaries are separate:
+
+1. **Hidden message payload** inside the WAV — still AES-256-GCM under the song password (steganography layer); not exposed until the user explicitly decrypts.
+2. **Messenger metadata** about the attachment — encrypted in the vault, not written to plaintext `localStorage`.
+3. **Carrier WAV bytes** — intentionally unchanged in IndexedDB; anyone with filesystem/backup access to the device can copy or play the sealed song without the vault master passphrase (they still need the **song password** to read the hidden message).
+
+Auto-lock clears decrypted contacts, history, and inbox decrypt UI from memory; it does not delete sealed WAV blobs from IndexedDB.
+
 ## Reporting
 
 If you find a security issue in Songseal, follow [SECURITY.md](./SECURITY.md) (GitHub private advisories preferred). Do not open a public issue with exploit details.
