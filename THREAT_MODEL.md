@@ -1,0 +1,54 @@
+# Songseal threat model
+
+Songseal is a browser-only tool that hides password-protected messages in the least significant bits of 16-bit PCM WAV audio. This document states what that design does and does not protect against.
+
+## Trust assumptions
+
+- You trust the browser and device you run Songseal in for the duration of use.
+- You use a strong, unique password and share it only off-network (in person, pass card, etc.).
+- Encoded songs stay in **lossless WAV**. Re-encoding to MP3, AAC, or streaming formats destroys the payload.
+
+## What Songseal protects against
+
+| Threat | Mitigation |
+|--------|------------|
+| Casual inspection of LSBs for a static “Songseal” marker | **Format v2** embeds only a random salt at length-derived positions and password-keyed ciphertext. There is no plaintext `SS01` / magic header in the audio. |
+| Confidentiality of the hidden message without the password | AES-256-GCM after PBKDF2-SHA256 (600,000 iterations) with per-message salt and IV. |
+| Integrity of the hidden message payload | GCM authentication tag; wrong password, tampered embedded bits, or truncation fails decryption. |
+| Network disclosure of audio, message, or password | No backend; processing is local. |
+| Offline password handoff via QR pass card | QR is rendered locally, not uploaded. |
+
+## What Songseal does **not** protect against
+
+| Threat | Why |
+|--------|-----|
+| Malware, keyloggers, or a compromised OS | Anything on the device can read passwords and decrypted messages while you use the app. |
+| Weak or reused passwords | Offline guessing and credential stuffing against stolen files remain your risk. |
+| Forensic comparison to an identical original release | If an attacker has the same commercial master, differencing WAVs can reveal that LSBs changed. |
+| Authentication of the **musical recording** as a whole | Only embedded ciphertext is authenticated. Editing non-embedded samples (upper PCM bits) is not detected. |
+| Lossy re-compression or format conversion | Destroys LSB payload. |
+| Long-term secrecy if the password is recorded or leaked | Cryptography cannot fix credential compromise. |
+| Memory remanence on the device | See **Honesty caveats** below; vault auto-lock clears references and zeros `Uint8Array` buffers where used. |
+| Specialized steganalysis | See **Honesty caveats** below; format v2 removes trivial magic-byte detection only. |
+
+## Honesty caveats
+
+### Steganography is not provably undetectable
+
+Removing the recognizable static header (format v2) stops **trivial signature detection**—for example, grepping LSBs for a fixed magic string. It does **not** prove or guarantee **statistical undetectability**. An adversary with a matching original file can still diff WAVs and see LSB changes; specialized steganalysis may also flag unnatural LSB patterns. Songseal’s goal is indistinguishability from casual inspection and absence of a public format marker, not resistance to a skilled steganalyst with side information.
+
+### Memory wiping is best-effort in the browser
+
+Calling `buffer.fill(0)` on `Uint8Array` values (vault lock, crypto helpers) is **best-effort hygiene**. It cannot guarantee that every copy of a secret has been erased from the JavaScript engine, browser internals, garbage-collected objects, WASM, WebCrypto handles, or OS memory. Passwords held as JavaScript **strings** are not zeroable at all; locking the vault clears application references but not underlying runtime copies.
+
+## Decrypt behavior (v2)
+
+Without the correct password, decryption fails with the same authentication error whether the WAV contains a v2 payload or is an ordinary unencoded song (v2 is attempted first; legacy v1 files still decrypt after v2 failure).
+
+## Legacy format v1
+
+Older encodings include a detectable `SS01` header in the LSB stream. Songseal still decrypts them but **new encodings always use v2**.
+
+## Reporting
+
+If you find a security issue in Songseal, report it responsibly to the repository maintainers rather than opening a public issue with exploit details.

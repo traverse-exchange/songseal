@@ -23,11 +23,15 @@ Songseal has no backend. Encryption, steganography, password generation, QR rend
 - AES-256-GCM with a fresh 96-bit IV for every message
 - PBKDF2-SHA256 with 600,000 iterations and a fresh 128-bit salt
 - Separate encryption and steganography keys derived from the password
+- Format **v2** steganography: random salt plus password-keyed ciphertext (no plaintext magic in LSBs); legacy v1 WAVs still decrypt
 - Keyed LSB spread-spectrum embedding across 16-bit PCM samples
+- Vault auto-lock on inactivity (default 5 minutes) and optional lock when the tab is hidden
 - Vault entries stored in IndexedDB, encrypted with AES-256-GCM
 - No network requests for audio, messages, or passwords
 
 Wrong passwords and tampered or re-compressed audio fail authentication without revealing partial plaintext.
+
+See **[THREAT_MODEL.md](./THREAT_MODEL.md)** for what Songseal does and does not protect against, including format v2 (no static LSB header in new encodings).
 
 ## Run locally (web)
 

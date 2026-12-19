@@ -2,9 +2,11 @@ import {
   bitsToBytes,
   bytesToBits,
   crc32,
+  randomBytes,
   utf8Bytes,
   toArrayBuffer,
   utf8Text,
+  wipe,
 } from "./bytes";
 import {
   deriveMessageKeys,
@@ -12,15 +14,22 @@ import {
   IV_BYTES,
   PBKDF2_ITERATIONS,
   SALT_BYTES,
-} from "./crypto";
-import { domainSeed, selectUniqueIndices } from "./prng";
+} from "./crypto"; // encryptMessage used by v1 legacy path
+import { domainSeed, selectUniqueIndices, selectUniqueIndicesSync } from "./prng";
 
+/** Legacy format v1 magic — absent from v2 payloads. */
 export const MAGIC = utf8Bytes("SS01");
 export const HEADER_VERSION = 1;
+export const FORMAT_VERSION_V2 = 2;
 export const LSB_DEPTH = 1;
 export const HEADER_BYTES = 42;
 export const HEADER_BITS = HEADER_BYTES * 8;
 export const GCM_TAG_BYTES = 16;
+export const SALT_BITS = SALT_BYTES * 8;
+export const V2_WIRE_PREFIX_BYTES = 4;
+export const V2_INNER_META_BYTES = 6;
+export const V2_EMBED_OVERHEAD_BYTES =
+  V2_WIRE_PREFIX_BYTES + IV_BYTES + V2_INNER_META_BYTES + GCM_TAG_BYTES;
 
 export class StegoError extends Error {
   readonly code: "NO_PAYLOAD" | "AUTH_FAILED" | "CAPACITY" | "INVALID";
@@ -43,7 +52,7 @@ export interface StegoHeader {
   ciphertextLength: number;
 }
 
-function writeHeader(header: StegoHeader): Uint8Array {
+function writeHeaderV1(header: StegoHeader): Uint8Array {
   const bytes = new Uint8Array(HEADER_BYTES);
   bytes.set(MAGIC, 0);
   bytes[4] = header.version;
@@ -56,7 +65,7 @@ function writeHeader(header: StegoHeader): Uint8Array {
   return bytes;
 }
 
-function readHeader(bytes: Uint8Array): StegoHeader {
+function readHeaderV1(bytes: Uint8Array): StegoHeader {
   if (bytes.length !== HEADER_BYTES) {
     throw new StegoError("NO_PAYLOAD", "This file does not contain a Songseal message.");
   }
@@ -107,17 +116,21 @@ function extractBits(samples: Int16Array, positions: Uint32Array): Uint8Array {
   return bits;
 }
 
-export function maxMessageBytes(sampleCount: number): number {
-  const payloadBits = sampleCount - HEADER_BITS;
-  if (payloadBits < GCM_TAG_BYTES * 8) return 0;
-  return Math.floor(payloadBits / 8) - GCM_TAG_BYTES;
+function sampleCountSeed(sampleCount: number): Uint8Array {
+  const buf = new Uint8Array(4);
+  new DataView(buf.buffer).setUint32(0, sampleCount, true);
+  return buf;
 }
 
-export function ciphertextFits(sampleCount: number, ciphertextLength: number): boolean {
-  return HEADER_BITS + ciphertextLength * 8 <= sampleCount;
+async function saltPositionsV2(sampleCount: number): Promise<Uint32Array> {
+  if (sampleCount < SALT_BITS) {
+    throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
+  }
+  const seed = await domainSeed("songseal.salt.v2", sampleCountSeed(sampleCount));
+  return selectUniqueIndices(sampleCount, SALT_BITS, seed);
 }
 
-async function headerPositions(sampleCount: number): Promise<Uint32Array> {
+async function headerPositionsV1(sampleCount: number): Promise<Uint32Array> {
   if (sampleCount < HEADER_BITS) {
     throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
@@ -125,7 +138,7 @@ async function headerPositions(sampleCount: number): Promise<Uint32Array> {
   return selectUniqueIndices(sampleCount, HEADER_BITS, seed);
 }
 
-async function payloadPositions(
+async function payloadPositionsV1(
   sampleCount: number,
   ciphertextLength: number,
   stegoKey: Uint8Array,
@@ -140,19 +153,209 @@ async function payloadPositions(
   );
 }
 
-export async function embedMessage(
+export function maxPayloadBytesV2(sampleCount: number): number {
+  const payloadBits = sampleCount - SALT_BITS;
+  if (payloadBits < V2_EMBED_OVERHEAD_BYTES * 8) return 0;
+  return Math.floor(payloadBits / 8);
+}
+
+export function maxMessageBytes(sampleCount: number): number {
+  const payloadBytes = maxPayloadBytesV2(sampleCount);
+  return Math.max(0, payloadBytes - V2_EMBED_OVERHEAD_BYTES);
+}
+
+export function ciphertextFits(sampleCount: number, ciphertextLength: number): boolean {
+  return HEADER_BITS + ciphertextLength * 8 <= sampleCount;
+}
+
+function pseudoRandomPadSync(length: number, padSeed: Uint8Array): Uint8Array {
+  if (length <= 0) return new Uint8Array(0);
+  let state = 0;
+  for (let i = 0; i < padSeed.length; i++) {
+    state = Math.imul(state ^ padSeed[i]!, 0x85eb_ca6b);
+  }
+  const out = new Uint8Array(length);
+  let a = state | 0;
+  for (let i = 0; i < length; i++) {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    out[i] = (t ^ (t >>> 14)) >>> 24;
+  }
+  return out;
+}
+
+function buildV2InnerPlaintext(message: string): Uint8Array {
+  const encoded = utf8Bytes(message);
+  const inner = new Uint8Array(V2_INNER_META_BYTES + encoded.length);
+  inner[0] = FORMAT_VERSION_V2;
+  inner[1] = LSB_DEPTH;
+  new DataView(inner.buffer).setUint32(2, encoded.length, true);
+  inner.set(encoded, V2_INNER_META_BYTES);
+  return inner;
+}
+
+function parseV2InnerPlaintext(bytes: Uint8Array): string {
+  if (bytes.length < V2_INNER_META_BYTES) {
+    throw new StegoError("INVALID", "This Songseal message uses an unsupported format.");
+  }
+  const version = bytes[0]!;
+  const lsbDepth = bytes[1]!;
+  if (version !== FORMAT_VERSION_V2 || lsbDepth !== LSB_DEPTH) {
+    throw new StegoError("INVALID", "This Songseal message uses an unsupported format.");
+  }
+  const msgLen = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(2, true);
+  if (V2_INNER_META_BYTES + msgLen > bytes.length) {
+    throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
+  }
+  return utf8Text(bytes.subarray(V2_INNER_META_BYTES, V2_INNER_META_BYTES + msgLen));
+}
+
+async function embedMessageV2(
   samples: Int16Array,
   message: string,
   password: string,
   iterations = PBKDF2_ITERATIONS,
 ): Promise<Int16Array> {
-  if (!password) {
-    throw new StegoError("INVALID", "A password is required.");
-  }
-  if (!message) {
-    throw new StegoError("INVALID", "A message is required.");
+  const inner = buildV2InnerPlaintext(message);
+  const ciphertextLength = inner.length + GCM_TAG_BYTES;
+  const bodyLength = IV_BYTES + ciphertextLength;
+  const wireLength = V2_WIRE_PREFIX_BYTES + bodyLength;
+  const maxPayload = maxPayloadBytesV2(samples.length);
+  if (wireLength > maxPayload) {
+    throw new StegoError(
+      "CAPACITY",
+      "This message is too large for the selected song.",
+    );
   }
 
+  const salt = randomBytes(SALT_BYTES);
+  const iv = randomBytes(IV_BYTES);
+  const { aesKey, stegoKey } = await deriveMessageKeys(password, salt, iterations);
+
+  let ciphertext: Uint8Array;
+  try {
+    ciphertext = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: toArrayBuffer(iv) },
+        aesKey,
+        toArrayBuffer(inner),
+      ),
+    );
+  } finally {
+    wipe(inner);
+  }
+
+  const body = new Uint8Array(bodyLength);
+  body.set(iv, 0);
+  body.set(ciphertext, IV_BYTES);
+  wipe(iv);
+  wipe(ciphertext);
+
+  const payload = new Uint8Array(maxPayload);
+  new DataView(payload.buffer).setUint32(0, bodyLength, true);
+  payload.set(body, V2_WIRE_PREFIX_BYTES);
+  wipe(body);
+
+  const padSeed = await domainSeed("songseal.pad.v2", stegoKey);
+  const pad = pseudoRandomPadSync(maxPayload - wireLength, padSeed);
+  payload.set(pad, wireLength);
+  wipe(pad);
+
+  const output = new Int16Array(samples);
+  const saltSlots = await saltPositionsV2(output.length);
+  embedBits(output, saltSlots, bytesToBits(salt));
+  wipe(salt);
+
+  const payloadSeed = await domainSeed("songseal.payload.v2", stegoKey);
+  const payloadSlots = selectUniqueIndicesSync(
+    output.length,
+    maxPayload * 8,
+    payloadSeed,
+    new Set(saltSlots),
+  );
+  embedBits(output, payloadSlots, bytesToBits(payload));
+  wipe(payload);
+  wipe(stegoKey);
+
+  return output;
+}
+
+async function extractMessageV2(
+  samples: Int16Array,
+  password: string,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<string> {
+  const maxPayload = maxPayloadBytesV2(samples.length);
+  if (maxPayload < V2_EMBED_OVERHEAD_BYTES) {
+    throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
+  }
+
+  const saltSlots = await saltPositionsV2(samples.length);
+  const salt = bitsToBytes(extractBits(samples, saltSlots));
+  const { aesKey, stegoKey } = await deriveMessageKeys(password, salt, iterations);
+  wipe(salt);
+
+  const payloadSeed = await domainSeed("songseal.payload.v2", stegoKey);
+  const payloadSlots = selectUniqueIndicesSync(
+    samples.length,
+    maxPayload * 8,
+    payloadSeed,
+    new Set(saltSlots),
+  );
+  wipe(stegoKey);
+
+  const payload = bitsToBytes(extractBits(samples, payloadSlots));
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const bodyLength = view.getUint32(0, true);
+  const minBody = IV_BYTES + V2_INNER_META_BYTES + GCM_TAG_BYTES;
+  if (
+    bodyLength < minBody ||
+    V2_WIRE_PREFIX_BYTES + bodyLength > maxPayload
+  ) {
+    wipe(payload);
+    throw new StegoError(
+      "AUTH_FAILED",
+      "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.",
+    );
+  }
+
+  const iv = payload.slice(V2_WIRE_PREFIX_BYTES, V2_WIRE_PREFIX_BYTES + IV_BYTES);
+  const ciphertext = payload.slice(
+    V2_WIRE_PREFIX_BYTES + IV_BYTES,
+    V2_WIRE_PREFIX_BYTES + bodyLength,
+  );
+  wipe(payload);
+
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: toArrayBuffer(iv) },
+      aesKey,
+      toArrayBuffer(ciphertext),
+    );
+    const plainBytes = new Uint8Array(plain);
+    try {
+      return parseV2InnerPlaintext(plainBytes);
+    } finally {
+      wipe(plainBytes);
+    }
+  } catch {
+    throw new StegoError(
+      "AUTH_FAILED",
+      "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.",
+    );
+  } finally {
+    wipe(iv);
+    wipe(ciphertext);
+  }
+}
+
+async function embedMessageV1(
+  samples: Int16Array,
+  message: string,
+  password: string,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<Int16Array> {
   const encoded = utf8Bytes(message);
   const ciphertextLength = encoded.length + GCM_TAG_BYTES;
   if (!ciphertextFits(samples.length, ciphertextLength)) {
@@ -168,7 +371,7 @@ export async function embedMessage(
   }
 
   const output = new Int16Array(samples);
-  const header = writeHeader({
+  const header = writeHeaderV1({
     version: HEADER_VERSION,
     lsbDepth: LSB_DEPTH,
     salt: payload.salt,
@@ -176,23 +379,86 @@ export async function embedMessage(
     ciphertextLength: payload.ciphertext.length,
   });
 
-  const headerSlots = await headerPositions(output.length);
+  const headerSlots = await headerPositionsV1(output.length);
   embedBits(output, headerSlots, bytesToBits(header));
 
-  const payloadSlots = await payloadPositions(
+  const payloadSlots = await payloadPositionsV1(
     output.length,
     payload.ciphertext.length,
     payload.stegoKey,
     headerSlots,
   );
   embedBits(output, payloadSlots, bytesToBits(payload.ciphertext));
+  wipe(payload.stegoKey);
   return output;
 }
 
+async function extractMessageV1(
+  samples: Int16Array,
+  password: string,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<string> {
+  let header: StegoHeader;
+  try {
+    header = await extractHeader(samples);
+  } catch (error) {
+    if (error instanceof StegoError) throw error;
+    throw new StegoError("NO_PAYLOAD", "This file does not contain a Songseal message.");
+  }
+
+  const { aesKey, stegoKey } = await deriveMessageKeys(
+    password,
+    header.salt,
+    iterations,
+  );
+
+  const headerSlots = await headerPositionsV1(samples.length);
+  const payloadSlots = await payloadPositionsV1(
+    samples.length,
+    header.ciphertextLength,
+    stegoKey,
+    headerSlots,
+  );
+  wipe(stegoKey);
+
+  const ciphertext = bitsToBytes(extractBits(samples, payloadSlots));
+
+  try {
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: toArrayBuffer(header.iv) },
+      aesKey,
+      toArrayBuffer(ciphertext),
+    );
+    return utf8Text(new Uint8Array(plain));
+  } catch {
+    throw new StegoError(
+      "AUTH_FAILED",
+      "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.",
+    );
+  } finally {
+    wipe(ciphertext);
+  }
+}
+
+export async function embedMessage(
+  samples: Int16Array,
+  message: string,
+  password: string,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<Int16Array> {
+  if (!password) {
+    throw new StegoError("INVALID", "A password is required.");
+  }
+  if (!message) {
+    throw new StegoError("INVALID", "A message is required.");
+  }
+  return embedMessageV2(samples, message, password, iterations);
+}
+
 export async function extractHeader(samples: Int16Array): Promise<StegoHeader> {
-  const headerSlots = await headerPositions(samples.length);
+  const headerSlots = await headerPositionsV1(samples.length);
   const headerBytes = bitsToBytes(extractBits(samples, headerSlots));
-  const header = readHeader(headerBytes);
+  const header = readHeaderV1(headerBytes);
   if (
     header.ciphertextLength < GCM_TAG_BYTES ||
     !ciphertextFits(samples.length, header.ciphertextLength)
@@ -211,42 +477,53 @@ export async function extractMessage(
     throw new StegoError("INVALID", "A password is required.");
   }
 
-  let header: StegoHeader;
+  let v2Error: StegoError | null = null;
   try {
-    header = await extractHeader(samples);
+    return await extractMessageV2(samples, password, iterations);
   } catch (error) {
-    if (error instanceof StegoError) throw error;
+    if (error instanceof StegoError && error.code === "AUTH_FAILED") {
+      v2Error = error;
+    } else if (error instanceof StegoError && error.code === "INVALID") {
+      throw error;
+    } else if (!(error instanceof StegoError)) {
+      v2Error = new StegoError(
+        "AUTH_FAILED",
+        "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.",
+      );
+    } else {
+      v2Error = error;
+    }
+  }
+
+  try {
+    return await extractMessageV1(samples, password, iterations);
+  } catch (v1Error) {
+    if (v2Error) throw v2Error;
+    if (v1Error instanceof StegoError) throw v1Error;
     throw new StegoError("NO_PAYLOAD", "This file does not contain a Songseal message.");
   }
+}
 
-  const { aesKey, stegoKey } = await deriveMessageKeys(
-    password,
-    header.salt,
-    iterations,
-  );
-
-  const headerSlots = await headerPositions(samples.length);
-  const payloadSlots = await payloadPositions(
-    samples.length,
-    header.ciphertextLength,
-    stegoKey,
-    headerSlots,
-  );
-  const ciphertext = bitsToBytes(extractBits(samples, payloadSlots));
-
-  try {
-    const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: toArrayBuffer(header.iv) },
-      aesKey,
-      toArrayBuffer(ciphertext),
-    );
-    return utf8Text(new Uint8Array(plain));
-  } catch {
-    throw new StegoError(
-      "AUTH_FAILED",
-      "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.",
-    );
+/** Extract one LSB per sample (for tests and indistinguishability checks). */
+export function extractLsbStream(samples: Int16Array): Uint8Array {
+  const out = new Uint8Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    out[i] = readLsb(samples[i]!);
   }
+  return out;
+}
+
+/** Legacy v1 encoder retained for tests that compare formats. */
+export async function embedMessageV1Legacy(
+  samples: Int16Array,
+  message: string,
+  password: string,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<Int16Array> {
+  if (!password || !message) {
+    throw new StegoError("INVALID", "A password and message are required.");
+  }
+  return embedMessageV1(samples, message, password, iterations);
 }
 
 export function samplesDifferOnlyInLsb(original: Int16Array, encoded: Int16Array): boolean {
@@ -255,4 +532,15 @@ export function samplesDifferOnlyInLsb(original: Int16Array, encoded: Int16Array
     if ((original[i]! & ~1) !== (encoded[i]! & ~1)) return false;
   }
   return true;
+}
+
+export function bufferContainsAscii(haystack: Uint8Array, needle: string): boolean {
+  const n = utf8Bytes(needle);
+  outer: for (let i = 0; i <= haystack.length - n.length; i++) {
+    for (let j = 0; j < n.length; j++) {
+      if (haystack[i + j] !== n[j]) continue outer;
+    }
+    return true;
+  }
+  return false;
 }

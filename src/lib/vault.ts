@@ -1,4 +1,12 @@
-import { base64ToBytes, bytesToBase64, randomBytes, toArrayBuffer, utf8Bytes, utf8Text } from "./bytes";
+import {
+  base64ToBytes,
+  bytesToBase64,
+  randomBytes,
+  toArrayBuffer,
+  utf8Bytes,
+  utf8Text,
+  wipe,
+} from "./bytes";
 import {
   deriveBitsFromPassword,
   importAesKey,
@@ -44,7 +52,7 @@ export async function sealVault(
   const iv = randomBytes(IV_BYTES);
   const raw = await deriveBitsFromPassword(masterPassphrase, salt, 256, iterations);
   const key = await importAesKey(raw);
-  raw.fill(0);
+  wipe(raw);
   const ciphertext = new Uint8Array(
     await crypto.subtle.encrypt(
       { name: "AES-GCM", iv: toArrayBuffer(iv) },
@@ -82,7 +90,7 @@ export async function openVault(
     blob.iterations,
   );
   const key = await importAesKey(raw);
-  raw.fill(0);
+  wipe(raw);
   try {
     const plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: toArrayBuffer(iv) },
@@ -147,6 +155,16 @@ export async function clearVaultBlob(): Promise<void> {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error("Could not clear the vault."));
   });
+}
+
+/** Drop decrypted vault entries from memory (strings are cleared by removing references). */
+export function clearVaultEntries(entries: VaultEntry[]): void {
+  for (const entry of entries) {
+    entry.password = "";
+    entry.label = "";
+    entry.note = "";
+  }
+  entries.length = 0;
 }
 
 export function vaultBlobLooksEncrypted(blob: VaultBlob, entries: VaultEntry[]): boolean {
