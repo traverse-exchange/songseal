@@ -1,4 +1,4 @@
-import { decodeAudioFile, decodeEncodedWav } from "./audio-decode";
+import { decodeAudioFile, decodeEncodedWav, decodeEncodedWavBytes } from "./audio-decode";
 import { buildAudioIntegrityReport, type AudioIntegrityReport } from "./audio-integrity";
 import { embedMessage, extractMessage } from "./stego";
 import { clonePcm, encodeWav, type PcmAudio } from "./wav";
@@ -110,10 +110,11 @@ export async function runEncryptPipeline(
   throwIfAborted(signal);
   report(onProgress, "wav", 100);
 
-  report(onProgress, "verify", 0, "Verifying payload…");
+  report(onProgress, "verify", 0, "Verifying payload from exported WAV bytes…");
   let authenticated = false;
   try {
-    const roundTrip = await extractMessage(encoded.samples, password);
+    const fromSerialized = decodeEncodedWavBytes(encodedWav);
+    const roundTrip = await extractMessage(fromSerialized.samples, password);
     authenticated = roundTrip === message;
   } catch {
     authenticated = false;
@@ -123,7 +124,7 @@ export async function runEncryptPipeline(
   if (!authenticated) {
     wipe(encoded.samples);
     throw new EncryptVerificationError(
-      "Post-encode verification failed. The output was discarded and cannot be saved.",
+      "Post-encode verification failed. The exported WAV could not be recovered and cannot be saved.",
     );
   }
 

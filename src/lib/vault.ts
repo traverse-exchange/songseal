@@ -1,5 +1,4 @@
 import {
-  base64ToBytes,
   bytesToBase64,
   randomBytes,
   toArrayBuffer,
@@ -19,7 +18,7 @@ import {
   VaultPersistNotCommittedError,
 } from "./vault-persist-errors";
 import { currentVaultLockGeneration } from "./vault-session";
-import { assertVaultBlobKdfParameters } from "./vault-kdf";
+import { assertVaultKdfIterations, validateVaultBlobEnvelope } from "./vault-kdf";
 import {
   parseVaultPayload,
   snapshotVaultPayload,
@@ -59,6 +58,7 @@ export async function sealVault(
   if (!masterPassphrase) {
     throw new Error("A master passphrase is required.");
   }
+  assertVaultKdfIterations(iterations);
   const frozen = snapshotVaultPayload(payload);
   const salt = randomBytes(SALT_BYTES);
   const iv = randomBytes(IV_BYTES);
@@ -89,15 +89,12 @@ export async function openVault(
   if (!masterPassphrase) {
     throw new Error("A master passphrase is required.");
   }
-  assertVaultBlobKdfParameters(blob);
-  const salt = base64ToBytes(blob.salt);
-  const iv = base64ToBytes(blob.iv);
-  const ciphertext = base64ToBytes(blob.ciphertext);
+  const { salt, iv, ciphertext, iterations } = validateVaultBlobEnvelope(blob);
   const raw = await deriveBitsFromPassword(
     masterPassphrase,
     salt,
     256,
-    blob.iterations,
+    iterations,
   );
   const key = await importAesKey(raw);
   wipe(raw);
