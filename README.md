@@ -85,6 +85,40 @@ Push a version tag (for example `v1.0.1`) or run the **Release desktop** workflo
 | Windows | NSIS installer (`.exe`), portable `.exe` |
 | Linux | `.AppImage`, `.deb` |
 
+## Mobile app (iOS & Android)
+
+Songseal ships in the same repository as a **Capacitor** shell around the identical Vite `dist/` bundle. Mobile uses the same TypeScript v2 crypto, steganography, and encrypted vault as web and desktop — no duplicated logic.
+
+On native iOS and Android, **Encrypt & Save** writes the lossless WAV to app cache via `@capacitor/filesystem`, then opens the system **Share / Save to Files** sheet (`@capacitor/share`). Desktop still uses Electron’s save dialog; the browser keeps File System Access API or download fallback.
+
+### Develop locally
+
+```bash
+npm install
+npm run icons          # desktop + mobile launcher icons from public/favicon.svg
+npm run mobile:sync    # npm run build && npx cap sync
+npm run mobile:ios     # open Xcode (macOS)
+npm run mobile:android # open Android Studio
+```
+
+- **iOS:** Open `ios/App/App.xcodeproj` in Xcode, pick a simulator or device, and run. For TestFlight or the App Store, configure signing (Apple Developer team, provisioning profile) and archive a release build.
+- **Android:** Open the `android/` folder in Android Studio and run on an emulator or device.
+
+`npm run mobile:sync` copies the production web build into the native projects; run it after UI or crypto changes.
+
+### Download a test APK (no Android Studio)
+
+Push a version tag (`v*`) or run the **Build mobile** workflow manually on GitHub Actions. The **android** job uploads a debug `.apk` artifact (`songseal-android-debug-apk`) you can sideload for testing.
+
+### Store release signing
+
+| Store | Notes |
+| --- | --- |
+| **Google Play** | Create a release keystore, set signing in Android Studio / `gradle` release config, and upload an **AAB** or signed APK from a release build (`./gradlew bundleRelease` after configuring signing). |
+| **Apple App Store** | Use Xcode **Archive**, validate, and distribute with an App Store Connect app record and distribution certificate. |
+
+The Android manifest declares `INTERNET` only because the Capacitor WebView host requires it to load bundled `https://` assets. Songseal does not fetch remote audio, messages, or passwords.
+
 ## Word list
 
 Passphrases use the EFF large wordlist by Joseph Bonneau / Electronic Frontier Foundation, licensed under [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/).

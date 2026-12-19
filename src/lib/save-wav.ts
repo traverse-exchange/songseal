@@ -1,3 +1,5 @@
+import { isCapacitorNativePlatform, saveWavViaCapacitor } from "./mobile-save";
+
 export type SaveWavResult = "saved" | "cancelled";
 
 export type SongsealDesktopSave = {
@@ -5,8 +7,8 @@ export type SongsealDesktopSave = {
 };
 
 /**
- * Persists a WAV blob via the Electron desktop bridge, the File System Access API,
- * or a transient download link (browser fallback).
+ * Persists a WAV blob via the Electron desktop bridge, Capacitor native share on mobile,
+ * the File System Access API, or a transient download link (browser fallback).
  */
 export async function saveWavBlob(
   blob: Blob,
@@ -16,6 +18,10 @@ export async function saveWavBlob(
   if (desktop?.saveWavFile) {
     const saved = await desktop.saveWavFile(suggestedName, await blob.arrayBuffer());
     return saved ? "saved" : "cancelled";
+  }
+
+  if (isCapacitorNativePlatform()) {
+    return saveWavViaCapacitor(blob, suggestedName);
   }
 
   const picker = (
