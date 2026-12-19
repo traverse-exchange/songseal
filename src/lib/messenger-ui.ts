@@ -1,4 +1,6 @@
 import { MessengerController } from "./messenger/controller";
+import { cloneMessengerState } from "./messenger/memory";
+import { persistMessengerChange } from "./messenger-ui-persist";
 import {
   MESSENGER_IDENTITY_DISCLAIMER,
   MESSENGER_STORAGE_DISCLAIMER,
@@ -116,10 +118,17 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         remove.textContent = "Delete";
         remove.addEventListener("click", () => {
           void (async () => {
+            const snapshot = cloneMessengerState(deps.controller.state);
             deps.controller.deleteContact(contact.id);
-            await deps.persistVault();
-            renderMessengerPanels(deps);
-            deps.setStatus("contacts-status", "Contact deleted.", "ok");
+            await persistMessengerChange(
+              deps.persistVault,
+              (message, kind) => deps.setStatus("contacts-status", message, kind),
+              {
+                successMessage: "Contact deleted.",
+                rollback: () => deps.controller.replaceState(snapshot),
+                onSuccess: () => renderMessengerPanels(deps),
+              },
+            );
           })();
         });
 
@@ -199,10 +208,27 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         del.addEventListener("click", () => {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
-            await deps.controller.deleteInboxItem(item.id, vaultSession);
-            await deps.persistVault();
-            renderMessengerPanels(deps);
-            deps.setStatus("inbox-status", "Inbox item and audio removed.", "ok");
+            const snapshot = cloneMessengerState(deps.controller.state);
+            try {
+              await deps.controller.deleteInboxItem(item.id, vaultSession);
+            } catch (error) {
+              deps.setStatus(
+                "inbox-status",
+                error instanceof Error ? error.message : "Could not delete inbox item.",
+                "error",
+              );
+              return;
+            }
+            await persistMessengerChange(
+              deps.persistVault,
+              (message, kind) => deps.setStatus("inbox-status", message, kind),
+              {
+                successMessage: "Inbox item and audio removed.",
+                failureFallback: "Audio was removed, but vault metadata could not be saved.",
+                rollback: () => deps.controller.replaceState(snapshot),
+                onSuccess: () => renderMessengerPanels(deps),
+              },
+            );
           })();
         });
 
@@ -268,9 +294,19 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         sent.textContent = item.markedSent ? "Unmark sent" : "Mark sent";
         sent.addEventListener("click", () => {
           void (async () => {
+            const previous = item.markedSent;
             item.markedSent = !item.markedSent;
-            await deps.persistVault();
-            renderMessengerPanels(deps);
+            await persistMessengerChange(
+              deps.persistVault,
+              (message, kind) => deps.setStatus("outbox-status", message, kind),
+              {
+                successMessage: previous ? "Marked as not sent." : "Marked as sent.",
+                rollback: () => {
+                  item.markedSent = previous;
+                },
+                onSuccess: () => renderMessengerPanels(deps),
+              },
+            );
           })();
         });
 
@@ -281,10 +317,27 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         del.addEventListener("click", () => {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
-            await deps.controller.deleteOutboxItem(item.id, vaultSession);
-            await deps.persistVault();
-            renderMessengerPanels(deps);
-            deps.setStatus("outbox-status", "Outbox item and audio removed.", "ok");
+            const snapshot = cloneMessengerState(deps.controller.state);
+            try {
+              await deps.controller.deleteOutboxItem(item.id, vaultSession);
+            } catch (error) {
+              deps.setStatus(
+                "outbox-status",
+                error instanceof Error ? error.message : "Could not delete outbox item.",
+                "error",
+              );
+              return;
+            }
+            await persistMessengerChange(
+              deps.persistVault,
+              (message, kind) => deps.setStatus("outbox-status", message, kind),
+              {
+                successMessage: "Outbox item and audio removed.",
+                failureFallback: "Audio was removed, but vault metadata could not be saved.",
+                rollback: () => deps.controller.replaceState(snapshot),
+                onSuccess: () => renderMessengerPanels(deps),
+              },
+            );
           })();
         });
 
@@ -333,9 +386,17 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         remove.textContent = "Delete";
         remove.addEventListener("click", () => {
           void (async () => {
+            const snapshot = cloneMessengerState(deps.controller.state);
             deps.controller.deleteHistoryItem(item.id);
-            await deps.persistVault();
-            renderMessengerPanels(deps);
+            await persistMessengerChange(
+              deps.persistVault,
+              (message, kind) => deps.setStatus("history-status", message, kind),
+              {
+                successMessage: "History entry removed.",
+                rollback: () => deps.controller.replaceState(snapshot),
+                onSuccess: () => renderMessengerPanels(deps),
+              },
+            );
           })();
         });
         actions.append(remove);
@@ -383,17 +444,25 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
     const notes = $<HTMLInputElement>("contact-notes")?.value.trim() ?? "";
     const password = $<HTMLInputElement>("contact-password")?.value ?? "";
     const editId = $<HTMLInputElement>("contact-edit-id")?.value.trim() || undefined;
+    const snapshot = cloneMessengerState(deps.controller.state);
     try {
       deps.controller.upsertContact({ id: editId, displayName, notes, password });
-      void deps.persistVault().then(() => {
-        if ($<HTMLInputElement>("contact-display-name")) $<HTMLInputElement>("contact-display-name")!.value = "";
-        if ($<HTMLInputElement>("contact-notes")) $<HTMLInputElement>("contact-notes")!.value = "";
-        if ($<HTMLInputElement>("contact-password")) $<HTMLInputElement>("contact-password")!.value = "";
-        if ($<HTMLInputElement>("contact-edit-id")) $<HTMLInputElement>("contact-edit-id")!.value = "";
-        renderMessengerPanels(deps);
-        deps.bumpVaultActivity();
-        deps.setStatus("contacts-status", "Contact saved in the encrypted vault.", "ok");
-      });
+      void persistMessengerChange(
+        deps.persistVault,
+        (message, kind) => deps.setStatus("contacts-status", message, kind),
+        {
+          successMessage: "Contact saved in the encrypted vault.",
+          rollback: () => deps.controller.replaceState(snapshot),
+          onSuccess: () => {
+            if ($<HTMLInputElement>("contact-display-name")) $<HTMLInputElement>("contact-display-name")!.value = "";
+            if ($<HTMLInputElement>("contact-notes")) $<HTMLInputElement>("contact-notes")!.value = "";
+            if ($<HTMLInputElement>("contact-password")) $<HTMLInputElement>("contact-password")!.value = "";
+            if ($<HTMLInputElement>("contact-edit-id")) $<HTMLInputElement>("contact-edit-id")!.value = "";
+            renderMessengerPanels(deps);
+            deps.bumpVaultActivity();
+          },
+        },
+      );
     } catch (error) {
       deps.setStatus(
         "contacts-status",
@@ -415,11 +484,29 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
       try {
         const contactId = $<HTMLSelectElement>("inbox-import-contact")?.value || null;
         const vaultSession = deps.vaultSessionGeneration();
-        await deps.controller.importInboxFile(file, contactId || null, vaultSession);
-        await deps.persistVault();
-        importInput.value = "";
-        renderMessengerPanels(deps);
-        deps.setStatus("inbox-status", "Sealed WAV stored locally (not decrypted).", "ok");
+        const snapshot = cloneMessengerState(deps.controller.state);
+        let importedId: string | null = null;
+        const meta = await deps.controller.importInboxFile(file, contactId || null, vaultSession);
+        importedId = meta.id;
+        const saved = await persistMessengerChange(
+          deps.persistVault,
+          (message, kind) => deps.setStatus("inbox-status", message, kind),
+          {
+            successMessage: "Sealed WAV stored locally (not decrypted).",
+            rollback: () => deps.controller.replaceState(snapshot),
+            onSuccess: () => {
+              importInput.value = "";
+              renderMessengerPanels(deps);
+            },
+          },
+        );
+        if (!saved && importedId) {
+          try {
+            await deps.controller.deleteInboxItem(importedId, vaultSession);
+          } catch {
+            deps.controller.replaceState(snapshot);
+          }
+        }
       } catch (error) {
         deps.setStatus(
           "inbox-status",
@@ -448,6 +535,7 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
       }
       const vaultSession = deps.vaultSessionGeneration();
       const signal = deps.beginInboxDecrypt();
+      const snapshot = cloneMessengerState(deps.controller.state);
       try {
         const result = await deps.controller.decryptInboxItem(id, password, {
           vaultSession,
@@ -456,9 +544,20 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
         const body = $("inbox-decrypt-message");
         if (body) body.textContent = result.message;
         $("inbox-decrypt-result")?.classList.remove("hidden");
-        await deps.persistVault();
-        renderMessengerPanels(deps);
-        deps.setStatus("inbox-status", "Message recovered on your device.", "ok");
+        const saved = await persistMessengerChange(
+          deps.persistVault,
+          (message, kind) => deps.setStatus("inbox-status", message, kind),
+          {
+            successMessage: "Message recovered on your device.",
+            rollback: () => {
+              deps.controller.replaceState(snapshot);
+              $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
+              $("inbox-decrypt-result")?.classList.add("hidden");
+            },
+            onSuccess: () => renderMessengerPanels(deps),
+          },
+        );
+        if (!saved) return;
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") {
           $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
@@ -477,17 +576,23 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
 
   $<HTMLInputElement>("history-opt-in")?.addEventListener("change", (event) => {
     const enabled = (event.target as HTMLInputElement).checked;
+    const previous = deps.controller.state.settings.saveMessageHistory;
     deps.controller.setHistoryOptIn(enabled);
-    void deps.persistVault().then(() => {
-      renderMessengerPanels(deps);
-      deps.setStatus(
-        "history-status",
-        enabled
+    const checkbox = event.target as HTMLInputElement;
+    void persistMessengerChange(
+      deps.persistVault,
+      (message, kind) => deps.setStatus("history-status", message, kind),
+      {
+        successMessage: enabled
           ? "Future recovered messages will be saved encrypted in the vault."
           : "Message history disabled and cleared.",
-        "ok",
-      );
-    });
+        rollback: () => {
+          deps.controller.setHistoryOptIn(previous);
+          checkbox.checked = previous;
+        },
+        onSuccess: () => renderMessengerPanels(deps),
+      },
+    );
   });
 
   for (const [selectId, fill] of [
