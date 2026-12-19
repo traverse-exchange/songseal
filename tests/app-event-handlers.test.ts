@@ -63,20 +63,18 @@ describe("application event-handler flows", () => {
     controller.replaceState(defaultMessengerState());
     bumpVaultLockGeneration();
     let rollbackRan = false;
-    await persistMessengerChange(
-      async () => {
+    await persistMessengerChange({
+      vaultSession: session,
+      mutateAndCommit: async () => {
         throw new VaultPersistNotCommittedError();
       },
-      () => {},
-      {
-        vaultSession: session,
-        successMessage: "never",
-        rollback: () => {
-          rollbackRan = true;
-          controller.replaceState(snapshot);
-        },
+      setStatus: () => {},
+      successMessage: "never",
+      rollback: () => {
+        rollbackRan = true;
+        controller.replaceState(snapshot);
       },
-    );
+    });
     expect(rollbackRan).toBe(false);
     expect(controller.state.contacts).toHaveLength(0);
   });

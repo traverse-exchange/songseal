@@ -4,6 +4,7 @@ import {
   VaultPersistNotCommittedError,
   VaultStorageError,
 } from "./vault-persist-errors";
+import { runVaultSessionMutation } from "./vault-session-mutation";
 import { runRollbackIfVaultSessionMatches } from "./vault-session-rollback";
 
 export function formatPersistenceFailure(
@@ -23,25 +24,23 @@ export function formatPersistenceFailure(
   return fallback;
 }
 
-export async function persistMessengerChange(
-  persistVault: () => Promise<void>,
-  setStatus: (message: string, kind: "ok" | "error") => void,
-  options: {
-    vaultSession: number;
-    successMessage: string;
-    failureFallback?: string;
-    rollback?: () => void;
-    onSuccess?: () => void;
-  },
-): Promise<boolean> {
+export async function persistMessengerChange(options: {
+  vaultSession: number;
+  mutateAndCommit: () => Promise<void>;
+  setStatus: (message: string, kind: "ok" | "error") => void;
+  successMessage: string;
+  failureFallback?: string;
+  rollback?: () => void;
+  onSuccess?: () => void;
+}): Promise<boolean> {
   try {
-    await persistVault();
+    await runVaultSessionMutation(options.vaultSession, options.mutateAndCommit);
     options.onSuccess?.();
-    setStatus(options.successMessage, "ok");
+    options.setStatus(options.successMessage, "ok");
     return true;
   } catch (error) {
     runRollbackIfVaultSessionMatches(options.vaultSession, options.rollback);
-    setStatus(formatPersistenceFailure(error, options.failureFallback), "error");
+    options.setStatus(formatPersistenceFailure(error, options.failureFallback), "error");
     return false;
   }
 }

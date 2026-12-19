@@ -58,6 +58,7 @@ export async function executeVaultSealAndCommit(
  * 4. Re-check `G` before and during IndexedDB write (`saveVaultBlob`).
  * 5. `lockVault()` bumps generation before wiping memory, so stale jobs fail without writing stale snapshots.
  */
+/** @internal Ordinary save path when mutation + commit are not wrapped externally. */
 export async function runSerializedVaultPersist(
   expectedGeneration: number,
   seal: () => Promise<VaultBlob>,
@@ -67,12 +68,12 @@ export async function runSerializedVaultPersist(
   );
 }
 
-/** Persist a pre-sealed blob (still serialized on the vault operation queue). */
+/** Persist a pre-sealed blob (use inside `runVaultOperationExclusive` or via `runSerializedVaultPersist`). */
 export function enqueueVaultBlobWrite(
   expectedGeneration: number,
   blob: VaultBlob,
 ): Promise<void> {
-  return runSerializedVaultPersist(expectedGeneration, async () => blob);
+  return executeVaultSealAndCommit(expectedGeneration, async () => blob);
 }
 
 /** @internal Test helper — wait until the vault operation queue is idle. */

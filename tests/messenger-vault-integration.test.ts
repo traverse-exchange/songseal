@@ -486,15 +486,16 @@ describe("persistence acceptance criteria", () => {
       VaultStorageError,
     );
     let successReported = false;
-    const saved = await persistMessengerChange(
-      async () => {
+    const saved = await persistMessengerChange({
+      vaultSession: generation,
+      mutateAndCommit: async () => {
         await enqueueVaultBlobWrite(generation, blob);
       },
-      (_message, kind) => {
+      setStatus: (_message, kind) => {
         if (kind === "ok") successReported = true;
       },
-      { vaultSession: generation, successMessage: "should-not-show" },
-    );
+      successMessage: "should-not-show",
+    });
     expect(saved).toBe(false);
     expect(successReported).toBe(false);
   }, 60_000);

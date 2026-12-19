@@ -13,7 +13,7 @@ export type MessengerUiDeps = {
   controller: MessengerController;
   isVaultUnlocked: () => boolean;
   bumpVaultActivity: () => void;
-  persistVault: () => Promise<void>;
+  commitVaultToDisk: () => Promise<void>;
   switchTab: (tab: TabId) => void;
   setStatus: (id: string, message: string, kind?: "ok" | "error" | "") => void;
   formatBytes: (bytes: number) => string;
@@ -120,17 +120,17 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
             const snapshot = cloneMessengerState(deps.controller.state);
-            deps.controller.deleteContact(contact.id);
-            await persistMessengerChange(
-              deps.persistVault,
-              (message, kind) => deps.setStatus("contacts-status", message, kind),
-              {
-                vaultSession,
-                successMessage: "Contact deleted.",
-                rollback: () => deps.controller.replaceState(snapshot),
-                onSuccess: () => renderMessengerPanels(deps),
+            await persistMessengerChange({
+              vaultSession,
+              mutateAndCommit: async () => {
+                deps.controller.deleteContact(contact.id);
+                await deps.commitVaultToDisk();
               },
-            );
+              setStatus: (message, kind) => deps.setStatus("contacts-status", message, kind),
+              successMessage: "Contact deleted.",
+              rollback: () => deps.controller.replaceState(snapshot),
+              onSuccess: () => renderMessengerPanels(deps),
+            });
           })();
         });
 
@@ -211,27 +211,18 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
             const snapshot = cloneMessengerState(deps.controller.state);
-            try {
-              await deps.controller.deleteInboxItem(item.id, vaultSession);
-            } catch (error) {
-              deps.setStatus(
-                "inbox-status",
-                error instanceof Error ? error.message : "Could not delete inbox item.",
-                "error",
-              );
-              return;
-            }
-            await persistMessengerChange(
-              deps.persistVault,
-              (message, kind) => deps.setStatus("inbox-status", message, kind),
-              {
-                vaultSession,
-                successMessage: "Inbox item and audio removed.",
-                failureFallback: "Audio was removed, but vault metadata could not be saved.",
-                rollback: () => deps.controller.replaceState(snapshot),
-                onSuccess: () => renderMessengerPanels(deps),
+            await persistMessengerChange({
+              vaultSession,
+              mutateAndCommit: async () => {
+                await deps.controller.deleteInboxItem(item.id, vaultSession);
+                await deps.commitVaultToDisk();
               },
-            );
+              setStatus: (message, kind) => deps.setStatus("inbox-status", message, kind),
+              successMessage: "Inbox item and audio removed.",
+              failureFallback: "Could not delete inbox item.",
+              rollback: () => deps.controller.replaceState(snapshot),
+              onSuccess: () => renderMessengerPanels(deps),
+            });
           })();
         });
 
@@ -299,19 +290,19 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
             const previous = item.markedSent;
-            item.markedSent = !item.markedSent;
-            await persistMessengerChange(
-              deps.persistVault,
-              (message, kind) => deps.setStatus("outbox-status", message, kind),
-              {
-                vaultSession,
-                successMessage: previous ? "Marked as not sent." : "Marked as sent.",
-                rollback: () => {
-                  item.markedSent = previous;
-                },
-                onSuccess: () => renderMessengerPanels(deps),
+            await persistMessengerChange({
+              vaultSession,
+              mutateAndCommit: async () => {
+                item.markedSent = !previous;
+                await deps.commitVaultToDisk();
               },
-            );
+              setStatus: (message, kind) => deps.setStatus("outbox-status", message, kind),
+              successMessage: previous ? "Marked as not sent." : "Marked as sent.",
+              rollback: () => {
+                item.markedSent = previous;
+              },
+              onSuccess: () => renderMessengerPanels(deps),
+            });
           })();
         });
 
@@ -323,27 +314,18 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
             const snapshot = cloneMessengerState(deps.controller.state);
-            try {
-              await deps.controller.deleteOutboxItem(item.id, vaultSession);
-            } catch (error) {
-              deps.setStatus(
-                "outbox-status",
-                error instanceof Error ? error.message : "Could not delete outbox item.",
-                "error",
-              );
-              return;
-            }
-            await persistMessengerChange(
-              deps.persistVault,
-              (message, kind) => deps.setStatus("outbox-status", message, kind),
-              {
-                vaultSession,
-                successMessage: "Outbox item and audio removed.",
-                failureFallback: "Audio was removed, but vault metadata could not be saved.",
-                rollback: () => deps.controller.replaceState(snapshot),
-                onSuccess: () => renderMessengerPanels(deps),
+            await persistMessengerChange({
+              vaultSession,
+              mutateAndCommit: async () => {
+                await deps.controller.deleteOutboxItem(item.id, vaultSession);
+                await deps.commitVaultToDisk();
               },
-            );
+              setStatus: (message, kind) => deps.setStatus("outbox-status", message, kind),
+              successMessage: "Outbox item and audio removed.",
+              failureFallback: "Could not delete outbox item.",
+              rollback: () => deps.controller.replaceState(snapshot),
+              onSuccess: () => renderMessengerPanels(deps),
+            });
           })();
         });
 
@@ -394,17 +376,17 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
           void (async () => {
             const vaultSession = deps.vaultSessionGeneration();
             const snapshot = cloneMessengerState(deps.controller.state);
-            deps.controller.deleteHistoryItem(item.id);
-            await persistMessengerChange(
-              deps.persistVault,
-              (message, kind) => deps.setStatus("history-status", message, kind),
-              {
-                vaultSession,
-                successMessage: "History entry removed.",
-                rollback: () => deps.controller.replaceState(snapshot),
-                onSuccess: () => renderMessengerPanels(deps),
+            await persistMessengerChange({
+              vaultSession,
+              mutateAndCommit: async () => {
+                deps.controller.deleteHistoryItem(item.id);
+                await deps.commitVaultToDisk();
               },
-            );
+              setStatus: (message, kind) => deps.setStatus("history-status", message, kind),
+              successMessage: "History entry removed.",
+              rollback: () => deps.controller.replaceState(snapshot),
+              onSuccess: () => renderMessengerPanels(deps),
+            });
           })();
         });
         actions.append(remove);
@@ -454,13 +436,15 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
     const editId = $<HTMLInputElement>("contact-edit-id")?.value.trim() || undefined;
     const vaultSession = deps.vaultSessionGeneration();
     const snapshot = cloneMessengerState(deps.controller.state);
-    try {
-      deps.controller.upsertContact({ id: editId, displayName, notes, password });
-      void persistMessengerChange(
-        deps.persistVault,
-        (message, kind) => deps.setStatus("contacts-status", message, kind),
-        {
+    void (async () => {
+      try {
+        await persistMessengerChange({
           vaultSession,
+          mutateAndCommit: async () => {
+            deps.controller.upsertContact({ id: editId, displayName, notes, password });
+            await deps.commitVaultToDisk();
+          },
+          setStatus: (message, kind) => deps.setStatus("contacts-status", message, kind),
           successMessage: "Contact saved in the encrypted vault.",
           rollback: () => deps.controller.replaceState(snapshot),
           onSuccess: () => {
@@ -471,15 +455,15 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
             renderMessengerPanels(deps);
             deps.bumpVaultActivity();
           },
-        },
-      );
-    } catch (error) {
-      deps.setStatus(
-        "contacts-status",
-        error instanceof Error ? error.message : "Could not save contact.",
-        "error",
-      );
-    }
+        });
+      } catch (error) {
+        deps.setStatus(
+          "contacts-status",
+          error instanceof Error ? error.message : "Could not save contact.",
+          "error",
+        );
+      }
+    })();
   });
 
   const importInput = $<HTMLInputElement>("inbox-import-file");
@@ -496,21 +480,25 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
         const vaultSession = deps.vaultSessionGeneration();
         const snapshot = cloneMessengerState(deps.controller.state);
         let importedId: string | null = null;
-        const meta = await deps.controller.importInboxFile(file, contactId || null, vaultSession);
-        importedId = meta.id;
-        const saved = await persistMessengerChange(
-          deps.persistVault,
-          (message, kind) => deps.setStatus("inbox-status", message, kind),
-          {
-            vaultSession,
-            successMessage: "Sealed WAV stored locally (not decrypted).",
-            rollback: () => deps.controller.replaceState(snapshot),
-            onSuccess: () => {
-              importInput.value = "";
-              renderMessengerPanels(deps);
-            },
+        const saved = await persistMessengerChange({
+          vaultSession,
+          mutateAndCommit: async () => {
+            const meta = await deps.controller.importInboxFile(
+              file,
+              contactId || null,
+              vaultSession,
+            );
+            importedId = meta.id;
+            await deps.commitVaultToDisk();
           },
-        );
+          setStatus: (message, kind) => deps.setStatus("inbox-status", message, kind),
+          successMessage: "Sealed WAV stored locally (not decrypted).",
+          rollback: () => deps.controller.replaceState(snapshot),
+          onSuccess: () => {
+            importInput.value = "";
+            renderMessengerPanels(deps);
+          },
+        });
         if (!saved && importedId) {
           try {
             await deps.controller.deleteInboxItem(importedId, vaultSession);
@@ -548,27 +536,31 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
       const signal = deps.beginInboxDecrypt();
       const snapshot = cloneMessengerState(deps.controller.state);
       try {
-        const result = await deps.controller.decryptInboxItem(id, password, {
+        let messageBody = "";
+        const saved = await persistMessengerChange({
           vaultSession,
-          signal,
-        });
-        const body = $("inbox-decrypt-message");
-        if (body) body.textContent = result.message;
-        $("inbox-decrypt-result")?.classList.remove("hidden");
-        const saved = await persistMessengerChange(
-          deps.persistVault,
-          (message, kind) => deps.setStatus("inbox-status", message, kind),
-          {
-            vaultSession,
-            successMessage: "Message recovered on your device.",
-            rollback: () => {
-              deps.controller.replaceState(snapshot);
-              $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
-              $("inbox-decrypt-result")?.classList.add("hidden");
-            },
-            onSuccess: () => renderMessengerPanels(deps),
+          mutateAndCommit: async () => {
+            const result = await deps.controller.decryptInboxItem(id, password, {
+              vaultSession,
+              signal,
+            });
+            messageBody = result.message;
+            await deps.commitVaultToDisk();
           },
-        );
+          setStatus: (message, kind) => deps.setStatus("inbox-status", message, kind),
+          successMessage: "Message recovered on your device.",
+          rollback: () => {
+            deps.controller.replaceState(snapshot);
+            $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
+            $("inbox-decrypt-result")?.classList.add("hidden");
+          },
+          onSuccess: () => {
+            const body = $("inbox-decrypt-message");
+            if (body) body.textContent = messageBody;
+            $("inbox-decrypt-result")?.classList.remove("hidden");
+            renderMessengerPanels(deps);
+          },
+        });
         if (!saved) return;
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") {
@@ -590,23 +582,23 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
     const enabled = (event.target as HTMLInputElement).checked;
     const vaultSession = deps.vaultSessionGeneration();
     const previous = deps.controller.state.settings.saveMessageHistory;
-    deps.controller.setHistoryOptIn(enabled);
     const checkbox = event.target as HTMLInputElement;
-    void persistMessengerChange(
-      deps.persistVault,
-      (message, kind) => deps.setStatus("history-status", message, kind),
-      {
-        vaultSession,
-        successMessage: enabled
-          ? "Future recovered messages will be saved encrypted in the vault."
-          : "Message history disabled and cleared.",
-        rollback: () => {
-          deps.controller.setHistoryOptIn(previous);
-          checkbox.checked = previous;
-        },
-        onSuccess: () => renderMessengerPanels(deps),
+    void persistMessengerChange({
+      vaultSession,
+      mutateAndCommit: async () => {
+        deps.controller.setHistoryOptIn(enabled);
+        await deps.commitVaultToDisk();
       },
-    );
+      setStatus: (message, kind) => deps.setStatus("history-status", message, kind),
+      successMessage: enabled
+        ? "Future recovered messages will be saved encrypted in the vault."
+        : "Message history disabled and cleared.",
+      rollback: () => {
+        deps.controller.setHistoryOptIn(previous);
+        checkbox.checked = previous;
+      },
+      onSuccess: () => renderMessengerPanels(deps),
+    });
   });
 
   for (const [selectId, fill] of [

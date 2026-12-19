@@ -52,6 +52,39 @@ export async function createNewVaultOnDevice(
   });
 }
 
+export async function restoreVaultBackupFromFileCore(options: {
+  masterPassphrase: string;
+  backupJson: VaultBlob;
+  fileSizeBytes: number;
+  lifecycle: VaultLifecycleTicket;
+  readMemory: () => VaultMemorySnapshot;
+  applyMemory: (snapshot: VaultMemorySnapshot) => void;
+}): Promise<void> {
+  assertVaultBackupImportSize(options.fileSizeBytes);
+  assertVaultBlobKdfParameters(options.backupJson);
+  const payload = await openVault(options.masterPassphrase, options.backupJson);
+  assertVaultSessionActive(options.lifecycle.vaultSession);
+  assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  const generation = currentVaultLockGeneration();
+  assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  await executeVaultSealAndCommit(generation, async () =>
+    sealVault(
+      options.masterPassphrase,
+      sealVaultPayloadShape(payload.entries, payload.messenger),
+    ),
+  );
+  assertVaultSessionActive(options.lifecycle.vaultSession);
+  assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  const snapshot: VaultMemorySnapshot = {
+    entries: payload.entries,
+    messenger: payload.messenger,
+  };
+  options.applyMemory(snapshot);
+  assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  await reconcileMessengerAttachments(options.readMemory().messenger);
+  assertVaultLifecycleMayApplyMemory(options.lifecycle);
+}
+
 export async function restoreVaultBackupFromFile(options: {
   masterPassphrase: string;
   backupJson: VaultBlob;
@@ -60,31 +93,7 @@ export async function restoreVaultBackupFromFile(options: {
   readMemory: () => VaultMemorySnapshot;
   applyMemory: (snapshot: VaultMemorySnapshot) => void;
 }): Promise<void> {
-  return runVaultOperationExclusive(async () => {
-    assertVaultBackupImportSize(options.fileSizeBytes);
-    assertVaultBlobKdfParameters(options.backupJson);
-    const payload = await openVault(options.masterPassphrase, options.backupJson);
-    assertVaultSessionActive(options.lifecycle.vaultSession);
-    assertVaultLifecycleMayApplyMemory(options.lifecycle);
-    const generation = currentVaultLockGeneration();
-    assertVaultLifecycleMayApplyMemory(options.lifecycle);
-    await executeVaultSealAndCommit(generation, async () =>
-      sealVault(
-        options.masterPassphrase,
-        sealVaultPayloadShape(payload.entries, payload.messenger),
-      ),
-    );
-    assertVaultSessionActive(options.lifecycle.vaultSession);
-    assertVaultLifecycleMayApplyMemory(options.lifecycle);
-    const snapshot: VaultMemorySnapshot = {
-      entries: payload.entries,
-      messenger: payload.messenger,
-    };
-    options.applyMemory(snapshot);
-    assertVaultLifecycleMayApplyMemory(options.lifecycle);
-    await reconcileMessengerAttachments(options.readMemory().messenger);
-    assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  });
+  return runVaultOperationExclusive(() => restoreVaultBackupFromFileCore(options));
 }
 
 export async function unlockExistingVaultFromDisk(
