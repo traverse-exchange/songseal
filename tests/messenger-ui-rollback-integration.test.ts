@@ -63,7 +63,7 @@ function installMessengerDom(): void {
     <input type="checkbox" id="history-opt-in" />
     <input id="inbox-active-item-id" />
     <input id="inbox-decrypt-password" />
-    <div id="inbox-decrypt-result"></div>
+    <div id="inbox-decrypt-result" class="hidden"></div>
     <p id="inbox-decrypt-message"></p>
     <p id="messenger-identity-note"></p>
     <p id="messenger-storage-note"></p>

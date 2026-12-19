@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { putMessengerBlob } from "../src/lib/messenger/blob-store";
 import { MessengerController } from "../src/lib/messenger/controller";
 import { defaultMessengerState } from "../src/lib/messenger/defaults";
+import { clearMessengerMemory } from "../src/lib/messenger/memory";
 import { bindMessengerUi, type MessengerUiDeps } from "../src/lib/messenger-ui";
 import { persistMessengerChange } from "../src/lib/messenger-ui-persist";
 import { drainVaultWriteQueue, enqueueVaultBlobWrite } from "../src/lib/vault-persist";
@@ -45,10 +46,11 @@ describe("SS-M09-06 post-commit presentation guards", () => {
     __test_setOnVaultBlobPut(null);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.restoreAllMocks();
     __test_setSaveVaultTxCompleteDelayMs(0);
     __test_setOnVaultBlobPut(null);
+    await drainVaultWriteQueue();
   });
 
   it("SS-M09-06: committed-but-ended session returns sessionEnded without onSuccess", async () => {
@@ -86,6 +88,52 @@ describe("SS-M09-06 post-commit presentation guards", () => {
       successMessage: "Contact saved in the encrypted vault.",
       onSuccess,
     });
+
+    expect(outcome.saved).toBe(true);
+    expect(outcome.sessionEnded).toBe(true);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it("SS-M09-06: vault lock during post-commit purge skips onSuccess", async () => {
+    const vaultSession = currentVaultLockGeneration();
+    const controller = new MessengerController();
+    const meta = await controller.importInboxFile(
+      new File([new Uint8Array([5, 6])], "lock-purge.wav", { type: "audio/wav" }),
+      null,
+      vaultSession,
+    );
+    await saveVaultBlob(await sealVault(master, sealVaultPayloadShape([], controller.state)));
+    const onSuccess = vi.fn();
+    const purgePhaseEntered = deferredBarrier();
+    const purgeMayContinue = deferredBarrier();
+
+    const outcomePromise = persistMessengerChange({
+      vaultSession,
+      mutateAndCommit: async ({
+        schedulePostCommitAttachmentPurge,
+      }) => {
+        controller.removeInboxItemMetadata(meta.id);
+        schedulePostCommitAttachmentPurge(async () => {
+          purgePhaseEntered.resolve();
+          await purgeMayContinue.promise;
+          await controller.purgeInboxAttachmentBlob(meta.id, vaultSession);
+        });
+        await commitVaultPayloadToDisk({
+          masterPassphrase: master,
+          entries: [],
+          messenger: controller.state,
+        });
+      },
+      setStatus: () => {},
+      successMessage: "Deleted.",
+      onSuccess,
+    });
+
+    await purgePhaseEntered.promise;
+    bumpVaultLockGeneration();
+    clearMessengerMemory(controller.state);
+    purgeMayContinue.resolve();
+    const outcome = await outcomePromise;
 
     expect(outcome.saved).toBe(true);
     expect(outcome.sessionEnded).toBe(true);

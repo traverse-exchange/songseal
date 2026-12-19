@@ -6,12 +6,12 @@ import {
   VaultPersistNotCommittedError,
   VaultStorageError,
 } from "./vault-persist-errors";
+import { currentVaultLockGeneration } from "./vault-session";
 import { runVaultSessionMutation } from "./vault-session-mutation";
 import {
   runRollbackIfVaultSessionMatches,
   shouldRevertMemoryAfterMutationFailure,
 } from "./vault-session-rollback";
-import { currentVaultLockGeneration } from "./vault-session";
 
 export function formatPersistenceFailure(
   error: unknown,

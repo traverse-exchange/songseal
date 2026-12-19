@@ -575,6 +575,8 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
           successMessage: "Message recovered on your device.",
           onSuccess: () => {
             if (vaultSession !== currentVaultLockGeneration()) {
+              $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
+              $("inbox-decrypt-result")?.classList.add("hidden");
               return;
             }
             const body = $("inbox-decrypt-message");

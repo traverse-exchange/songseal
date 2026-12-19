@@ -322,6 +322,7 @@ describe("SS-M09 transactional integrity", () => {
     purgeMayContinue.resolve();
     const outcome = await outcomePromise;
     expect(outcome.saved).toBe(true);
+    expect(outcome.sessionEnded).toBe(true);
     expect(rollbackSpy).not.toHaveBeenCalled();
     expect(controller.state.inbox).toHaveLength(0);
     const opened = await openVault(master, (await loadVaultBlob())!);
