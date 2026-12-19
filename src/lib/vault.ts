@@ -14,7 +14,10 @@ import {
   PBKDF2_ITERATIONS,
   SALT_BYTES,
 } from "./crypto";
-import { VaultPersistNotCommittedError } from "./vault-persist-errors";
+import {
+  VaultPersistCommittedButSessionEndedError,
+  VaultPersistNotCommittedError,
+} from "./vault-persist-errors";
 import { currentVaultLockGeneration } from "./vault-session";
 import { assertVaultBlobKdfParameters } from "./vault-kdf";
 import {
@@ -193,10 +196,8 @@ export async function saveVaultBlob(
     tx.oncomplete = () => {
       const finish = (): void => {
         if (generation !== undefined) {
-          try {
-            assertVaultWriteGeneration(generation);
-          } catch (error) {
-            reject(error);
+          if (generation !== currentVaultLockGeneration()) {
+            reject(new VaultPersistCommittedButSessionEndedError());
             return;
           }
         }

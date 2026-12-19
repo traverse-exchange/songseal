@@ -30,6 +30,8 @@ import { reconcileMessengerAttachments } from "../src/lib/messenger/reconcile";
 import {
   drainVaultWriteQueue,
   enqueueVaultBlobWrite,
+  runSerializedVaultPersist,
+  VaultPersistCommittedButSessionEndedError,
   VaultPersistNotCommittedError,
   VaultStorageError,
 } from "../src/lib/vault-persist";
@@ -41,7 +43,14 @@ import {
   bumpVaultLockGeneration,
   currentVaultLockGeneration,
 } from "../src/lib/vault-session";
-import { loadVaultBlob, openVault, saveVaultBlob, sealVault, type VaultEntry } from "../src/lib/vault";
+import {
+  __test_setSaveVaultTxCompleteDelayMs,
+  loadVaultBlob,
+  openVault,
+  saveVaultBlob,
+  sealVault,
+  type VaultEntry,
+} from "../src/lib/vault";
 
 const vaultEntries: VaultEntry[] = [
   {
@@ -126,6 +135,153 @@ describe("vault persist race (real sealVault + IndexedDB)", () => {
     expect(restored.entries).toHaveLength(1);
     expect(restored.entries[0]?.label).toBe("Keep me");
     expect(restored.entries[0]?.password).toBe("entry-password-should-survive");
+  }, 60_000);
+
+  it("serializes concurrent saves so slower KDF cannot overwrite a newer snapshot", async () => {
+    const master = "concurrent-save-master";
+    const entryA: VaultEntry = {
+      id: "entry-a",
+      label: "Alpha",
+      password: "pw-alpha",
+      note: "",
+      createdAt: 1,
+    };
+    const entryB: VaultEntry = {
+      id: "entry-b",
+      label: "Beta",
+      password: "pw-beta",
+      note: "",
+      createdAt: 2,
+    };
+    const messenger = {
+      contacts: [],
+      inbox: [],
+      outbox: [],
+      history: [],
+      settings: { saveMessageHistory: false },
+    };
+    const generation = currentVaultLockGeneration();
+    let sealCalls = 0;
+    const originalDerive = cryptoModule.deriveBitsFromPassword;
+    vi.spyOn(cryptoModule, "deriveBitsFromPassword").mockImplementation(async (...args) => {
+      sealCalls += 1;
+      if (sealCalls === 1) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return originalDerive(...args);
+    });
+
+    const saveOne = runSerializedVaultPersist(generation, async () =>
+      sealVault(master, sealVaultPayloadShape([entryA], messenger)),
+    );
+    const saveTwo = runSerializedVaultPersist(generation, async () =>
+      sealVault(master, sealVaultPayloadShape([entryA, entryB], messenger)),
+    );
+    await Promise.all([saveOne, saveTwo]);
+    await drainVaultWriteQueue();
+
+    const onDisk = await loadVaultBlob();
+    expect(onDisk).not.toBeNull();
+    const opened = await openVault(master, onDisk!);
+    expect(opened.entries).toHaveLength(2);
+    expect(opened.entries.map((e) => e.label).sort()).toEqual(["Alpha", "Beta"]);
+  }, 120_000);
+});
+
+describe("vault IndexedDB commit outcome reporting", () => {
+  beforeEach(() => {
+    globalThis.indexedDB = new IDBFactory();
+    bumpVaultLockGeneration();
+    __test_setSaveVaultTxCompleteDelayMs(0);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    __test_setSaveVaultTxCompleteDelayMs(0);
+  });
+
+  it("reports uncommitted write when generation changes before put (disk unchanged)", async () => {
+    const generation = currentVaultLockGeneration();
+    const entries: VaultEntry[] = [
+      { id: "keep", label: "Keep", password: "keep-pw", note: "", createdAt: 1 },
+    ];
+    const goodBlob = await sealVault(
+      "outcome-master",
+      sealVaultPayloadShape(entries, {
+        contacts: [],
+        inbox: [],
+        outbox: [],
+        history: [],
+        settings: { saveMessageHistory: false },
+      }),
+    );
+    await saveVaultBlob(goodBlob);
+    const beforeCiphertext = (await loadVaultBlob())!.ciphertext;
+
+    const emptyBlob = await sealVault(
+      "outcome-master",
+      sealVaultPayloadShape([], {
+        contacts: [],
+        inbox: [],
+        outbox: [],
+        history: [],
+        settings: { saveMessageHistory: false },
+      }),
+    );
+    bumpVaultLockGeneration();
+    await expect(
+      enqueueVaultBlobWrite(generation, emptyBlob),
+    ).rejects.toBeInstanceOf(VaultPersistNotCommittedError);
+    await drainVaultWriteQueue();
+    expect((await loadVaultBlob())!.ciphertext).toBe(beforeCiphertext);
+    const restored = await openVault("outcome-master", (await loadVaultBlob())!);
+    expect(restored.entries).toHaveLength(1);
+  }, 60_000);
+
+  it("reports committed-but-locked when generation changes after IDB commit", async () => {
+    const generation = currentVaultLockGeneration();
+    const oldEntries: VaultEntry[] = [
+      { id: "old", label: "Old", password: "old-pw", note: "", createdAt: 1 },
+    ];
+    const newEntries: VaultEntry[] = [
+      { id: "new", label: "New", password: "new-pw", note: "", createdAt: 2 },
+    ];
+    const oldBlob = await sealVault(
+      "commit-master",
+      sealVaultPayloadShape(oldEntries, {
+        contacts: [],
+        inbox: [],
+        outbox: [],
+        history: [],
+        settings: { saveMessageHistory: false },
+      }),
+    );
+    await saveVaultBlob(oldBlob);
+    const newBlob = await sealVault(
+      "commit-master",
+      sealVaultPayloadShape(newEntries, {
+        contacts: [],
+        inbox: [],
+        outbox: [],
+        history: [],
+        settings: { saveMessageHistory: false },
+      }),
+    );
+
+    __test_setSaveVaultTxCompleteDelayMs(50);
+    const write = enqueueVaultBlobWrite(generation, newBlob);
+    await new Promise((r) => setTimeout(r, 10));
+    bumpVaultLockGeneration();
+    await expect(write).rejects.toBeInstanceOf(VaultPersistCommittedButSessionEndedError);
+    await drainVaultWriteQueue();
+
+    const onDisk = await loadVaultBlob();
+    expect(onDisk).not.toBeNull();
+    expect(onDisk!.ciphertext).toBe(newBlob.ciphertext);
+    expect(onDisk!.ciphertext).not.toBe(oldBlob.ciphertext);
+    const restored = await openVault("commit-master", onDisk!);
+    expect(restored.entries).toHaveLength(1);
+    expect(restored.entries[0]?.label).toBe("New");
   }, 60_000);
 });
 

@@ -31,7 +31,7 @@ import {
   unlockExistingVaultFromDisk,
 } from "./lib/vault-unlock-flow";
 import {
-  enqueueVaultBlobWrite,
+  runSerializedVaultPersist,
   VaultPersistNotCommittedError,
 } from "./lib/vault-persist";
 import { sealVaultPayloadShape } from "./lib/vault-payload";
@@ -769,12 +769,10 @@ async function persistVault(): Promise<void> {
     );
   }
   const generation = currentVaultLockGeneration();
-  const payload = sealVaultPayloadShape(vaultEntries, messengerController.state);
-  const blob = await sealVault(master, payload);
-  if (generation !== currentVaultLockGeneration()) {
-    throw new VaultPersistNotCommittedError();
-  }
-  await enqueueVaultBlobWrite(generation, blob);
+  await runSerializedVaultPersist(generation, async () => {
+    const payload = sealVaultPayloadShape(vaultEntries, messengerController.state);
+    return sealVault(master, payload);
+  });
 }
 
 async function unlockOrCreate(create: boolean): Promise<void> {

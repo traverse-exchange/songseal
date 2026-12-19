@@ -5,7 +5,7 @@ import {
   assertVaultLifecycleMayApplyMemory,
   type VaultLifecycleTicket,
 } from "./vault-lifecycle";
-import { enqueueVaultBlobWrite, VaultPersistNotCommittedError } from "./vault-persist";
+import { runSerializedVaultPersist } from "./vault-persist";
 import { sealVaultPayloadShape } from "./vault-payload";
 import { assertVaultSessionActive, currentVaultLockGeneration } from "./vault-session";
 import type { VaultBlob, VaultEntry } from "./vault";
@@ -28,12 +28,10 @@ export async function persistInitialVaultBlob(
   lifecycle?: VaultLifecycleTicket,
 ): Promise<void> {
   const generation = currentVaultLockGeneration();
-  const payload = sealVaultPayloadShape(entries, messenger);
-  const blob = await sealVault(masterPassphrase, payload);
-  if (generation !== currentVaultLockGeneration()) {
-    throw new VaultPersistNotCommittedError();
-  }
-  await enqueueVaultBlobWrite(generation, blob);
+  await runSerializedVaultPersist(generation, async () => {
+    const payload = sealVaultPayloadShape(entries, messenger);
+    return sealVault(masterPassphrase, payload);
+  });
   if (lifecycle) {
     assertVaultLifecycleMayApplyMemory(lifecycle);
   }
@@ -65,15 +63,13 @@ export async function restoreVaultBackupFromFile(options: {
   assertVaultSessionActive(options.lifecycle.vaultSession);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
   const generation = currentVaultLockGeneration();
-  const blob = await sealVault(
-    options.masterPassphrase,
-    sealVaultPayloadShape(payload.entries, payload.messenger),
-  );
-  if (generation !== currentVaultLockGeneration()) {
-    throw new VaultPersistNotCommittedError();
-  }
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  await enqueueVaultBlobWrite(generation, blob);
+  await runSerializedVaultPersist(generation, async () =>
+    sealVault(
+      options.masterPassphrase,
+      sealVaultPayloadShape(payload.entries, payload.messenger),
+    ),
+  );
   assertVaultSessionActive(options.lifecycle.vaultSession);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
   const snapshot: VaultMemorySnapshot = {

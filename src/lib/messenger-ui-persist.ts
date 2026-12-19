@@ -1,5 +1,6 @@
 import {
   isVaultPersistNotCommittedError,
+  VaultPersistCommittedButSessionEndedError,
   VaultPersistNotCommittedError,
   VaultStorageError,
 } from "./vault-persist-errors";
@@ -9,7 +10,11 @@ export function formatPersistenceFailure(
   error: unknown,
   fallback = "Could not save changes to local storage.",
 ): string {
-  if (error instanceof VaultPersistNotCommittedError || error instanceof VaultStorageError) {
+  if (
+    error instanceof VaultPersistNotCommittedError ||
+    error instanceof VaultPersistCommittedButSessionEndedError ||
+    error instanceof VaultStorageError
+  ) {
     return error.message;
   }
   if (error instanceof Error && error.message) {

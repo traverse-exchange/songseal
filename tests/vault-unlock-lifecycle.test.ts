@@ -16,14 +16,19 @@ import {
   unlockExistingVaultFromDisk,
 } from "../src/lib/vault-unlock-flow";
 import { bumpVaultLockGeneration, currentVaultLockGeneration } from "../src/lib/vault-session";
-import { VaultPersistNotCommittedError } from "../src/lib/vault-persist";
+import {
+  VaultPersistCommittedButSessionEndedError,
+  VaultPersistNotCommittedError,
+} from "../src/lib/vault-persist";
 import { sealVaultPayloadShape } from "../src/lib/vault-payload";
 import {
   __test_setSaveVaultTxCompleteDelayMs,
   openVault,
   saveVaultBlob,
   sealVault,
+  type VaultBlob,
 } from "../src/lib/vault";
+import * as vaultModule from "../src/lib/vault";
 import * as cryptoModule from "../src/lib/crypto";
 
 describe("vault-unlock-flow lifecycle boundaries", () => {
@@ -56,6 +61,13 @@ describe("vault-unlock-flow lifecycle boundaries", () => {
       memory = snapshot;
     });
     __test_setSaveVaultTxCompleteDelayMs(60);
+    vi.spyOn(vaultModule, "openVault").mockResolvedValue({
+      entries: [{ id: "s1", label: "secret", password: "leak-me", note: "", createdAt: 1 }],
+      messenger: defaultMessengerState(),
+    });
+    vi.spyOn(vaultModule, "sealVault").mockImplementation(
+      async (): Promise<VaultBlob> => backup,
+    );
     const restorePromise = restoreVaultBackupFromFile({
       masterPassphrase: master,
       backupJson: backup,
@@ -64,11 +76,18 @@ describe("vault-unlock-flow lifecycle boundaries", () => {
       readMemory: () => memory,
       applyMemory: applySpy,
     });
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await new Promise((resolve) => setTimeout(resolve, 20));
     bumpVaultLockGeneration();
-    await expect(restorePromise).rejects.toThrow();
+    await expect(restorePromise).rejects.toBeInstanceOf(
+      VaultPersistCommittedButSessionEndedError,
+    );
     expect(applySpy).not.toHaveBeenCalled();
     expect(memory.entries).toHaveLength(0);
+    const onDisk = await vaultModule.loadVaultBlob();
+    expect(onDisk).not.toBeNull();
+    expect(onDisk!.ciphertext).toBe(backup.ciphertext);
+    const opened = await openVault(master, onDisk!);
+    expect(opened.entries[0]?.password).toBe("leak-me");
   }, 60_000);
 
   it("delayed unlock does not apply memory after lifecycle slot superseded", async () => {

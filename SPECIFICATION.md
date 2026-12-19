@@ -1,6 +1,6 @@
 # Songseal Audio Privacy Protocol
 
-**Normative specification for format v3** (current encodings), **format v2** (read-only compatibility), and **legacy format v1** (read-only compatibility).
+**Normative specification for format v4** (current default encodings), **format v3** (read-only compatibility), **format v2** (read-only compatibility), and **legacy format v1** (read-only compatibility).
 
 Independent implementations MUST produce bit-identical LSB embeddings and successful decryption for the golden vectors in [`spec/test-vectors.json`](./spec/test-vectors.json). Security limitations are defined in [`THREAT_MODEL.md`](./THREAT_MODEL.md).
 

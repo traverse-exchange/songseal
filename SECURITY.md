@@ -8,8 +8,10 @@ Songseal is a local-only steganography tool. This policy describes supported rel
 | --- | --- | --- |
 | Latest desktop release (`v*` tag) | Yes | macOS, Windows, Linux installers from [Releases](https://github.com/traverse-exchange/songseal/releases) |
 | `main` branch (web / dev) | Best-effort | Run from source at your own risk between tagged releases |
-| Format v1 encoded WAV | Decrypt only | Legacy encodings; new seals use format v3 |
-| Format v2 encoded WAV | Decrypt only | Prior default; new seals use format v3 |
+| Format v1 encoded WAV | Decrypt only | Legacy encodings; new seals use format v4 |
+| Format v2 encoded WAV | Decrypt only | Legacy; new seals use format v4 |
+| Format v3 encoded WAV | Decrypt only | Prior default; new seals use format v4 |
+| Phase 1 Messenger (draft PR) | Best-effort | Local-only layer; see [docs/PHASE1_MESSENGER.md](./docs/PHASE1_MESSENGER.md) |
 
 We do not provide security support for forked builds, unofficial mirrors, or installers built outside the repository’s **Release desktop** workflow.
 
@@ -107,5 +109,17 @@ The following are generally **out of scope** for core Songseal security claims:
 - Malware or compromised operating systems on the host
 - Lossy re-encoding of encoded WAV files
 - Specialized steganalysis with a matching original master (see threat model)
+
+## Messenger security boundaries (Phase 1)
+
+When Messenger is enabled (draft on `main` via PR #9):
+
+| Asset | Protection |
+| --- | --- |
+| Hidden message inside a sealed WAV | Song password + format v4 steganography/crypto (unchanged stack) |
+| Vault JSON (contacts, inbox/outbox metadata) | Master-passphrase–encrypted vault blob in IndexedDB |
+| Carrier WAV bytes in inbox/outbox | Stored **unencrypted** in IndexedDB for byte-for-byte preservation and playback; treat device storage as within your trust boundary |
+| Sender identity | **Not** cryptographically bound — anyone with the shared song password can seal or decrypt offline |
+| Message history | Opt-in, default **off**; plaintext history exists only while the vault is unlocked |
 
 Thank you for helping keep Songseal users safe.

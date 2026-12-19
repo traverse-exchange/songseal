@@ -51,13 +51,13 @@ The plaintext inside the vault ciphertext is JSON (`VaultPayload`):
 
 **Rollback:** Restore a pre–Phase 1 encrypted vault backup export, or abandon PR #9 without merging (see Rollback below). Newer `schemaVersion` values from a future app release require an app update.
 
-**Persist safety:** `sealVault` snapshots payload before PBKDF2; IndexedDB vault writes are queued and gated on the vault **lock generation** so a lock during KDF cannot overwrite on-disk data with an empty vault. Generation is re-checked after IndexedDB `open()`, before `put`, and on transaction `complete` (see `vault-persist.ts`). Unlock/create/restore run inside `runVaultLifecycleExclusive` with a monotonic lifecycle slot; decrypted memory and unlocked UI apply only after `assertVaultLifecycleMayApplyMemory` (session + slot) immediately before memory commit and again before UI transition (`vault-lifecycle.ts`, `vault-unlock-flow.ts`). First-time vault creation uses `persistInitialVaultBlob`. Backup import commits the encrypted vault before reconciliation; reconcile runs only after successful memory commit guards.
+**Persist safety:** End-to-end vault saves are serialized (`runSerializedVaultPersist`: snapshot → PBKDF2 seal → IndexedDB commit) so concurrent saves cannot commit out-of-order KDF results. `sealVault` snapshots payload before PBKDF2; writes are gated on the vault **lock generation** (re-checked after IndexedDB `open()`, before `put`, and on transaction `complete`). A generation mismatch **before commit** aborts the transaction and leaves the previous ciphertext unchanged (`VaultPersistNotCommittedError`). A mismatch **after commit** reports that storage **did** update while the session locked (`VaultPersistCommittedButSessionEndedError`). Unlock/create/restore run inside `runVaultLifecycleExclusive` with a monotonic lifecycle slot; decrypted memory and unlocked UI apply only after `assertVaultLifecycleMayApplyMemory`. First-time vault creation uses `persistInitialVaultBlob`. Backup import commits the encrypted vault before reconciliation; reconcile runs only after successful memory commit guards.
 
 **Restore validation:** `saveMessageHistory` must be JSON boolean `true` (string `"false"` is treated as off). Restored messenger metadata is checked against the limits table; vault backup KDF iteration counts are validated **before** PBKDF2 runs.
 
 ## Rebase status
 
-Rebased onto hardened `main` at **`58ffe02`** (post–PR #8 merge). PR #9 stays **Draft** until combined tests and independent Messenger review pass.
+Rebased onto branded `main` (official assets, format **v4** default). PR #9 stays **Draft** until combined tests, persistence fixes, and independent Messenger review pass. Pre-release checklist: **[PUBLIC_BETA_PRERELEASE.md](./PUBLIC_BETA_PRERELEASE.md)**.
 
 ## Rollback
 
