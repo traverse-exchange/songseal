@@ -7,7 +7,13 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearMessengerMemory } from "../src/lib/messenger/memory";
 import { MessengerController } from "../src/lib/messenger/controller";
-import { getMessengerBlob } from "../src/lib/messenger/blob-store";
+import { countMessengerBlobs, getMessengerBlob } from "../src/lib/messenger/blob-store";
+import {
+  assertMessengerAttachmentSize,
+  assertVaultBackupImportSize,
+  MAX_MESSENGER_ATTACHMENT_BYTES,
+  MAX_VAULT_BACKUP_IMPORT_BYTES,
+} from "../src/lib/messenger/limits";
 import { vaultPayloadFromEntries, vaultPayloadLooksEncrypted } from "../src/lib/vault-payload";
 import { bytesToBase64 } from "../src/lib/bytes";
 import { openVault, sealVault, type VaultEntry } from "../src/lib/vault";
@@ -71,6 +77,26 @@ describe("inbox and outbox blob lifecycle", () => {
     clearMessengerMemory(controller.state);
   });
 
+  it("removes IndexedDB blobs when individual inbox/outbox rows are deleted", async () => {
+    const fixture = readFileSync(join(import.meta.dirname, "../spec/fixtures/v2-regression.wav"));
+    const controller = new MessengerController();
+    const a = await controller.importInboxFile(
+      new File([fixture], "a.wav", { type: "audio/wav" }),
+      null,
+    );
+    const b = await controller.importInboxFile(
+      new File([fixture], "b.wav", { type: "audio/wav" }),
+      null,
+    );
+    expect(await countMessengerBlobs("inbox")).toBe(2);
+    await controller.deleteInboxItem(a.id);
+    expect(await countMessengerBlobs("inbox")).toBe(1);
+    expect(await getMessengerBlob("inbox", a.id)).toBeNull();
+    expect(await getMessengerBlob("inbox", b.id)).not.toBeNull();
+    await controller.deleteInboxItem(b.id);
+    expect(await countMessengerBlobs("inbox")).toBe(0);
+  });
+
   it("stores inbox imports sealed without reading payloads", async () => {
     const fixture = readFileSync(join(import.meta.dirname, "../spec/fixtures/v2-regression.wav"));
     const file = new File([fixture], "sealed-friend.wav", { type: "audio/wav" });
@@ -110,6 +136,17 @@ describe("inbox and outbox blob lifecycle", () => {
     const roundTrip = new Uint8Array(await stored!.arrayBuffer());
     expect(Buffer.compare(fixture, roundTrip)).toBe(0);
     await controller.deleteOutboxItem(meta.id);
+  });
+});
+
+describe("messenger resource limits", () => {
+  it("rejects oversize attachments and backup imports using main-aligned caps", () => {
+    expect(() => assertMessengerAttachmentSize(MAX_MESSENGER_ATTACHMENT_BYTES + 1)).toThrow(
+      /local size limit/,
+    );
+    expect(() => assertVaultBackupImportSize(MAX_VAULT_BACKUP_IMPORT_BYTES + 1)).toThrow(
+      /backup file is too large/,
+    );
   });
 });
 

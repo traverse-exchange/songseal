@@ -17,6 +17,7 @@ import { maxMessageBytes, StegoError } from "./lib/stego";
 import { MessengerController } from "./lib/messenger/controller";
 import { clearMessengerMemory } from "./lib/messenger/memory";
 import { defaultMessengerState } from "./lib/messenger/defaults";
+import { assertVaultBackupImportSize } from "./lib/messenger/limits";
 import {
   bindMessengerUi,
   clearMessengerUiOnLock,
@@ -847,6 +848,7 @@ async function exportVault(): Promise<void> {
 
 async function importVault(file: File): Promise<void> {
   try {
+    assertVaultBackupImportSize(file.size);
     const parsed = JSON.parse(await file.text()) as VaultBlob;
     const master = $<HTMLInputElement>("vault-master").value;
     const payload = await openVault(master, parsed);

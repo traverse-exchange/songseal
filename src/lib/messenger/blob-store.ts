@@ -72,6 +72,16 @@ export async function deleteMessengerBlob(kind: MessengerBlobKind, id: string): 
   });
 }
 
+export async function countMessengerBlobs(kind: MessengerBlobKind): Promise<number> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName(kind), "readonly");
+    const request = tx.objectStore(storeName(kind)).count();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Could not count audio entries."));
+  });
+}
+
 export async function wipeMessengerBlobStore(): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
