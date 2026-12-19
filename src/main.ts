@@ -1098,4 +1098,17 @@ async function init(): Promise<void> {
   }
 }
 
-void init();
+function dismissBootSplash(): void {
+  const splash = document.getElementById("boot-splash");
+  if (!splash) return;
+  splash.classList.add("is-hidden");
+  splash.addEventListener(
+    "transitionend",
+    () => {
+      splash.remove();
+    },
+    { once: true },
+  );
+}
+
+void init().then(dismissBootSplash);

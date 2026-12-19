@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, session, Tray } from "electron";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
@@ -10,6 +11,8 @@ import {
 const DEV_SERVER_URL = "http://127.0.0.1:43123";
 const isDev = !app.isPackaged;
 
+let tray: Tray | null = null;
+
 function appRoot(): string {
   return app.getAppPath();
 }
@@ -20,6 +23,54 @@ function resolvePreloadPath(): string {
 
 function resolveIndexHtml(): string {
   return path.join(appRoot(), "dist", "index.html");
+}
+
+function resolveWindowIconPath(): string | undefined {
+  if (process.platform === "darwin") {
+    return undefined;
+  }
+  const candidates = [
+    path.join(appRoot(), "build", "icon.png"),
+    path.join(appRoot(), "build", "icons", "256x256.png"),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return undefined;
+}
+
+function resolveTrayIconPath(): string {
+  const resourceTray = path.join(process.resourcesPath, "tray", "tray-32.png");
+  const devTray = path.join(appRoot(), "build", "tray", "tray-32.png");
+  const fallback = path.join(appRoot(), "build", "icons", "32x32.png");
+  for (const candidate of [resourceTray, devTray, fallback]) {
+    try {
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return devTray;
+}
+
+function installTray(): void {
+  const icon = nativeImage.createFromPath(resolveTrayIconPath());
+  if (icon.isEmpty()) {
+    return;
+  }
+  if (process.platform === "darwin") {
+    icon.setTemplateImage(true);
+  }
+  tray = new Tray(icon);
+  tray.setToolTip("Songseal");
 }
 
 function enforceOfflineSession(): void {
@@ -69,6 +120,7 @@ async function createMainWindow(): Promise<BrowserWindow> {
     show: false,
     autoHideMenuBar: true,
     title: "Songseal",
+    icon: resolveWindowIconPath(),
     webPreferences: {
       preload: resolvePreloadPath(),
       contextIsolation: true,
@@ -109,6 +161,7 @@ async function createMainWindow(): Promise<BrowserWindow> {
 app.whenReady().then(async () => {
   enforceOfflineSession();
   registerIpc();
+  installTray();
   await createMainWindow();
 
   app.on("activate", async () => {
