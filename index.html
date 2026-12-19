@@ -86,8 +86,25 @@
                 </label>
               </div>
 
+              <div class="pipeline-panel hidden" id="encrypt-pipeline">
+                <div class="pipeline-head">
+                  <p class="hint" id="encrypt-progress-label">Preparing…</p>
+                  <span class="pipeline-percent" id="encrypt-progress-percent">0%</span>
+                </div>
+                <div class="progress-bar" aria-hidden="true"><span id="encrypt-progress-fill"></span></div>
+                <button class="btn ghost" id="encrypt-cancel" type="button">Cancel</button>
+              </div>
+
               <button class="btn primary wide" id="encrypt-save" type="button">Encrypt &amp; Save</button>
               <p class="status" id="encrypt-status" role="status"></p>
+
+              <details class="integrity-card hidden" id="integrity-report">
+                <summary>
+                  <span>Songseal Audio Integrity Report</span>
+                  <span class="integrity-badge" id="integrity-badge">—</span>
+                </summary>
+                <div id="integrity-report-body"></div>
+              </details>
               <div class="notice subtle">
                 <strong>What cryptography covers.</strong>
                 AES-256-GCM authenticates and seals the <em>hidden message payload</em> only.

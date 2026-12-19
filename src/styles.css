@@ -302,6 +302,109 @@ textarea {
   margin-top: 10px;
 }
 
+.pipeline-panel {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+}
+
+.pipeline-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pipeline-percent {
+  font-variant-numeric: tabular-nums;
+  color: var(--gold-soft);
+}
+
+.progress-bar {
+  height: 8px;
+  border-radius: 99px;
+  background: #10131a;
+  overflow: hidden;
+}
+
+.progress-bar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--sage), var(--gold));
+  transition: width 0.15s ease;
+}
+
+.pipeline-panel .btn {
+  margin-top: 10px;
+}
+
+.integrity-card {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+}
+
+.integrity-card summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style-position: outside;
+  font-weight: 600;
+}
+
+.integrity-badge {
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+
+.integrity-badge.is-pass {
+  color: var(--sage);
+  border-color: rgba(143, 191, 176, 0.45);
+}
+
+.integrity-badge.is-fail {
+  color: #f0a6a0;
+  border-color: rgba(240, 166, 160, 0.45);
+}
+
+.integrity-metrics {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.integrity-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.92rem;
+}
+
+.integrity-row span {
+  color: var(--muted);
+}
+
+.integrity-row.integrity-pass strong {
+  color: var(--sage);
+}
+
+.integrity-row.integrity-fail strong {
+  color: #f0a6a0;
+}
+
 .capacity-bar,
 .strength-bar {
   height: 8px;
