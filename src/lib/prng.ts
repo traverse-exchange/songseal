@@ -1,4 +1,5 @@
 import { concatBytes, toArrayBuffer, utf8Bytes } from "./bytes";
+import { IndexBitmap } from "./index-bitmap";
 
 export async function sha256(data: Uint8Array): Promise<Uint8Array> {
   const digest = await crypto.subtle.digest("SHA-256", toArrayBuffer(data));
@@ -142,6 +143,64 @@ function isNodeRuntime(): boolean {
   return typeof process !== "undefined" && Boolean(process.versions?.node);
 }
 
+export async function pseudoRandomPadDrbg(length: number, padSeed: Uint8Array): Promise<Uint8Array> {
+  if (length <= 0) return new Uint8Array(0);
+  const drbg = new HashDrbg(padSeed);
+  const out = new Uint8Array(length);
+  for (let i = 0; i < length; i++) {
+    out[i] = (await drbg.nextUint32()) & 0xff;
+  }
+  return out;
+}
+
+export async function forEachScatterIndexKeystream(
+  sampleCount: number,
+  count: number,
+  seed: Uint8Array,
+  reserved: IndexBitmap,
+  onIndex: (index: number, position: number) => void | Promise<void>,
+): Promise<void> {
+  if (count < 0 || sampleCount < 0) {
+    throw new Error("Sample counts must be non-negative.");
+  }
+  if (count > sampleCount) {
+    throw new Error("This song is too short to hold the hidden message.");
+  }
+
+  if (isNodeRuntime()) {
+    const { forEachScatterIndexKeystreamSyncNode } = await import("./prng-node");
+    forEachScatterIndexKeystreamSyncNode(sampleCount, count, seed, reserved, onIndex);
+    return;
+  }
+
+  const drbg = new HashDrbg(seed);
+  let filled = 0;
+  let draws = 0;
+  const maxDraws = Math.max(10_000, count * 64 + sampleCount);
+
+  while (filled < count && draws < maxDraws) {
+    draws += 1;
+    const index = await drbg.nextIndex(sampleCount);
+    if (reserved.has(index)) continue;
+    reserved.mark(index);
+    await onIndex(index, filled);
+    filled += 1;
+  }
+
+  if (filled < count) {
+    for (let index = 0; index < sampleCount && filled < count; index++) {
+      if (reserved.has(index)) continue;
+      reserved.mark(index);
+      await onIndex(index, filled);
+      filled += 1;
+    }
+  }
+
+  if (filled < count) {
+    throw new Error("Unable to scatter the hidden bits across this song.");
+  }
+}
+
 /** SHA-256 counter DRBG index selection (legacy v1 + format v3). */
 async function selectUniqueIndicesHashDrbg(
   sampleCount: number,
@@ -157,39 +216,20 @@ async function selectUniqueIndicesHashDrbg(
     throw new Error("This song is too short to hold the hidden message.");
   }
 
+  const bitmap = new IndexBitmap(sampleCount);
+  if (excluded) {
+    for (const index of excluded) bitmap.mark(index);
+  }
+
   if (isNodeRuntime()) {
     const { selectUniqueIndicesHashDrbgSyncNode } = await import("./prng-node");
-    return selectUniqueIndicesHashDrbgSyncNode(sampleCount, count, seed, excluded);
+    return selectUniqueIndicesHashDrbgSyncNode(sampleCount, count, seed, bitmap, reserved);
   }
 
-  const drbg = new HashDrbg(seed);
-  const chosen = new Set<number>();
   const out = new Uint32Array(count);
-  let filled = 0;
-  let draws = 0;
-  const maxDraws = Math.max(10_000, count * 64 + sampleCount);
-
-  while (filled < count && draws < maxDraws) {
-    draws += 1;
-    const index = await drbg.nextIndex(sampleCount);
-    if (chosen.has(index) || excluded?.has(index)) continue;
-    chosen.add(index);
-    out[filled] = index;
-    filled += 1;
-  }
-
-  if (filled < count) {
-    for (let index = 0; index < sampleCount && filled < count; index++) {
-      if (chosen.has(index) || excluded?.has(index)) continue;
-      chosen.add(index);
-      out[filled] = index;
-      filled += 1;
-    }
-  }
-
-  if (filled < count) {
-    throw new Error("Unable to scatter the hidden bits across this song.");
-  }
+  await forEachScatterIndexKeystream(sampleCount, count, seed, bitmap, (index, position) => {
+    out[position] = index;
+  });
   return out;
 }
 

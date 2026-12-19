@@ -26,6 +26,13 @@ export interface EncryptPipelineResult {
   integrity: AudioIntegrityReport;
 }
 
+export class EncryptVerificationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EncryptVerificationError";
+  }
+}
+
 const STAGE_WEIGHT: Record<Exclude<PipelineStage, "idle" | "error">, [number, number]> = {
   decode: [0, 25],
   derive: [25, 45],
@@ -113,15 +120,26 @@ export async function runEncryptPipeline(
   }
   throwIfAborted(signal);
 
+  if (!authenticated) {
+    wipe(encoded.samples);
+    throw new EncryptVerificationError(
+      "Post-encode verification failed. The output was discarded and cannot be saved.",
+    );
+  }
+
   const integrity = buildAudioIntegrityReport(original, encoded, {
     originalBytes: originalWav.byteLength,
     encodedBytes: encodedWav.byteLength,
-    payloadAuthenticated: authenticated,
+    payloadAuthenticated: true,
   });
   report(onProgress, "verify", 100);
   report(onProgress, "done", 100);
 
   return { original, encoded, encodedWav, integrity };
+}
+
+function wipe(samples: Int16Array): void {
+  samples.fill(0);
 }
 
 export async function runDecryptPipeline(

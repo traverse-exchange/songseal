@@ -11,7 +11,8 @@ import {
 import { encodeWav, parseWav } from "../src/lib/wav";
 
 interface FixtureMeta {
-  formatVersion: 1 | 2 | 3;
+  formatVersion: 1 | 2 | 3 | 4;
+  encoderCommitSha: string;
   password: string;
   message: string;
   sampleRate: number;
@@ -21,6 +22,12 @@ interface FixtureMeta {
   entropy?: { saltHex: string; ivHex: string };
 }
 
+const EXPECTED_ENCODER_SHAS: Record<number, string> = {
+  1: "7e2f7abd154efc1d712de568edab853b36d70acd",
+  2: "7022a72c570b23d66859aaaa1ff166a9e677265b",
+  3: "22c431e1bbe3440f1f073daa1a1f142c69e70a2d",
+};
+
 const FIXTURE_DIR = fileURLToPath(new URL("../spec/fixtures/", import.meta.url));
 
 function loadManifest(): FixtureMeta[] {
@@ -28,13 +35,34 @@ function loadManifest(): FixtureMeta[] {
   return (JSON.parse(raw) as { fixtures: FixtureMeta[] }).fixtures;
 }
 
+describe("historical fixture provenance", () => {
+  it("documents regeneration via git worktree script", () => {
+    const readme = readFileSync(
+      `${FIXTURE_DIR}README.md`,
+      "utf8",
+    );
+    expect(readme).toMatch(/generate-historical-fixtures/);
+  });
+});
+
 function pcmFromHex(hex: string): Int16Array {
   const bytes = hexToBytes(hex);
   return new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2);
 }
 
 describe("frozen cross-format regression fixtures", () => {
-  const fixtures = loadManifest();
+  const manifest = loadManifest();
+  const fixtures = manifest;
+
+  it("records historical encoder commit SHAs in manifest", () => {
+    for (const meta of fixtures) {
+      if (meta.formatVersion <= 3) {
+        expect(meta.encoderCommitSha).toBe(EXPECTED_ENCODER_SHAS[meta.formatVersion]);
+      } else {
+        expect(meta.encoderCommitSha).toMatch(/^[0-9a-f]{40}$/);
+      }
+    }
+  });
 
   it.each(fixtures.map((f) => [f.formatVersion, f] as const))(
     "decrypts format v%s fixture with latest decoder",
