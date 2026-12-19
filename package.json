@@ -11,16 +11,25 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 43123",
     "test": "vitest run",
-    "icons": "node scripts/generate-icons.mjs",
+    "icons": "node scripts/generate-icons.mjs && node scripts/generate-mobile-icons.mjs",
     "build:electron": "node scripts/build-electron.mjs",
     "desktop:dev": "npm run build:electron && concurrently -k \"npm:dev\" \"wait-on http://127.0.0.1:43123 && electron .\"",
     "desktop:build": "npm run build && npm run build:electron",
     "desktop:dist": "npm run desktop:build && electron-builder",
     "desktop:dist:mac": "npm run desktop:build && electron-builder --mac dmg zip --arm64 --x64",
     "desktop:dist:win": "npm run desktop:build && electron-builder --win nsis portable",
-    "desktop:dist:linux": "npm run desktop:build && electron-builder --linux AppImage deb"
+    "desktop:dist:linux": "npm run desktop:build && electron-builder --linux AppImage deb",
+    "mobile:sync": "npm run build && npx cap sync",
+    "mobile:ios": "npm run mobile:sync && npx cap open ios",
+    "mobile:android": "npm run mobile:sync && npx cap open android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/share": "^9.0.2",
     "@fontsource/fraunces": "^5.3.2",
     "@fontsource/outfit": "^5.3.1",
     "qrcode-generator": "^2.0.4"
@@ -58,8 +67,20 @@
       "category": "public.app-category.utilities",
       "icon": "build/icon.png",
       "target": [
-        { "target": "dmg", "arch": ["arm64", "x64"] },
-        { "target": "zip", "arch": ["arm64", "x64"] }
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "hardenedRuntime": true,
       "gatekeeperAssess": false
@@ -67,15 +88,30 @@
     "win": {
       "icon": "build/icon.png",
       "target": [
-        { "target": "nsis", "arch": ["x64", "arm64"] },
-        { "target": "portable", "arch": ["x64", "arm64"] }
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
       ]
     },
     "linux": {
       "icon": "build/icon.png",
       "category": "AudioVideo",
       "maintainer": "traverse-exchange",
-      "target": ["AppImage", "deb"]
+      "target": [
+        "AppImage",
+        "deb"
+      ]
     },
     "nsis": {
       "oneClick": false,

@@ -4,3 +4,17 @@ dist-electron
 release
 .DS_Store
 *.local
+
+# Capacitor / native build outputs (keep ios/ and android/ project scaffolding tracked)
+android/.gradle/
+android/app/build/
+android/build/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+ios/App/Pods/
+ios/App/build/
+ios/App/output/
+ios/DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
