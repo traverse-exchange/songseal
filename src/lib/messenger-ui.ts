@@ -9,6 +9,7 @@ import {
 import type { SongsealDesktopSave } from "./save-wav";
 import type { TabId } from "./ui-a11y";
 import { VaultPersistNotCommittedError } from "./vault-persist-errors";
+import { currentVaultLockGeneration } from "./vault-session";
 
 export type MessengerUiDeps = {
   controller: MessengerController;
@@ -573,6 +574,9 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
           setStatus: (message, kind) => deps.setStatus("inbox-status", message, kind),
           successMessage: "Message recovered on your device.",
           onSuccess: () => {
+            if (vaultSession !== currentVaultLockGeneration()) {
+              return;
+            }
             const body = $("inbox-decrypt-message");
             if (body) body.textContent = messageBody;
             $("inbox-decrypt-result")?.classList.remove("hidden");

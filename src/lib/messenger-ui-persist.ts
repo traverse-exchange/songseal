@@ -11,6 +11,7 @@ import {
   runRollbackIfVaultSessionMatches,
   shouldRevertMemoryAfterMutationFailure,
 } from "./vault-session-rollback";
+import { currentVaultLockGeneration } from "./vault-session";
 
 export function formatPersistenceFailure(
   error: unknown,
@@ -32,6 +33,9 @@ export function formatPersistenceFailure(
 const ATTACHMENT_CLEANUP_WARNING_SUFFIX =
   " The encrypted vault change was saved, but local attachment cleanup was incomplete.";
 
+const SESSION_ENDED_AFTER_COMMIT_STATUS =
+  "Your encrypted vault was updated before the vault locked.";
+
 export type MessengerMutateContext = {
   registerMemoryRollback: (rollback: () => void) => void;
   /** Run irreversible blob deletes only after vault metadata commit succeeds (still inside the queue). */
@@ -44,7 +48,7 @@ export type MessengerMutateContext = {
 };
 
 export type MessengerPersistOutcome =
-  | { saved: true; attachmentCleanupWarning?: string }
+  | { saved: true; sessionEnded?: boolean; attachmentCleanupWarning?: string }
   | { saved: false; error: unknown };
 
 export async function persistMessengerChange(options: {
@@ -112,6 +116,19 @@ export async function persistMessengerChange(options: {
           "Local attachment cleanup failed after the vault was saved.",
         ) + ATTACHMENT_CLEANUP_WARNING_SUFFIX
       : undefined;
+
+  const sessionActive = options.vaultSession === currentVaultLockGeneration();
+  if (!sessionActive) {
+    const statusMessage = cleanupWarning
+      ? `${SESSION_ENDED_AFTER_COMMIT_STATUS}${cleanupWarning}`
+      : SESSION_ENDED_AFTER_COMMIT_STATUS;
+    options.setStatus(statusMessage, cleanupWarning ? "error" : "ok");
+    return {
+      saved: true,
+      sessionEnded: true,
+      ...(cleanupWarning ? { attachmentCleanupWarning: cleanupWarning } : {}),
+    };
+  }
 
   try {
     options.onSuccess?.();
