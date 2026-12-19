@@ -11,6 +11,8 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: "https",
     cleartext: false,
+    /** Block Capacitor from opening external in-app browser URLs. */
+    allowNavigation: [],
   },
   android: {
     allowMixedContent: false,

@@ -212,6 +212,7 @@ function sampleCountSeed(sampleCount: number): Uint8Array {
 }
 
 export async function saltPositionsV2(sampleCount: number): Promise<Uint32Array> {
+  assertSampleCountWithinLimits(sampleCount);
   if (sampleCount < SALT_BITS) {
     throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
@@ -238,6 +239,7 @@ export async function saltPositionsV4(sampleCount: number): Promise<Uint32Array>
 }
 
 async function headerPositionsV1(sampleCount: number): Promise<Uint32Array> {
+  assertSampleCountWithinLimits(sampleCount);
   if (sampleCount < HEADER_BITS) {
     throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
@@ -363,6 +365,7 @@ async function embedMessageV2(
   iterations = PBKDF2_ITERATIONS,
   entropy?: EmbedEntropy,
 ): Promise<Int16Array> {
+  assertSampleCountWithinLimits(samples.length);
   const inner = buildV2InnerPlaintext(message);
   const ciphertextLength = inner.length + GCM_TAG_BYTES;
   const bodyLength = IV_BYTES + ciphertextLength;
@@ -435,9 +438,10 @@ async function extractMessageV2(
   password: string,
   iterations = PBKDF2_ITERATIONS,
 ): Promise<string> {
+  assertSampleCountWithinLimits(samples.length);
   const maxPayload = maxPayloadBytesV2(samples.length);
   if (maxPayload < V2_EMBED_OVERHEAD_BYTES) {
-    throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
+    throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
 
   const saltSlots = await saltPositionsV2(samples.length);
@@ -446,28 +450,30 @@ async function extractMessageV2(
   wipe(salt);
 
   const payloadSeed = await domainSeed("songseal.payload.v2", stegoKey);
-  const payloadSlots = selectUniqueIndicesSync(
-    samples.length,
-    maxPayload * 8,
-    payloadSeed,
-    new Set(saltSlots),
-  );
   wipe(stegoKey);
 
-  const payload = bitsToBytes(extractBits(samples, payloadSlots));
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-  const bodyLength = view.getUint32(0, true);
+  const prefixBits = V2_WIRE_PREFIX_BYTES * 8;
+  const excluded = new Set(saltSlots);
+  const prefixSlots = selectUniqueIndicesSync(samples.length, prefixBits, payloadSeed, excluded);
+  const prefix = bitsToBytes(extractBits(samples, prefixSlots));
+  const bodyLength = new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength).getUint32(0, true);
   const minBody = IV_BYTES + V2_INNER_META_BYTES + GCM_TAG_BYTES;
-  if (
-    bodyLength < minBody ||
-    V2_WIRE_PREFIX_BYTES + bodyLength > maxPayload
-  ) {
-    wipe(payload);
+  const wireLength = V2_WIRE_PREFIX_BYTES + bodyLength;
+  wipe(prefix);
+  if (bodyLength < minBody || wireLength > maxPayload) {
     throw new StegoError(
       "AUTH_FAILED",
       "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.",
     );
   }
+
+  const payloadSlots = selectUniqueIndicesSync(
+    samples.length,
+    wireLength * 8,
+    payloadSeed,
+    excluded,
+  );
+  const payload = bitsToBytes(extractBits(samples, payloadSlots));
 
   const iv = payload.slice(V2_WIRE_PREFIX_BYTES, V2_WIRE_PREFIX_BYTES + IV_BYTES);
   const ciphertext = payload.slice(
@@ -643,7 +649,7 @@ async function extractMessageV4(
   assertSampleCountWithinLimits(samples.length);
   const maxPayload = maxPayloadBytesV4(samples.length);
   if (maxPayload < V4_EMBED_OVERHEAD_BYTES) {
-    throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
+    throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
 
   const saltSlots = await saltPositionsV4(samples.length);
@@ -713,7 +719,7 @@ async function extractMessageV3(
   assertSampleCountWithinLimits(samples.length);
   const maxPayload = maxPayloadBytesV3(samples.length);
   if (maxPayload < V3_EMBED_OVERHEAD_BYTES) {
-    throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
+    throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
 
   const saltSlots = await saltPositionsV3(samples.length);
@@ -724,26 +730,35 @@ async function extractMessageV3(
   const payloadSeed = await domainSeed("songseal.payload.v3", stegoKey);
   wipe(stegoKey);
 
-  const payload = await extractScatterPayload(
+  const headerPrefix = await extractScatterPayload(
     samples,
-    maxPayload * 8,
+    V2_WIRE_PREFIX_BYTES * 8,
     payloadSeed,
     saltSlots,
-    maxPayload,
+    V2_WIRE_PREFIX_BYTES,
   );
-  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-  const bodyLength = view.getUint32(0, true);
+  const bodyLength = new DataView(
+    headerPrefix.buffer,
+    headerPrefix.byteOffset,
+    headerPrefix.byteLength,
+  ).getUint32(0, true);
   const minBody = IV_BYTES + V2_INNER_META_BYTES + GCM_TAG_BYTES;
-  if (
-    bodyLength < minBody ||
-    V2_WIRE_PREFIX_BYTES + bodyLength > maxPayload
-  ) {
-    wipe(payload);
+  const wireLength = V2_WIRE_PREFIX_BYTES + bodyLength;
+  wipe(headerPrefix);
+  if (bodyLength < minBody || wireLength > maxPayload) {
     throw new StegoError(
       "AUTH_FAILED",
       "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.",
     );
   }
+
+  const payload = await extractScatterPayload(
+    samples,
+    wireLength * 8,
+    payloadSeed,
+    saltSlots,
+    wireLength,
+  );
 
   const iv = payload.slice(V2_WIRE_PREFIX_BYTES, V2_WIRE_PREFIX_BYTES + IV_BYTES);
   const ciphertext = payload.slice(
@@ -781,6 +796,7 @@ async function embedMessageV1(
   password: string,
   iterations = PBKDF2_ITERATIONS,
 ): Promise<Int16Array> {
+  assertSampleCountWithinLimits(samples.length);
   const encoded = utf8Bytes(message);
   const ciphertextLength = encoded.length + GCM_TAG_BYTES;
   if (!ciphertextFits(samples.length, ciphertextLength)) {
@@ -818,11 +834,30 @@ async function embedMessageV1(
   return output;
 }
 
+export async function peekV1MagicPresent(samples: Int16Array): Promise<boolean> {
+  assertSampleCountWithinLimits(samples.length);
+  if (samples.length < HEADER_BITS) {
+    return false;
+  }
+  const headerSlots = await headerPositionsV1(samples.length);
+  const headerBytes = bitsToBytes(extractBits(samples, headerSlots));
+  if (headerBytes.length < MAGIC.length) {
+    return false;
+  }
+  for (let i = 0; i < MAGIC.length; i++) {
+    if (headerBytes[i] !== MAGIC[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function extractMessageV1(
   samples: Int16Array,
   password: string,
   iterations = PBKDF2_ITERATIONS,
 ): Promise<string> {
+  assertSampleCountWithinLimits(samples.length);
   let header: StegoHeader;
   try {
     header = await extractHeader(samples);
@@ -1114,7 +1149,12 @@ export async function extractMessage(
     () => extractMessageV4(samples, password, iterations),
     () => extractMessageV3(samples, password, iterations),
     () => extractMessageV2(samples, password, iterations),
-    () => extractMessageV1(samples, password, iterations),
+    async () => {
+      if (!(await peekV1MagicPresent(samples))) {
+        throw new StegoError("NO_PAYLOAD", "This file does not contain a Songseal message.");
+      }
+      return extractMessageV1(samples, password, iterations);
+    },
   ];
 
   let lastAuth: StegoError | null = null;
@@ -1123,6 +1163,9 @@ export async function extractMessage(
       return await attempt();
     } catch (error) {
       if (error instanceof StegoError && error.code === "INVALID") {
+        throw error;
+      }
+      if (error instanceof StegoError && error.code === "CAPACITY") {
         throw error;
       }
       if (error instanceof StegoError && error.code === "AUTH_FAILED") {
