@@ -19,6 +19,7 @@ import {
   StegoError,
 } from "./lib/stego";
 import {
+  clearVaultEntries,
   createEntryId,
   loadVaultBlob,
   openVault,
@@ -27,6 +28,15 @@ import {
   type VaultBlob,
   type VaultEntry,
 } from "./lib/vault";
+import {
+  formatLockCountdown,
+  InactivityLockTimer,
+  readVaultLockOnHidden,
+  readVaultLockTimeoutMs,
+  writeVaultLockOnHidden,
+  writeVaultLockTimeoutMs,
+  type VaultLockTimeoutMs,
+} from "./lib/vault-lock";
 import {
   clonePcm,
   durationSeconds,
@@ -57,6 +67,11 @@ let decryptAudio: PcmAudio | null = null;
 let vaultEntries: VaultEntry[] = [];
 let vaultUnlocked = false;
 let vaultExists = false;
+let lockCountdownTimer: ReturnType<typeof setInterval> | null = null;
+
+const vaultLockTimer = new InactivityLockTimer(readVaultLockTimeoutMs(), () => {
+  lockVault(true);
+});
 let generatedSecret = "";
 let creatorMode: "password" | "passphrase" = "password";
 
@@ -571,6 +586,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
     $("vault-unlocked").classList.remove("hidden");
     fillVaultSelects();
     renderVaultList();
+    startVaultLockWatch();
     setStatus("vault-status", "Vault unlocked. Entries stay encrypted on disk.", "ok");
   } catch (error) {
     setStatus(
@@ -581,15 +597,56 @@ async function unlockOrCreate(create: boolean): Promise<void> {
   }
 }
 
-function lockVault(): void {
+function updateVaultLockUi(): void {
+  const countdown = $("vault-lock-countdown");
+  if (!vaultUnlocked) {
+    countdown.textContent = "";
+    return;
+  }
+  const remaining = vaultLockTimer.remainingMs();
+  countdown.textContent =
+    readVaultLockTimeoutMs() > 0
+      ? formatLockCountdown(remaining) || "Activity resets auto-lock"
+      : "Auto-lock disabled";
+}
+
+function startVaultLockWatch(): void {
+  vaultLockTimer.setTimeoutMs(readVaultLockTimeoutMs());
+  vaultLockTimer.bump();
+  if (lockCountdownTimer) clearInterval(lockCountdownTimer);
+  lockCountdownTimer = setInterval(updateVaultLockUi, 1000);
+  updateVaultLockUi();
+}
+
+function stopVaultLockWatch(): void {
+  vaultLockTimer.stop();
+  if (lockCountdownTimer) {
+    clearInterval(lockCountdownTimer);
+    lockCountdownTimer = null;
+  }
+  $("vault-lock-countdown").textContent = "";
+}
+
+function bumpVaultActivity(): void {
+  if (vaultUnlocked) {
+    vaultLockTimer.bump();
+    updateVaultLockUi();
+  }
+}
+
+function lockVault(fromAutoLock = false): void {
+  stopVaultLockWatch();
   vaultUnlocked = false;
-  vaultEntries = [];
+  clearVaultEntries(vaultEntries);
   $("vault-locked").classList.remove("hidden");
   $("vault-unlocked").classList.add("hidden");
   $<HTMLInputElement>("vault-master").value = "";
   fillVaultSelects();
   renderVaultList();
-  setStatus("vault-status", "Vault locked.");
+  setStatus(
+    "vault-status",
+    fromAutoLock ? "Vault locked after inactivity." : "Vault locked.",
+  );
 }
 
 async function deleteVaultEntry(id: string): Promise<void> {
@@ -770,7 +827,26 @@ function bindUi(): void {
   $("vault-create").addEventListener("click", () => {
     void unlockOrCreate(true);
   });
-  $("vault-lock").addEventListener("click", lockVault);
+  $("vault-lock").addEventListener("click", () => lockVault(false));
+  $<HTMLSelectElement>("vault-lock-timeout").addEventListener("change", (event) => {
+    const value = Number((event.target as HTMLSelectElement).value) as VaultLockTimeoutMs;
+    writeVaultLockTimeoutMs(value);
+    if (vaultUnlocked) startVaultLockWatch();
+  });
+  $<HTMLInputElement>("vault-lock-hidden").addEventListener("change", (event) => {
+    writeVaultLockOnHidden((event.target as HTMLInputElement).checked);
+  });
+  document.addEventListener("pointerdown", bumpVaultActivity);
+  document.addEventListener("keydown", bumpVaultActivity);
+  document.addEventListener("visibilitychange", () => {
+    if (
+      document.visibilityState === "hidden" &&
+      vaultUnlocked &&
+      readVaultLockOnHidden()
+    ) {
+      lockVault(true);
+    }
+  });
   $("vault-export").addEventListener("click", () => {
     void exportVault();
   });
@@ -798,6 +874,7 @@ function bindUi(): void {
       $<HTMLInputElement>("vault-note").value = "";
       fillVaultSelects();
       renderVaultList();
+      bumpVaultActivity();
       setStatus("vault-status", "Password saved in the encrypted vault.", "ok");
     });
   });
@@ -868,6 +945,12 @@ async function init(): Promise<void> {
   drawWaveform(null, null);
   fillVaultSelects();
   renderVaultList();
+  const timeoutSelect = $<HTMLSelectElement>("vault-lock-timeout");
+  const storedTimeout = readVaultLockTimeoutMs();
+  for (const option of timeoutSelect.options) {
+    option.selected = Number(option.value) === storedTimeout;
+  }
+  $<HTMLInputElement>("vault-lock-hidden").checked = readVaultLockOnHidden();
   try {
     vaultExists = Boolean(await loadVaultBlob());
     $("vault-master-label").textContent = vaultExists

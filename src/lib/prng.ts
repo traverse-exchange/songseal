@@ -56,12 +56,31 @@ export class HashDrbg {
   }
 }
 
-export async function selectUniqueIndices(
+function seedToMulberryState(seed: Uint8Array): number {
+  let state = 0;
+  for (let i = 0; i < seed.length; i++) {
+    state = Math.imul(state ^ seed[i]!, 0x9e3779b1);
+  }
+  return state | 0;
+}
+
+function mulberry32(state: number): () => number {
+  let a = state;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 0x1_0000_0000;
+  };
+}
+
+export function selectUniqueIndicesSync(
   sampleCount: number,
   count: number,
   seed: Uint8Array,
   excluded?: Set<number>,
-): Promise<Uint32Array> {
+): Uint32Array {
   const reserved = excluded?.size ?? 0;
   if (count < 0 || sampleCount < 0) {
     throw new Error("Sample counts must be non-negative.");
@@ -70,7 +89,7 @@ export async function selectUniqueIndices(
     throw new Error("This song is too short to hold the hidden message.");
   }
 
-  const drbg = new HashDrbg(seed);
+  const next = mulberry32(seedToMulberryState(seed));
   const chosen = new Set<number>();
   const out = new Uint32Array(count);
   let filled = 0;
@@ -79,7 +98,7 @@ export async function selectUniqueIndices(
 
   while (filled < count && draws < maxDraws) {
     draws += 1;
-    const index = await drbg.nextIndex(sampleCount);
+    const index = Math.floor(next() * sampleCount);
     if (chosen.has(index) || excluded?.has(index)) continue;
     chosen.add(index);
     out[filled] = index;
@@ -99,4 +118,13 @@ export async function selectUniqueIndices(
     throw new Error("Unable to scatter the hidden bits across this song.");
   }
   return out;
+}
+
+export async function selectUniqueIndices(
+  sampleCount: number,
+  count: number,
+  seed: Uint8Array,
+  excluded?: Set<number>,
+): Promise<Uint32Array> {
+  return selectUniqueIndicesSync(sampleCount, count, seed, excluded);
 }

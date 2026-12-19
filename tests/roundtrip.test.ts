@@ -86,7 +86,7 @@ describe("rejection cases", () => {
       code: "NO_PAYLOAD",
     });
     await expect(extractMessage(audio.samples, "anything")).rejects.toMatchObject({
-      code: "NO_PAYLOAD",
+      code: "AUTH_FAILED",
     });
   }, 15_000);
 });

@@ -88,6 +88,12 @@
 
               <button class="btn primary wide" id="encrypt-save" type="button">Encrypt &amp; Save</button>
               <p class="status" id="encrypt-status" role="status"></p>
+              <div class="notice subtle">
+                <strong>What cryptography covers.</strong>
+                AES-256-GCM authenticates and seals the <em>hidden message payload</em> only.
+                Edits to non-embedded audio samples are not detected; tampering with embedded bits or lossy re-compression will fail decryption.
+                New encodings use format v2 (no static magic header in the audio).
+              </div>
             </article>
 
             <article class="card">
@@ -117,7 +123,7 @@
           <article class="card narrow">
             <div class="card-head">
               <h2>Reveal a message</h2>
-              <p>Open the encoded WAV, enter the password, and Songseal will authenticate the hidden payload.</p>
+              <p>Open the encoded WAV, enter the password, and Songseal will authenticate the hidden message (not the surrounding recording).</p>
             </div>
 
             <label class="dropzone" id="decrypt-drop">
@@ -144,6 +150,11 @@
             <button class="btn primary wide" id="decrypt-run" type="button">Decrypt</button>
             <p class="status" id="decrypt-status" role="status"></p>
 
+            <div class="notice subtle">
+              <strong>Integrity scope.</strong>
+              Authentication applies to the embedded ciphertext. A wrong password, altered LSBs, or a re-encoded MP3/AAC copy fails decryption the same way.
+            </div>
+
             <div class="result hidden" id="decrypt-result">
               <div class="result-head">
                 <h3>Decrypted message</h3>
@@ -159,7 +170,7 @@
             <article class="card">
               <div class="card-head">
                 <h2>Encrypted local vault</h2>
-                <p>Passwords stay in this browser, locked with AES-256-GCM and your master passphrase.</p>
+                <p>Passwords stay in this browser, locked with AES-256-GCM and your master passphrase. Auto-lock clears decrypted entries from memory.</p>
               </div>
 
               <form id="vault-locked">
@@ -174,6 +185,22 @@
               </form>
 
               <div id="vault-unlocked" class="hidden">
+                <div class="vault-lock-row">
+                  <label class="inline-select">
+                    <span>Auto-lock after</span>
+                    <select id="vault-lock-timeout">
+                      <option value="60000">1 minute</option>
+                      <option value="300000" selected>5 minutes</option>
+                      <option value="900000">15 minutes</option>
+                      <option value="0">Never</option>
+                    </select>
+                  </label>
+                  <label class="check-inline">
+                    <input id="vault-lock-hidden" type="checkbox" checked />
+                    Lock when tab is hidden
+                  </label>
+                  <p class="hint" id="vault-lock-countdown"></p>
+                </div>
                 <div class="row-actions wrap">
                   <button class="btn ghost" id="vault-lock" type="button">Lock vault</button>
                   <button class="btn ghost" id="vault-export" type="button">Export encrypted backup</button>
