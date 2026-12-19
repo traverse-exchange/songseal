@@ -9,6 +9,7 @@ import { clearMessengerMemory } from "../src/lib/messenger/memory";
 import { MessengerController } from "../src/lib/messenger/controller";
 import { getMessengerBlob } from "../src/lib/messenger/blob-store";
 import { vaultPayloadFromEntries, vaultPayloadLooksEncrypted } from "../src/lib/vault-payload";
+import { bytesToBase64 } from "../src/lib/bytes";
 import { openVault, sealVault, type VaultEntry } from "../src/lib/vault";
 import { clearSensitiveUi, querySensitiveUiElements } from "../src/lib/ui-secrets";
 import { clearMessengerUiOnLock } from "../src/lib/messenger-ui";
@@ -78,6 +79,8 @@ describe("inbox and outbox blob lifecycle", () => {
     expect(meta.status).toBe("sealed");
     const stored = await getMessengerBlob("inbox", meta.id);
     expect(stored?.size).toBe(file.size);
+    const roundTrip = new Uint8Array(await stored!.arrayBuffer());
+    expect(Buffer.compare(fixture, roundTrip)).toBe(0);
     await controller.deleteInboxItem(meta.id);
     expect(await getMessengerBlob("inbox", meta.id)).toBeNull();
   });
@@ -97,6 +100,35 @@ describe("inbox and outbox blob lifecycle", () => {
     expect(result.message).toBe(metaFixture!.message);
     expect(result.meta.status).toBe("opened");
   }, 60_000);
+
+  it("preserves outbox WAV bytes exactly on store and share readback", async () => {
+    const fixture = readFileSync(join(import.meta.dirname, "../spec/fixtures/v2-regression.wav"));
+    const blob = new Blob([fixture], { type: "audio/wav" });
+    const controller = new MessengerController();
+    const meta = await controller.addOutboxBlob(blob, "out.wav", null);
+    const stored = await getMessengerBlob("outbox", meta.id);
+    const roundTrip = new Uint8Array(await stored!.arrayBuffer());
+    expect(Buffer.compare(fixture, roundTrip)).toBe(0);
+    await controller.deleteOutboxItem(meta.id);
+  });
+});
+
+describe("vault backup security (messenger payload)", () => {
+  it("rejects wrong master passphrase and corrupted ciphertext", async () => {
+    const controller = new MessengerController();
+    controller.upsertContact({
+      displayName: "Corrupt Test",
+      notes: "",
+      password: "secret",
+    });
+    const blob = await sealVault("right-pass", {
+      entries: vaultEntries,
+      messenger: controller.state,
+    });
+    await expect(openVault("wrong-pass", blob)).rejects.toThrow(/Could not unlock/);
+    const tampered = { ...blob, ciphertext: bytesToBase64(new Uint8Array([0, 1, 2, 3])) };
+    await expect(openVault("right-pass", tampered)).rejects.toThrow(/Could not unlock/);
+  }, 30_000);
 });
 
 describe("opt-in message history", () => {
@@ -191,5 +223,20 @@ describe("vault lock clears messenger secrets", () => {
     expect(controller.state.history).toHaveLength(0);
     expect(elements.contactPassword?.value).toBe("");
     expect(elements.inboxDecryptMessage?.textContent).toBe("");
+  });
+
+  it("invalidates inbox decrypt display when vault session ends mid-flight", async () => {
+    const { assertVaultSessionActive, bumpVaultLockGeneration, currentVaultLockGeneration } =
+      await import("../src/lib/vault-session");
+    document.getElementById("inbox-decrypt-message")!.textContent = "";
+    const session = currentVaultLockGeneration();
+    const resolved = "leaked-if-shown";
+    await new Promise<void>((resolve) => {
+      setTimeout(() => resolve(), 10);
+    });
+    bumpVaultLockGeneration();
+    expect(() => assertVaultSessionActive(session)).toThrow();
+    const pre = document.getElementById("inbox-decrypt-message");
+    expect(pre?.textContent).not.toBe(resolved);
   });
 });

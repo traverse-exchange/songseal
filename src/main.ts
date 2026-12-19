@@ -124,6 +124,8 @@ function messengerUiDeps(): MessengerUiDeps {
     fillDecryptPassword: (password) => {
       $<HTMLInputElement>("decrypt-password").value = password;
     },
+    vaultSessionGeneration: currentVaultLockGeneration,
+    assertVaultSessionActive,
   };
 }
 

@@ -18,6 +18,8 @@ export type MessengerUiDeps = {
   getDesktopBridge: () => SongsealDesktopSave | null | undefined;
   fillEncryptPassword: (password: string) => void;
   fillDecryptPassword: (password: string) => void;
+  vaultSessionGeneration: () => number;
+  assertVaultSessionActive: (capturedGeneration: number) => void;
 };
 
 const $ = <T extends HTMLElement>(id: string): T | null =>
@@ -431,8 +433,14 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
         deps.setStatus("inbox-status", "Enter the shared password.", "error");
         return;
       }
+      if (!deps.isVaultUnlocked()) {
+        deps.setStatus("inbox-status", "Unlock the vault before decrypting inbox items.", "error");
+        return;
+      }
+      const vaultSession = deps.vaultSessionGeneration();
       try {
         const result = await deps.controller.decryptInboxItem(id, password);
+        deps.assertVaultSessionActive(vaultSession);
         const body = $("inbox-decrypt-message");
         if (body) body.textContent = result.message;
         $("inbox-decrypt-result")?.classList.remove("hidden");
@@ -440,6 +448,12 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
         renderMessengerPanels(deps);
         deps.setStatus("inbox-status", "Message recovered on your device.", "ok");
       } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
+          $("inbox-decrypt-result")?.classList.add("hidden");
+          deps.setStatus("inbox-status", "Vault locked before decrypt finished.");
+          return;
+        }
         deps.setStatus(
           "inbox-status",
           error instanceof Error ? error.message : "Decrypt failed.",
