@@ -10,6 +10,7 @@ import { cloneMessengerState } from "../src/lib/messenger/memory";
 import { putMessengerBlob, countMessengerBlobs } from "../src/lib/messenger/blob-store";
 import { MessengerController } from "../src/lib/messenger/controller";
 import { persistMessengerChange } from "../src/lib/messenger-ui-persist";
+import { beginVaultLifecycle } from "../src/lib/vault-lifecycle";
 import {
   createNewVaultOnDevice,
   restoreVaultBackupFromFile,
@@ -138,7 +139,7 @@ describe("application event-handler flows", () => {
         masterPassphrase: master,
         backupJson: backup,
         fileSizeBytes: 4096,
-        vaultSession: currentVaultLockGeneration(),
+        lifecycle: beginVaultLifecycle(),
         readMemory: () => memory,
         applyMemory: (snapshot) => {
           memory = snapshot;

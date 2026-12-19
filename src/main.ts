@@ -21,6 +21,11 @@ import { encryptSaveStatusAfterOutboxPersist } from "./lib/encrypt-save-status";
 import { formatPersistenceFailure } from "./lib/messenger-ui-persist";
 import { runRollbackIfVaultSessionMatches } from "./lib/vault-session-rollback";
 import {
+  beginVaultLifecycle,
+  assertVaultLifecycleUiTransition,
+  runVaultLifecycleExclusive,
+} from "./lib/vault-lifecycle";
+import {
   createNewVaultOnDevice,
   restoreVaultBackupFromFile,
   unlockExistingVaultFromDisk,
@@ -779,27 +784,31 @@ async function unlockOrCreate(create: boolean): Promise<void> {
     return;
   }
   setStatus("vault-status", create ? "Creating encrypted vault…" : "Unlocking vault…");
+  const lifecycle = beginVaultLifecycle();
   try {
-    if (create) {
-      vaultEntries = [];
-      messengerController.replaceState(defaultMessengerState());
-      await createNewVaultOnDevice(master, messengerController.state);
-      vaultExists = true;
-    } else {
-      await unlockExistingVaultFromDisk(master, (snapshot) => {
-        vaultEntries = snapshot.entries;
-        messengerController.replaceState(snapshot.messenger);
-      });
-      vaultExists = true;
-    }
-    vaultUnlocked = true;
-    $("vault-locked").classList.add("hidden");
-    $("vault-unlocked").classList.remove("hidden");
-    fillVaultSelects();
-    renderVaultList();
-    renderMessengerPanels(messengerUiDeps());
-    startVaultLockWatch();
-    setStatus("vault-status", "Vault unlocked. Entries stay encrypted on disk.", "ok");
+    await runVaultLifecycleExclusive(async () => {
+      if (create) {
+        vaultEntries = [];
+        messengerController.replaceState(defaultMessengerState());
+        await createNewVaultOnDevice(master, messengerController.state, lifecycle);
+        vaultExists = true;
+      } else {
+        await unlockExistingVaultFromDisk(master, lifecycle, (snapshot) => {
+          vaultEntries = snapshot.entries;
+          messengerController.replaceState(snapshot.messenger);
+        });
+        vaultExists = true;
+      }
+      assertVaultLifecycleUiTransition(lifecycle);
+      vaultUnlocked = true;
+      $("vault-locked").classList.add("hidden");
+      $("vault-unlocked").classList.remove("hidden");
+      fillVaultSelects();
+      renderVaultList();
+      renderMessengerPanels(messengerUiDeps());
+      startVaultLockWatch();
+      setStatus("vault-status", "Vault unlocked. Entries stay encrypted on disk.", "ok");
+    });
   } catch (error) {
     setStatus(
       "vault-status",
@@ -909,29 +918,32 @@ async function exportVault(): Promise<void> {
 }
 
 async function importVault(file: File): Promise<void> {
+  const lifecycle = beginVaultLifecycle();
   try {
     const parsed = JSON.parse(await file.text()) as VaultBlob;
     const master = $<HTMLInputElement>("vault-master").value;
-    const vaultSession = currentVaultLockGeneration();
-    await restoreVaultBackupFromFile({
-      masterPassphrase: master,
-      backupJson: parsed,
-      fileSizeBytes: file.size,
-      vaultSession,
-      readMemory: () => ({
-        entries: vaultEntries,
-        messenger: messengerController.state,
-      }),
-      applyMemory: (snapshot) => {
-        vaultEntries = snapshot.entries;
-        messengerController.replaceState(snapshot.messenger);
-      },
+    await runVaultLifecycleExclusive(async () => {
+      await restoreVaultBackupFromFile({
+        masterPassphrase: master,
+        backupJson: parsed,
+        fileSizeBytes: file.size,
+        lifecycle,
+        readMemory: () => ({
+          entries: vaultEntries,
+          messenger: messengerController.state,
+        }),
+        applyMemory: (snapshot) => {
+          vaultEntries = snapshot.entries;
+          messengerController.replaceState(snapshot.messenger);
+        },
+      });
+      assertVaultLifecycleUiTransition(lifecycle);
+      vaultExists = true;
+      fillVaultSelects();
+      renderVaultList();
+      renderMessengerPanels(messengerUiDeps());
+      setStatus("vault-status", "Encrypted backup imported and unlocked.", "ok");
     });
-    vaultExists = true;
-    fillVaultSelects();
-    renderVaultList();
-    renderMessengerPanels(messengerUiDeps());
-    setStatus("vault-status", "Encrypted backup imported and unlocked.", "ok");
   } catch (error) {
     setStatus(
       "vault-status",
