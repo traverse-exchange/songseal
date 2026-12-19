@@ -18,8 +18,16 @@ const masters = {
   fullBleed: path.join(masterDir, "songseal-logo-fullbleed.svg"),
   mark: path.join(masterDir, "songseal-mark.svg"),
   tray: path.join(masterDir, "songseal-tray.svg"),
-  faviconOpt: path.join(masterDir, "songseal-favicon-opt.svg"),
 };
+
+/** Rasterize `currentColor` tray template with an explicit foreground color. */
+function traySvgWithColor(svgBuffer, color) {
+  const svg = svgBuffer.toString("utf8");
+  if (svg.includes('style="color:')) {
+    return Buffer.from(svg.replace(/style="color:[^"]*"/, `style="color:${color}"`));
+  }
+  return Buffer.from(svg.replace(/<svg([^>]*)>/, `<svg$1 style="color:${color}">`));
+}
 
 const pngSizes = [16, 32, 48, 64, 128, 256, 512, 1024];
 const icoSizes = [16, 32, 48, 64, 128, 256];
@@ -141,19 +149,31 @@ async function syncElectronBuild(appPng1024, pngDir, trayDir) {
   for (const size of pngSizes) {
     await copyFile(path.join(pngDir, `${size}x${size}.png`), path.join(iconsDir, `${size}x${size}.png`));
   }
-  for (const name of ["tray-16.png", "tray-32.png", "tray-16@2x.png", "tray-32@2x.png"]) {
-    await copyFile(path.join(trayDir, name), path.join(buildTrayDir, name));
+  for (const name of [
+    "tray-16.png",
+    "tray-32.png",
+    "tray-16@2x.png",
+    "tray-32@2x.png",
+    "tray-16-light-bg.png",
+    "tray-32-light-bg.png",
+  ]) {
+    const from = path.join(trayDir, name);
+    try {
+      await copyFile(from, path.join(buildTrayDir, name));
+    } catch {
+      /* optional light-bg variants */
+    }
   }
 }
 
-async function syncPublicWeb(appSvg, faviconOptSvg, generatedWebDir) {
+async function syncPublicWeb(appSvg, generatedWebDir) {
   const publicDir = path.join(root, "public");
   await mkdir(publicDir, { recursive: true });
 
   await copyFile(masters.app, path.join(publicDir, "favicon.svg"));
   await copyFile(masters.mark, path.join(publicDir, "songseal-mark.svg"));
 
-  const favicon16 = await pngFromSvg(faviconOptSvg, 16).toBuffer();
+  const favicon16 = await pngFromSvg(appSvg, 16).toBuffer();
   const favicon32 = await pngFromSvg(appSvg, 32).toBuffer();
   await sharp(favicon16).toFile(path.join(publicDir, "favicon-16x16.png"));
   await sharp(favicon32).toFile(path.join(publicDir, "favicon-32x32.png"));
@@ -265,12 +285,11 @@ async function syncIos(fullBleedSvg) {
 }
 
 async function main() {
-  const [appSvg, fullBleedSvg, markSvg, traySvg, faviconOptSvg] = await Promise.all([
+  const [appSvg, fullBleedSvg, markSvg, traySvg] = await Promise.all([
     readSvg("app"),
     readSvg("fullBleed"),
     readSvg("mark"),
     readSvg("tray"),
-    readSvg("faviconOpt"),
   ]);
 
   const pngDir = path.join(generatedDir, "png");
@@ -287,15 +306,17 @@ async function main() {
 
   const trayDir = path.join(generatedDir, "tray");
   await mkdir(trayDir, { recursive: true });
+  const trayOnDark = traySvgWithColor(traySvg, "#F5F5F5");
+  const trayOnLight = traySvgWithColor(traySvg, "#121214");
   for (const size of [16, 32]) {
-    const buf = await pngFromSvg(traySvg, size).toBuffer();
+    const buf = await pngFromSvg(trayOnDark, size).toBuffer();
     await sharp(buf).toFile(path.join(trayDir, `tray-${size}.png`));
     await sharp(buf).resize(size * 2, size * 2).toFile(path.join(trayDir, `tray-${size}@2x.png`));
+    const lightBuf = await pngFromSvg(trayOnLight, size).toBuffer();
+    await sharp(lightBuf).toFile(path.join(trayDir, `tray-${size}-light-bg.png`));
   }
 
-  const fav16Buf = await pngFromSvg(faviconOptSvg, 16).toBuffer();
   const favBuffers = new Map(appBuffers);
-  favBuffers.set(16, fav16Buf);
 
   await mkdir(path.join(generatedDir, "windows"), { recursive: true });
   await writeIco(favBuffers, path.join(generatedDir, "windows", "songseal.ico"));
@@ -316,7 +337,7 @@ async function main() {
   await writeIco(favBuffers, path.join(generatedDir, "web", "favicon.ico"));
   await syncElectronBuild(appBuffers.get(1024), pngDir, trayDir);
   await copyFile(path.join(generatedDir, "web", "favicon.ico"), path.join(root, "public", "favicon.ico"));
-  await syncPublicWeb(appSvg, faviconOptSvg, path.join(generatedDir, "web"));
+  await syncPublicWeb(appSvg, path.join(generatedDir, "web"));
   await syncAndroid(fullBleedSvg, markSvg);
   await syncIos(fullBleedSvg);
 
