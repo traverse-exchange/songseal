@@ -108,7 +108,17 @@ export async function getMessengerBlob(kind: MessengerBlobKind, id: string): Pro
   });
 }
 
+/** @internal Deterministic barrier before delete runs (tests only). */
+let deleteMessengerBlobAwait: Promise<void> | null = null;
+
+export function __test_setDeleteMessengerBlobAwait(promise: Promise<void> | null): void {
+  deleteMessengerBlobAwait = promise;
+}
+
 export async function deleteMessengerBlob(kind: MessengerBlobKind, id: string): Promise<void> {
+  if (deleteMessengerBlobAwait) {
+    await deleteMessengerBlobAwait;
+  }
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName(kind), "readwrite");

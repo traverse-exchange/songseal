@@ -25,6 +25,7 @@ import {
 import * as vaultSessionMutation from "../src/lib/vault-session-mutation";
 import { restoreVaultBackupFromFile } from "../src/lib/vault-unlock-flow";
 import {
+  __test_setOnVaultBlobPut,
   __test_setSaveVaultTxCompleteDelayMs,
   loadVaultBlob,
   openVault,
@@ -33,6 +34,14 @@ import {
   type VaultBlob,
 } from "../src/lib/vault";
 import * as vaultModule from "../src/lib/vault";
+
+function deferredBarrier(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
 
 function installMessengerDom(): void {
   document.body.innerHTML = `
@@ -135,6 +144,7 @@ describe("Messenger UI rollback integration", () => {
     vi.restoreAllMocks();
     __test_setPutMessengerBlobDelayMs(0);
     __test_setSaveVaultTxCompleteDelayMs(0);
+    __test_setOnVaultBlobPut(null);
   });
 
   it("invalid contact submit during restore does not roll back to pre-restore contacts (UI handler)", async () => {
@@ -250,6 +260,9 @@ describe("Messenger UI rollback integration", () => {
     await saveVaultBlob(
       await sealVault(master, sealVaultPayloadShape([], commitPayload.messenger)),
     );
+    const vaultCiphertextBeforeImport = (await loadVaultBlob())!.ciphertext;
+    const writeEnqueued = deferredBarrier();
+    const vaultPutReached = deferredBarrier();
     bindMessengerUi({
       ...deps(),
       commitVaultToDisk: async () => {
@@ -260,9 +273,11 @@ describe("Messenger UI rollback integration", () => {
           sealVaultPayloadShape(commitPayload.entries, commitPayload.messenger),
         );
         __test_setSaveVaultTxCompleteDelayMs(80);
+        __test_setOnVaultBlobPut(() => {
+          vaultPutReached.resolve();
+        });
         const write = enqueueVaultBlobWrite(generation, blob);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        bumpVaultLockGeneration();
+        writeEnqueued.resolve();
         await write;
       },
     });
@@ -273,22 +288,17 @@ describe("Messenger UI rollback integration", () => {
       type: "audio/wav",
     });
     const input = document.getElementById("inbox-import-file") as HTMLInputElement;
-    const importFinished = new Promise<void>((resolve) => {
-      input.addEventListener(
-        "change",
-        () => {
-          void drainVaultWriteQueue().then(() => resolve());
-        },
-        { once: true },
-      );
-    });
     queueMicrotask(() => {
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(file);
       input.files = dataTransfer.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    await importFinished;
+    await writeEnqueued.promise;
+    await vaultPutReached.promise;
+    bumpVaultLockGeneration();
+    await drainVaultWriteQueue();
+    expect(controller.state.inbox).toHaveLength(1);
     vaultUnlocked = false;
     clearMessengerMemory(controller.state);
 
@@ -296,6 +306,7 @@ describe("Messenger UI rollback integration", () => {
 
     const vaultBlob = await loadVaultBlob();
     expect(vaultBlob).not.toBeNull();
+    expect(vaultBlob!.ciphertext).not.toBe(vaultCiphertextBeforeImport);
     const opened = await openVault(master, vaultBlob!);
     expect(opened.messenger.inbox).toHaveLength(1);
     const persistedInboxId = opened.messenger.inbox[0]?.id;

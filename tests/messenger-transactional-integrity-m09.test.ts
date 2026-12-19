@@ -4,13 +4,15 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as blobStore from "../src/lib/messenger/blob-store";
 import {
   countMessengerBlobs,
   getMessengerBlob,
 } from "../src/lib/messenger/blob-store";
 import { MessengerController } from "../src/lib/messenger/controller";
 import { defaultMessengerState } from "../src/lib/messenger/defaults";
-import { cloneMessengerState } from "../src/lib/messenger/memory";
+import { clearMessengerMemory, cloneMessengerState } from "../src/lib/messenger/memory";
+import { bumpVaultLockGeneration, currentVaultLockGeneration } from "../src/lib/vault-session";
 import { persistMessengerChange } from "../src/lib/messenger-ui-persist";
 import { VaultPersistNotCommittedError } from "../src/lib/vault-persist-errors";
 import { drainVaultWriteQueue } from "../src/lib/vault-persist";
@@ -18,7 +20,6 @@ import { sealVaultPayloadShape } from "../src/lib/vault-payload";
 import {
   commitVaultPayloadToDisk,
 } from "../src/lib/vault-session-mutation";
-import { currentVaultLockGeneration } from "../src/lib/vault-session";
 import { restoreVaultBackupFromFile } from "../src/lib/vault-unlock-flow";
 import { beginVaultLifecycle } from "../src/lib/vault-lifecycle";
 import {
@@ -45,6 +46,7 @@ describe("SS-M09 transactional integrity", () => {
   beforeEach(() => {
     globalThis.indexedDB = new IDBFactory();
     __test_setSaveVaultTxCompleteDelayMs(0);
+    vi.restoreAllMocks();
   });
 
   it("SS-M09-01: rollback completes inside the queue before the next mutation observes state", async () => {
@@ -191,6 +193,141 @@ describe("SS-M09 transactional integrity", () => {
     expect(await countMessengerBlobs("inbox")).toBe(0);
   });
 
+  it("SS-M09-02-R1: committed inbox delete survives failed attachment purge with cleanup warning", async () => {
+    const session = currentVaultLockGeneration();
+    const controller = new MessengerController();
+    const meta = await controller.importInboxFile(
+      new File([new Uint8Array([1, 2])], "gone.wav", { type: "audio/wav" }),
+      null,
+      session,
+    );
+    await saveVaultBlob(await sealVault(master, sealVaultPayloadShape([], controller.state)));
+    const rollbackSpy = vi.fn();
+    vi.spyOn(blobStore, "deleteMessengerBlob").mockRejectedValueOnce(
+      new Error("idb delete failed"),
+    );
+    let statusMessage = "";
+    const outcome = await persistMessengerChange({
+      vaultSession: session,
+      mutateAndCommit: async ({
+        registerMemoryRollback,
+        schedulePostCommitAttachmentPurge,
+      }) => {
+        registerMemoryRollback(rollbackSpy);
+        controller.removeInboxItemMetadata(meta.id);
+        schedulePostCommitAttachmentPurge(() =>
+          controller.purgeInboxAttachmentBlob(meta.id, session),
+        );
+        await commitVaultPayloadToDisk({
+          masterPassphrase: master,
+          entries: [],
+          messenger: controller.state,
+        });
+      },
+      setStatus: (message) => {
+        statusMessage = message;
+      },
+      successMessage: "Inbox item removed.",
+    });
+    expect(outcome.saved).toBe(true);
+    expect(outcome.attachmentCleanupWarning).toContain("attachment cleanup was incomplete");
+    expect(rollbackSpy).not.toHaveBeenCalled();
+    expect(controller.state.inbox).toHaveLength(0);
+    expect(statusMessage).toContain("attachment cleanup was incomplete");
+    const opened = await openVault(master, (await loadVaultBlob())!);
+    expect(opened.messenger.inbox).toHaveLength(0);
+    expect(await countMessengerBlobs("inbox")).toBe(1);
+  });
+
+  it("SS-M09-02-R1: committed outbox delete survives failed attachment purge with cleanup warning", async () => {
+    const session = currentVaultLockGeneration();
+    const controller = new MessengerController();
+    const meta = await controller.addOutboxBlob(
+      new Blob([new Uint8Array([3, 4])], { type: "audio/wav" }),
+      "gone-out.wav",
+      null,
+      session,
+    );
+    await saveVaultBlob(await sealVault(master, sealVaultPayloadShape([], controller.state)));
+    const rollbackSpy = vi.fn();
+    vi.spyOn(blobStore, "deleteMessengerBlob").mockRejectedValueOnce(
+      new Error("idb delete failed"),
+    );
+    const outcome = await persistMessengerChange({
+      vaultSession: session,
+      mutateAndCommit: async ({
+        registerMemoryRollback,
+        schedulePostCommitAttachmentPurge,
+      }) => {
+        registerMemoryRollback(rollbackSpy);
+        controller.removeOutboxItemMetadata(meta.id);
+        schedulePostCommitAttachmentPurge(() =>
+          controller.purgeOutboxAttachmentBlob(meta.id, session),
+        );
+        await commitVaultPayloadToDisk({
+          masterPassphrase: master,
+          entries: [],
+          messenger: controller.state,
+        });
+      },
+      setStatus: () => {},
+      successMessage: "Outbox item removed.",
+    });
+    expect(outcome.saved).toBe(true);
+    expect(outcome.attachmentCleanupWarning).toBeDefined();
+    expect(rollbackSpy).not.toHaveBeenCalled();
+    expect(controller.state.outbox).toHaveLength(0);
+    const opened = await openVault(master, (await loadVaultBlob())!);
+    expect(opened.messenger.outbox).toHaveLength(0);
+    expect(await countMessengerBlobs("outbox")).toBe(1);
+  });
+
+  it("SS-M09-02-R1: vault lock during post-commit attachment cleanup keeps committed metadata", async () => {
+    const session = currentVaultLockGeneration();
+    const controller = new MessengerController();
+    const meta = await controller.importInboxFile(
+      new File([new Uint8Array([5, 6])], "lock-purge.wav", { type: "audio/wav" }),
+      null,
+      session,
+    );
+    await saveVaultBlob(await sealVault(master, sealVaultPayloadShape([], controller.state)));
+    const rollbackSpy = vi.fn();
+    const purgePhaseEntered = deferred();
+    const purgeMayContinue = deferred();
+    const outcomePromise = persistMessengerChange({
+      vaultSession: session,
+      mutateAndCommit: async ({
+        registerMemoryRollback,
+        schedulePostCommitAttachmentPurge,
+      }) => {
+        registerMemoryRollback(rollbackSpy);
+        controller.removeInboxItemMetadata(meta.id);
+        schedulePostCommitAttachmentPurge(async () => {
+          purgePhaseEntered.resolve();
+          await purgeMayContinue.promise;
+          await controller.purgeInboxAttachmentBlob(meta.id, session);
+        });
+        await commitVaultPayloadToDisk({
+          masterPassphrase: master,
+          entries: [],
+          messenger: controller.state,
+        });
+      },
+      setStatus: () => {},
+      successMessage: "Deleted.",
+    });
+    await purgePhaseEntered.promise;
+    bumpVaultLockGeneration();
+    clearMessengerMemory(controller.state);
+    purgeMayContinue.resolve();
+    const outcome = await outcomePromise;
+    expect(outcome.saved).toBe(true);
+    expect(rollbackSpy).not.toHaveBeenCalled();
+    expect(controller.state.inbox).toHaveLength(0);
+    const opened = await openVault(master, (await loadVaultBlob())!);
+    expect(opened.messenger.inbox).toHaveLength(0);
+  });
+
   it("SS-M09-03: failed history opt-out restores history entries and opt-in flag", async () => {
     const session = currentVaultLockGeneration();
     const controller = new MessengerController({
@@ -266,8 +403,6 @@ describe("SS-M09 transactional integrity", () => {
       }
       return originalOpenVault(passphrase, blob);
     });
-    __test_setSaveVaultTxCompleteDelayMs(80);
-
     let memoryMessenger = controller.state;
     const restorePromise = restoreVaultBackupFromFile({
       masterPassphrase: master,
@@ -281,9 +416,8 @@ describe("SS-M09 transactional integrity", () => {
       },
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 15));
     const markAsSent = !detachedUiItem.markedSent;
-    const outcome = await persistMessengerChange({
+    const outcomePromise = persistMessengerChange({
       vaultSession: session,
       mutateAndCommit: async ({ registerMemoryRollback }) => {
         const snapshot = cloneMessengerState(controller.state);
@@ -302,7 +436,7 @@ describe("SS-M09 transactional integrity", () => {
       setStatus: () => {},
       successMessage: "marked",
     });
-
+    const outcome = await outcomePromise;
     await restorePromise;
     await drainVaultWriteQueue();
 
@@ -317,9 +451,11 @@ describe("SS-M09 transactional integrity", () => {
     const session = currentVaultLockGeneration();
     const controller = new MessengerController();
     await saveVaultBlob(await sealVault(master, sealVaultPayloadShape([], controller.state)));
+    const rollbackSpy = vi.fn();
     const outcome = await persistMessengerChange({
       vaultSession: session,
-      mutateAndCommit: async () => {
+      mutateAndCommit: async ({ registerMemoryRollback }) => {
+        registerMemoryRollback(rollbackSpy);
         controller.upsertContact({
           displayName: "Committed",
           notes: "",
@@ -337,6 +473,7 @@ describe("SS-M09 transactional integrity", () => {
         throw new Error("UI render failed");
       },
     });
+    expect(rollbackSpy).not.toHaveBeenCalled();
     expect(outcome.saved).toBe(true);
     expect(controller.state.contacts).toHaveLength(1);
     expect(controller.state.contacts[0]?.displayName).toBe("Committed");

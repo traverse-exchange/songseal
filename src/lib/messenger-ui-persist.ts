@@ -29,6 +29,9 @@ export function formatPersistenceFailure(
   return fallback;
 }
 
+const ATTACHMENT_CLEANUP_WARNING_SUFFIX =
+  " The encrypted vault change was saved, but local attachment cleanup was incomplete.";
+
 export type MessengerMutateContext = {
   registerMemoryRollback: (rollback: () => void) => void;
   /** Run irreversible blob deletes only after vault metadata commit succeeds (still inside the queue). */
@@ -41,7 +44,7 @@ export type MessengerMutateContext = {
 };
 
 export type MessengerPersistOutcome =
-  | { saved: true }
+  | { saved: true; attachmentCleanupWarning?: string }
   | { saved: false; error: unknown };
 
 export async function persistMessengerChange(options: {
@@ -54,6 +57,7 @@ export async function persistMessengerChange(options: {
 }): Promise<MessengerPersistOutcome> {
   let memoryRollback: (() => void) | undefined;
   let persistenceError: unknown;
+  const attachmentCleanupErrors: unknown[] = [];
 
   try {
     await runVaultSessionMutation(options.vaultSession, async () => {
@@ -72,18 +76,27 @@ export async function persistMessengerChange(options: {
             orphanIfReverted.push({ kind, id });
           },
         });
-        for (const purge of postCommitPurge) {
-          await purge();
-        }
       } catch (error) {
-        persistenceError = error;
-        if (shouldRevertMemoryAfterMutationFailure(error)) {
-          runRollbackIfVaultSessionMatches(options.vaultSession, memoryRollback);
-          for (const orphan of orphanIfReverted) {
-            await deleteMessengerBlob(orphan.kind, orphan.id).catch(() => {});
+        if (error instanceof VaultPersistCommittedButSessionEndedError) {
+          // Durable vault commit succeeded; session ended before the handler finished.
+        } else {
+          persistenceError = error;
+          if (shouldRevertMemoryAfterMutationFailure(error)) {
+            runRollbackIfVaultSessionMatches(options.vaultSession, memoryRollback);
+            for (const orphan of orphanIfReverted) {
+              await deleteMessengerBlob(orphan.kind, orphan.id).catch(() => {});
+            }
           }
+          throw error;
         }
-        throw error;
+      }
+
+      for (const purge of postCommitPurge) {
+        try {
+          await purge();
+        } catch (cleanupError) {
+          attachmentCleanupErrors.push(cleanupError);
+        }
       }
     });
   } catch (error) {
@@ -92,16 +105,29 @@ export async function persistMessengerChange(options: {
     return { saved: false, error: err };
   }
 
+  const cleanupWarning =
+    attachmentCleanupErrors.length > 0
+      ? formatPersistenceFailure(
+          attachmentCleanupErrors[0],
+          "Local attachment cleanup failed after the vault was saved.",
+        ) + ATTACHMENT_CLEANUP_WARNING_SUFFIX
+      : undefined;
+
   try {
     options.onSuccess?.();
-    options.setStatus(options.successMessage, "ok");
+    options.setStatus(
+      cleanupWarning ?? options.successMessage,
+      cleanupWarning ? "error" : "ok",
+    );
   } catch (uiError) {
     options.setStatus(
       uiError instanceof Error ? uiError.message : "Saved, but the UI could not refresh.",
       "error",
     );
   }
-  return { saved: true };
+  return cleanupWarning
+    ? { saved: true, attachmentCleanupWarning: cleanupWarning }
+    : { saved: true };
 }
 
 export { isVaultPersistNotCommittedError, shouldRevertMemoryAfterMutationFailure };

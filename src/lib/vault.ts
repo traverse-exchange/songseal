@@ -128,6 +128,13 @@ export function __test_setSaveVaultTxCompleteDelayMs(ms: number): void {
   saveVaultTxCompleteDelayMs = ms;
 }
 
+/** @internal Fires once after vault blob `put` (tests only — deterministic lock-during-commit barriers). */
+let onVaultBlobPut: (() => void) | null = null;
+
+export function __test_setOnVaultBlobPut(handler: (() => void) | null): void {
+  onVaultBlobPut = handler;
+}
+
 function assertVaultWriteGeneration(expectedGeneration: number): void {
   if (expectedGeneration !== currentVaultLockGeneration()) {
     throw new VaultPersistNotCommittedError();
@@ -184,6 +191,7 @@ export async function saveVaultBlob(
         assertVaultWriteGeneration(generation);
       }
       tx.objectStore(STORE_NAME).put(blob, RECORD_KEY);
+      onVaultBlobPut?.();
     } catch (error) {
       try {
         tx.abort();
