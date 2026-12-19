@@ -1,4 +1,7 @@
-import { runVaultOperationExclusive } from "./vault-lifecycle";
+import {
+  drainVaultOperationQueue,
+  runVaultOperationExclusive,
+} from "./vault-lifecycle";
 import {
   VaultPersistCommittedButSessionEndedError,
   VaultPersistNotCommittedError,
@@ -74,6 +77,5 @@ export function enqueueVaultBlobWrite(
 
 /** @internal Test helper — wait until the vault operation queue is idle. */
 export async function drainVaultWriteQueue(): Promise<void> {
-  const { drainVaultOperationQueue } = await import("./vault-lifecycle");
   await drainVaultOperationQueue();
 }
