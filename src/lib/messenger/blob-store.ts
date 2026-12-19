@@ -29,8 +29,18 @@ function openDb(): Promise<IDBDatabase> {
 /** @internal Simulated IndexedDB latency for integration tests. */
 let putMessengerBlobDelayMs = 0;
 
+/** @internal Force the next putMessengerBlob call to reject (tests only). */
+let putMessengerBlobFailure: Error | null = null;
+
+export function __test_setPutMessengerBlobFailure(error: Error | null): void {
+  putMessengerBlobFailure = error;
+}
+
 export function __test_setPutMessengerBlobDelayMs(ms: number): void {
   putMessengerBlobDelayMs = ms;
+  if (ms > 0) {
+    putMessengerBlobFailure = null;
+  }
 }
 
 export async function putMessengerBlob(
@@ -38,6 +48,11 @@ export async function putMessengerBlob(
   id: string,
   blob: Blob,
 ): Promise<void> {
+  if (putMessengerBlobFailure) {
+    const err = putMessengerBlobFailure;
+    putMessengerBlobFailure = null;
+    throw err;
+  }
   if (putMessengerBlobDelayMs > 0) {
     await new Promise((resolve) => setTimeout(resolve, putMessengerBlobDelayMs));
   }
