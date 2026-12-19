@@ -1,0 +1,52 @@
+import { floatToInt16, isWavBuffer, parseWav, wavBitsPerSample, type PcmAudio } from "./wav";
+
+export async function decodeAudioFile(file: File): Promise<PcmAudio> {
+  const buffer = await file.arrayBuffer();
+  if (isWavBuffer(buffer)) {
+    try {
+      return parseWav(buffer);
+    } catch {
+      // Fall through to the Web Audio decoder for unusual WAV variants.
+    }
+  }
+  return decodeWithWebAudio(buffer);
+}
+
+export async function decodeEncodedWav(file: File): Promise<PcmAudio> {
+  const buffer = await file.arrayBuffer();
+  if (!isWavBuffer(buffer)) {
+    throw new Error("Please upload the encoded WAV file. Lossy formats strip the hidden message.");
+  }
+  const bits = wavBitsPerSample(buffer);
+  if (bits !== 16) {
+    throw new Error("Songseal messages live in 16-bit WAV files. Please upload the original encoded WAV.");
+  }
+  return parseWav(buffer);
+}
+
+async function decodeWithWebAudio(buffer: ArrayBuffer): Promise<PcmAudio> {
+  const context = new AudioContext();
+  try {
+    const decoded = await context.decodeAudioData(buffer.slice(0));
+    const channels = decoded.numberOfChannels;
+    const frameCount = decoded.length;
+    const samples = new Int16Array(frameCount * channels);
+    const channelData = Array.from({ length: channels }, (_, index) =>
+      decoded.getChannelData(index),
+    );
+    for (let frame = 0; frame < frameCount; frame++) {
+      for (let channel = 0; channel < channels; channel++) {
+        samples[frame * channels + channel] = floatToInt16(channelData[channel]![frame]!);
+      }
+    }
+    return {
+      sampleRate: decoded.sampleRate,
+      channels,
+      samples,
+    };
+  } catch {
+    throw new Error("Could not decode this audio file. Try WAV, MP3, FLAC, OGG, or M4A.");
+  } finally {
+    await context.close();
+  }
+}

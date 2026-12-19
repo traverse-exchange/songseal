@@ -1,0 +1,864 @@
+import qrcode from "qrcode-generator";
+import "./styles.css";
+import { decodeAudioFile, decodeEncodedWav } from "./lib/audio-decode";
+import { synthesizeDemoTrack } from "./lib/demo";
+import {
+  estimatePasswordStrength,
+  generatePassphrase,
+  generatePassword,
+  passphraseEntropyBits,
+  passwordEntropyBits,
+  strengthFromBits,
+  type PassphraseOptions,
+  type PasswordOptions,
+} from "./lib/password";
+import {
+  embedMessage,
+  extractMessage,
+  maxMessageBytes,
+  StegoError,
+} from "./lib/stego";
+import {
+  createEntryId,
+  loadVaultBlob,
+  openVault,
+  saveVaultBlob,
+  sealVault,
+  type VaultBlob,
+  type VaultEntry,
+} from "./lib/vault";
+import {
+  clonePcm,
+  durationSeconds,
+  encodeWav,
+  type PcmAudio,
+} from "./lib/wav";
+
+type TabId = "encrypt" | "decrypt" | "vault" | "passwords";
+
+const $ = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`Missing element #${id}`);
+  return el as T;
+};
+
+const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab"));
+const panels = Array.from(document.querySelectorAll<HTMLElement>(".panel"));
+
+let originalAudio: PcmAudio | null = null;
+let encodedAudio: PcmAudio | null = null;
+let originalUrl: string | null = null;
+let encodedUrl: string | null = null;
+let playingEncoded = false;
+let decryptAudio: PcmAudio | null = null;
+let vaultEntries: VaultEntry[] = [];
+let vaultUnlocked = false;
+let vaultExists = false;
+let generatedSecret = "";
+let creatorMode: "password" | "passphrase" = "password";
+
+function setStatus(id: string, message: string, kind: "ok" | "error" | "" = ""): void {
+  const el = $(id);
+  el.textContent = message;
+  el.classList.remove("ok", "error");
+  if (kind) el.classList.add(kind);
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function formatDuration(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60)
+    .toString()
+    .padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+function switchTab(tab: TabId): void {
+  tabs.forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.tab === tab);
+  });
+  panels.forEach((panel) => {
+    panel.classList.toggle("is-active", panel.dataset.panel === tab);
+  });
+}
+
+function revokeUrl(url: string | null): void {
+  if (url) URL.revokeObjectURL(url);
+}
+
+function pcmToWavBlob(audio: PcmAudio): Blob {
+  const bytes = encodeWav(audio);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new Blob([copy], { type: "audio/wav" });
+}
+
+function drawWaveform(original: PcmAudio | null, encoded: PcmAudio | null): void {
+  const canvas = $<HTMLCanvasElement>("waveform");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const width = canvas.width;
+  const height = canvas.height;
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#10131a";
+  ctx.fillRect(0, 0, width, height);
+
+  const draw = (audio: PcmAudio, color: string, alpha: number) => {
+    const samples = audio.samples;
+    const step = Math.max(1, Math.floor(samples.length / width));
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    for (let x = 0; x < width; x++) {
+      let min = 1;
+      let max = -1;
+      const start = x * step;
+      for (let i = 0; i < step && start + i < samples.length; i++) {
+        const value = samples[start + i]! / 32768;
+        if (value < min) min = value;
+        if (value > max) max = value;
+      }
+      const y1 = ((1 - max) * height) / 2;
+      const y2 = ((1 - min) * height) / 2;
+      ctx.moveTo(x + 0.5, y1);
+      ctx.lineTo(x + 0.5, y2);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  };
+
+  if (original) draw(original, "#8fbfb0", encoded ? 0.55 : 1);
+  if (encoded) draw(encoded, "#e4b56a", 0.9);
+}
+
+function updateCapacity(): void {
+  const message = $<HTMLTextAreaElement>("encrypt-message").value;
+  const used = new TextEncoder().encode(message).length;
+  const capacity = originalAudio ? maxMessageBytes(originalAudio.samples.length) : 0;
+  const fill = $("capacity-fill");
+  const label = $("capacity-label");
+  if (!originalAudio) {
+    fill.style.width = "0%";
+    label.textContent = "Load a song to see how much it can hold.";
+    return;
+  }
+  const ratio = capacity > 0 ? Math.min(1, used / capacity) : 1;
+  fill.style.width = `${Math.max(2, ratio * 100)}%`;
+  label.textContent = `${formatBytes(used)} used · ${formatBytes(capacity)} available in this song`;
+  if (used > capacity) {
+    label.textContent += " — the message is too large.";
+  }
+}
+
+function stopPlayback(): void {
+  const player = $<HTMLAudioElement>("audio-player");
+  player.pause();
+  player.currentTime = 0;
+  $("play-toggle").textContent = "Play";
+}
+
+function refreshPlayers(): void {
+  stopPlayback();
+  revokeUrl(originalUrl);
+  revokeUrl(encodedUrl);
+  originalUrl = originalAudio ? URL.createObjectURL(pcmToWavBlob(originalAudio)) : null;
+  encodedUrl = encodedAudio ? URL.createObjectURL(pcmToWavBlob(encodedAudio)) : null;
+  const player = $<HTMLAudioElement>("audio-player");
+  player.src = (playingEncoded ? encodedUrl : originalUrl) ?? "";
+  $<HTMLButtonElement>("play-toggle").disabled = !originalAudio;
+  $<HTMLButtonElement>("play-encoded").disabled = !encodedAudio;
+  $("player-hint").textContent = originalAudio
+    ? "Play the original or encoded song and compare the waveforms."
+    : "Load a song to preview it here.";
+  drawWaveform(originalAudio, encodedAudio);
+}
+
+async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
+  originalAudio = clonePcm(audio);
+  encodedAudio = null;
+  playingEncoded = false;
+  $("play-original").classList.add("is-active");
+  $("play-encoded").classList.remove("is-active");
+  $("encrypt-file-meta").textContent =
+    `${label} · ${formatDuration(durationSeconds(audio))} · ${audio.channels} ch · ${audio.sampleRate} Hz`;
+  refreshPlayers();
+  updateCapacity();
+  setStatus("encrypt-status", "");
+}
+
+async function handleEncryptFile(file: File): Promise<void> {
+  setStatus("encrypt-status", "Decoding audio on this device…");
+  try {
+    const audio = await decodeAudioFile(file);
+    await loadEncryptAudio(audio, file.name);
+    setStatus("encrypt-status", "Song ready. Add a message and password.", "ok");
+  } catch (error) {
+    setStatus(
+      "encrypt-status",
+      error instanceof Error ? error.message : "Could not read that audio file.",
+      "error",
+    );
+  }
+}
+
+async function saveWavFile(blob: Blob, suggestedName: string): Promise<void> {
+  const picker = (
+    window as Window & {
+      showSaveFilePicker?: (options: {
+        suggestedName?: string;
+        types?: { description: string; accept: Record<string, string[]> }[];
+      }) => Promise<FileSystemFileHandle>;
+    }
+  ).showSaveFilePicker;
+
+  if (picker) {
+    try {
+      const handle = await picker({
+        suggestedName,
+        types: [{ description: "WAV audio", accept: { "audio/wav": [".wav"] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") {
+        throw error;
+      }
+    }
+  }
+
+  const link = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = suggestedName;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+async function encryptAndSave(): Promise<void> {
+  if (!originalAudio) {
+    setStatus("encrypt-status", "Load a song or generate a demo track first.", "error");
+    return;
+  }
+  const message = $<HTMLTextAreaElement>("encrypt-message").value;
+  const password = $<HTMLInputElement>("encrypt-password").value;
+  if (!message.trim()) {
+    setStatus("encrypt-status", "Enter the secret message you want to hide.", "error");
+    return;
+  }
+  if (!password) {
+    setStatus("encrypt-status", "Enter a password, generate one, or fill it from the vault.", "error");
+    return;
+  }
+
+  const button = $<HTMLButtonElement>("encrypt-save");
+  button.disabled = true;
+  setStatus("encrypt-status", "Deriving keys and sealing the message into the song…");
+  try {
+    const encodedSamples = await embedMessage(originalAudio.samples, message, password);
+    encodedAudio = {
+      sampleRate: originalAudio.sampleRate,
+      channels: originalAudio.channels,
+      samples: encodedSamples,
+    };
+    refreshPlayers();
+    const blob = pcmToWavBlob(encodedAudio);
+    await saveWavFile(blob, "songseal-encoded.wav");
+    setStatus(
+      "encrypt-status",
+      "Encrypted WAV saved. Keep it lossless, and share the password off-network.",
+      "ok",
+    );
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      setStatus("encrypt-status", "Save cancelled. The encoded song is still ready to preview.");
+    } else {
+      setStatus(
+        "encrypt-status",
+        error instanceof Error ? error.message : "Could not encrypt this song.",
+        "error",
+      );
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function handleDecryptFile(file: File): Promise<void> {
+  $("decrypt-result").classList.add("hidden");
+  try {
+    decryptAudio = await decodeEncodedWav(file);
+    $("decrypt-file-meta").textContent =
+      `${file.name} · ${formatDuration(durationSeconds(decryptAudio))} · ${decryptAudio.sampleRate} Hz`;
+    setStatus("decrypt-status", "WAV loaded. Enter the password and decrypt.", "ok");
+  } catch (error) {
+    decryptAudio = null;
+    setStatus(
+      "decrypt-status",
+      error instanceof Error ? error.message : "Could not read that WAV file.",
+      "error",
+    );
+  }
+}
+
+async function decryptCurrent(): Promise<void> {
+  $("decrypt-result").classList.add("hidden");
+  $("decrypt-message").textContent = "";
+  if (!decryptAudio) {
+    setStatus("decrypt-status", "Upload the encoded WAV file first.", "error");
+    return;
+  }
+  const password = $<HTMLInputElement>("decrypt-password").value;
+  if (!password) {
+    setStatus("decrypt-status", "Enter the password for this song.", "error");
+    return;
+  }
+  const button = $<HTMLButtonElement>("decrypt-run");
+  button.disabled = true;
+  setStatus("decrypt-status", "Checking the hidden payload and decrypting…");
+  try {
+    const message = await extractMessage(decryptAudio.samples, password);
+    $("decrypt-message").textContent = message;
+    $("decrypt-result").classList.remove("hidden");
+    setStatus("decrypt-status", "Message recovered.", "ok");
+  } catch (error) {
+    if (error instanceof StegoError && error.code === "NO_PAYLOAD") {
+      setStatus("decrypt-status", "This file does not contain a Songseal message.", "error");
+    } else if (error instanceof StegoError && error.code === "AUTH_FAILED") {
+      setStatus(
+        "decrypt-status",
+        "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.",
+        "error",
+      );
+    } else {
+      setStatus(
+        "decrypt-status",
+        error instanceof Error ? error.message : "Could not decrypt this file.",
+        "error",
+      );
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function currentPasswordOptions(): PasswordOptions {
+  return {
+    length: Number($<HTMLInputElement>("pw-length").value),
+    uppercase: $<HTMLInputElement>("pw-upper").checked,
+    lowercase: $<HTMLInputElement>("pw-lower").checked,
+    digits: $<HTMLInputElement>("pw-digits").checked,
+    symbols: $<HTMLInputElement>("pw-symbols").checked,
+    avoidAmbiguous: $<HTMLInputElement>("pw-ambiguous").checked,
+  };
+}
+
+function currentPassphraseOptions(): PassphraseOptions {
+  return {
+    words: Number($<HTMLInputElement>("pp-words").value),
+    separator: $<HTMLInputElement>("pp-separator").value || "-",
+    capitalize: $<HTMLInputElement>("pp-capitalize").checked,
+    includeNumber: $<HTMLInputElement>("pp-number").checked,
+  };
+}
+
+function renderStrength(bits: number): void {
+  const strength = strengthFromBits(bits);
+  $("strength-fill").style.width = `${Math.min(100, (strength.score / 4) * 100)}%`;
+  $("strength-label").textContent = `${strength.label} · ${bits.toFixed(1)} bits of entropy`;
+  document.querySelector(".strength-bar")?.setAttribute("data-score", String(strength.score));
+}
+
+function renderQr(text: string): void {
+  const canvas = $<HTMLCanvasElement>("qr-canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!text) return;
+  const qr = qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const modules = qr.getModuleCount();
+  const margin = 2;
+  const scale = Math.floor(canvas.width / (modules + margin * 2));
+  const offset = Math.floor((canvas.width - modules * scale) / 2);
+  ctx.fillStyle = "#111111";
+  for (let row = 0; row < modules; row++) {
+    for (let col = 0; col < modules; col++) {
+      if (qr.isDark(row, col)) {
+        ctx.fillRect(offset + col * scale, offset + row * scale, scale, scale);
+      }
+    }
+  }
+}
+
+function setGeneratedSecret(secret: string, bits: number): void {
+  generatedSecret = secret;
+  $("generated-secret").textContent = secret;
+  $("pass-secret").textContent = secret;
+  renderStrength(bits);
+  renderQr(secret);
+}
+
+function generateCreatorSecret(): void {
+  try {
+    if (creatorMode === "password") {
+      const options = currentPasswordOptions();
+      setGeneratedSecret(generatePassword(options), passwordEntropyBits(options));
+    } else {
+      const options = currentPassphraseOptions();
+      setGeneratedSecret(generatePassphrase(options), passphraseEntropyBits(options));
+    }
+  } catch (error) {
+    setStatus(
+      "encrypt-status",
+      error instanceof Error ? error.message : "Could not generate a secret.",
+      "error",
+    );
+    $("generated-secret").textContent =
+      error instanceof Error ? error.message : "Could not generate a secret.";
+  }
+}
+
+function fillVaultSelects(): void {
+  for (const id of ["encrypt-vault-fill", "decrypt-vault-fill"]) {
+    const select = $<HTMLSelectElement>(id);
+    select.innerHTML = "";
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = vaultUnlocked ? "Choose a saved password" : "Unlock vault to fill";
+    select.append(placeholder);
+    select.disabled = !vaultUnlocked;
+    if (vaultUnlocked) {
+      for (const entry of vaultEntries) {
+        const option = document.createElement("option");
+        option.value = entry.id;
+        option.textContent = entry.label;
+        select.append(option);
+      }
+    }
+  }
+}
+
+function renderVaultList(): void {
+  const list = $("vault-list");
+  const empty = $("vault-empty");
+  list.replaceChildren();
+  if (!vaultUnlocked) {
+    empty.classList.remove("hidden");
+    empty.textContent = "Unlock the vault to see saved entries.";
+    return;
+  }
+  if (vaultEntries.length === 0) {
+    empty.classList.remove("hidden");
+    empty.textContent = "No passwords saved yet.";
+    return;
+  }
+  empty.classList.add("hidden");
+  for (const entry of vaultEntries) {
+    const item = document.createElement("li");
+    item.className = "vault-item";
+    const title = document.createElement("h3");
+    title.textContent = entry.label;
+    const note = document.createElement("p");
+    note.textContent = entry.note || "No note";
+    const actions = document.createElement("div");
+    actions.className = "row-actions wrap";
+
+    const copy = document.createElement("button");
+    copy.className = "btn ghost";
+    copy.type = "button";
+    copy.textContent = "Copy";
+    copy.addEventListener("click", () => navigator.clipboard.writeText(entry.password));
+
+    const fillEncrypt = document.createElement("button");
+    fillEncrypt.className = "btn ghost";
+    fillEncrypt.type = "button";
+    fillEncrypt.textContent = "Fill Encrypt";
+    fillEncrypt.addEventListener("click", () => {
+      $<HTMLInputElement>("encrypt-password").value = entry.password;
+      switchTab("encrypt");
+    });
+
+    const fillDecrypt = document.createElement("button");
+    fillDecrypt.className = "btn ghost";
+    fillDecrypt.type = "button";
+    fillDecrypt.textContent = "Fill Decrypt";
+    fillDecrypt.addEventListener("click", () => {
+      $<HTMLInputElement>("decrypt-password").value = entry.password;
+      switchTab("decrypt");
+    });
+
+    const card = document.createElement("button");
+    card.className = "btn ghost";
+    card.type = "button";
+    card.textContent = "Pass card";
+    card.addEventListener("click", () => {
+      setGeneratedSecret(entry.password, estimatePasswordStrength(entry.password).bits);
+      switchTab("passwords");
+    });
+
+    const remove = document.createElement("button");
+    remove.className = "btn ghost";
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.addEventListener("click", () => {
+      void deleteVaultEntry(entry.id);
+    });
+
+    actions.append(copy, fillEncrypt, fillDecrypt, card, remove);
+    item.append(title, note, actions);
+    list.append(item);
+  }
+}
+
+async function persistVault(): Promise<void> {
+  const master = $<HTMLInputElement>("vault-master").value;
+  const blob = await sealVault(master, vaultEntries);
+  await saveVaultBlob(blob);
+}
+
+async function unlockOrCreate(create: boolean): Promise<void> {
+  const master = $<HTMLInputElement>("vault-master").value;
+  if (!master) {
+    setStatus("vault-status", "Enter a master passphrase.", "error");
+    return;
+  }
+  setStatus("vault-status", create ? "Creating encrypted vault…" : "Unlocking vault…");
+  try {
+    const existing = await loadVaultBlob();
+    if (create) {
+      if (existing) {
+        setStatus("vault-status", "A vault already exists on this device. Unlock it instead.", "error");
+        return;
+      }
+      vaultEntries = [];
+      await persistVault();
+      vaultExists = true;
+    } else {
+      if (!existing) {
+        setStatus("vault-status", "No vault found yet. Create one with a master passphrase.", "error");
+        return;
+      }
+      vaultEntries = await openVault(master, existing);
+      vaultExists = true;
+    }
+    vaultUnlocked = true;
+    $("vault-locked").classList.add("hidden");
+    $("vault-unlocked").classList.remove("hidden");
+    fillVaultSelects();
+    renderVaultList();
+    setStatus("vault-status", "Vault unlocked. Entries stay encrypted on disk.", "ok");
+  } catch (error) {
+    setStatus(
+      "vault-status",
+      error instanceof Error ? error.message : "Could not open the vault.",
+      "error",
+    );
+  }
+}
+
+function lockVault(): void {
+  vaultUnlocked = false;
+  vaultEntries = [];
+  $("vault-locked").classList.remove("hidden");
+  $("vault-unlocked").classList.add("hidden");
+  $<HTMLInputElement>("vault-master").value = "";
+  fillVaultSelects();
+  renderVaultList();
+  setStatus("vault-status", "Vault locked.");
+}
+
+async function deleteVaultEntry(id: string): Promise<void> {
+  vaultEntries = vaultEntries.filter((entry) => entry.id !== id);
+  await persistVault();
+  fillVaultSelects();
+  renderVaultList();
+}
+
+async function exportVault(): Promise<void> {
+  const blob = await loadVaultBlob();
+  if (!blob) {
+    setStatus("vault-status", "Nothing to export yet.", "error");
+    return;
+  }
+  const file = new Blob([JSON.stringify(blob, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "songseal-vault-backup.json";
+  link.click();
+  URL.revokeObjectURL(url);
+  setStatus("vault-status", "Encrypted vault backup downloaded.", "ok");
+}
+
+async function importVault(file: File): Promise<void> {
+  try {
+    const parsed = JSON.parse(await file.text()) as VaultBlob;
+    const master = $<HTMLInputElement>("vault-master").value;
+    vaultEntries = await openVault(master, parsed);
+    await saveVaultBlob(parsed);
+    vaultExists = true;
+    fillVaultSelects();
+    renderVaultList();
+    setStatus("vault-status", "Encrypted backup imported and unlocked.", "ok");
+  } catch (error) {
+    setStatus(
+      "vault-status",
+      error instanceof Error ? error.message : "Could not import that backup.",
+      "error",
+    );
+  }
+}
+
+function bindDropzone(zoneId: string, inputId: string, onFile: (file: File) => void): void {
+  const zone = $(zoneId);
+  const input = $<HTMLInputElement>(inputId);
+  zone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+  });
+  zone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const file = event.dataTransfer?.files[0];
+    if (file) onFile(file);
+  });
+  input.addEventListener("change", () => {
+    const file = input.files?.[0];
+    if (file) onFile(file);
+  });
+}
+
+function togglePassword(inputId: string, buttonId: string): void {
+  const input = $<HTMLInputElement>(inputId);
+  const button = $<HTMLButtonElement>(buttonId);
+  const hidden = input.type === "password";
+  input.type = hidden ? "text" : "password";
+  button.textContent = hidden ? "Hide" : "Show";
+}
+
+async function copyText(text: string, statusId?: string): Promise<void> {
+  await navigator.clipboard.writeText(text);
+  if (statusId) setStatus(statusId, "Copied to the clipboard.", "ok");
+}
+
+function bindUi(): void {
+  tabs.forEach((button) => {
+    button.addEventListener("click", () => switchTab(button.dataset.tab as TabId));
+  });
+
+  bindDropzone("encrypt-drop", "encrypt-file", (file) => {
+    void handleEncryptFile(file);
+  });
+  bindDropzone("decrypt-drop", "decrypt-file", (file) => {
+    void handleDecryptFile(file);
+  });
+
+  $("generate-demo").addEventListener("click", () => {
+    void loadEncryptAudio(synthesizeDemoTrack(), "Songseal demo track");
+    setStatus("encrypt-status", "Demo track generated locally.", "ok");
+  });
+  $("encrypt-message").addEventListener("input", updateCapacity);
+  $("encrypt-save").addEventListener("click", () => {
+    void encryptAndSave();
+  });
+  $("encrypt-password-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void encryptAndSave();
+  });
+  $("decrypt-run").addEventListener("click", () => {
+    void decryptCurrent();
+  });
+  $("decrypt-password-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void decryptCurrent();
+  });
+  $("vault-locked").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void unlockOrCreate(false);
+  });
+  $("toggle-encrypt-password").addEventListener("click", () => {
+    togglePassword("encrypt-password", "toggle-encrypt-password");
+  });
+  $("toggle-decrypt-password").addEventListener("click", () => {
+    togglePassword("decrypt-password", "toggle-decrypt-password");
+  });
+
+  $("encrypt-generate-password").addEventListener("click", () => {
+    const options: PasswordOptions = {
+      length: 20,
+      uppercase: true,
+      lowercase: true,
+      digits: true,
+      symbols: true,
+      avoidAmbiguous: true,
+    };
+    const secret = generatePassword(options);
+    $<HTMLInputElement>("encrypt-password").value = secret;
+    setGeneratedSecret(secret, passwordEntropyBits(options));
+    setStatus("encrypt-status", "Generated a strong password on this device.", "ok");
+  });
+  $("encrypt-generate-passphrase").addEventListener("click", () => {
+    const options: PassphraseOptions = {
+      words: 6,
+      separator: "-",
+      capitalize: false,
+      includeNumber: true,
+    };
+    const secret = generatePassphrase(options);
+    $<HTMLInputElement>("encrypt-password").value = secret;
+    setGeneratedSecret(secret, passphraseEntropyBits(options));
+    setStatus("encrypt-status", "Generated a Diceware-style passphrase on this device.", "ok");
+  });
+
+  $("play-original").addEventListener("click", () => {
+    playingEncoded = false;
+    $("play-original").classList.add("is-active");
+    $("play-encoded").classList.remove("is-active");
+    refreshPlayers();
+  });
+  $("play-encoded").addEventListener("click", () => {
+    if (!encodedAudio) return;
+    playingEncoded = true;
+    $("play-encoded").classList.add("is-active");
+    $("play-original").classList.remove("is-active");
+    refreshPlayers();
+  });
+  $("play-toggle").addEventListener("click", () => {
+    const player = $<HTMLAudioElement>("audio-player");
+    if (player.paused) {
+      void player.play();
+      $("play-toggle").textContent = "Pause";
+    } else {
+      player.pause();
+      $("play-toggle").textContent = "Play";
+    }
+  });
+  $<HTMLAudioElement>("audio-player").addEventListener("ended", () => {
+    $("play-toggle").textContent = "Play";
+  });
+
+  $("copy-message").addEventListener("click", () => {
+    void copyText($("decrypt-message").textContent ?? "", "decrypt-status");
+  });
+
+  $("vault-unlock").addEventListener("click", () => {
+    void unlockOrCreate(false);
+  });
+  $("vault-create").addEventListener("click", () => {
+    void unlockOrCreate(true);
+  });
+  $("vault-lock").addEventListener("click", lockVault);
+  $("vault-export").addEventListener("click", () => {
+    void exportVault();
+  });
+  $<HTMLInputElement>("vault-import").addEventListener("change", () => {
+    const file = $<HTMLInputElement>("vault-import").files?.[0];
+    if (file) void importVault(file);
+  });
+  $("vault-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!vaultUnlocked) return;
+    const label = $<HTMLInputElement>("vault-label").value.trim();
+    const password = $<HTMLInputElement>("vault-password").value;
+    const note = $<HTMLInputElement>("vault-note").value.trim();
+    if (!label || !password) {
+      setStatus("vault-status", "A label and password are required.", "error");
+      return;
+    }
+    vaultEntries = [
+      ...vaultEntries,
+      { id: createEntryId(), label, password, note, createdAt: Date.now() },
+    ];
+    void persistVault().then(() => {
+      $<HTMLInputElement>("vault-label").value = "";
+      $<HTMLInputElement>("vault-password").value = "";
+      $<HTMLInputElement>("vault-note").value = "";
+      fillVaultSelects();
+      renderVaultList();
+      setStatus("vault-status", "Password saved in the encrypted vault.", "ok");
+    });
+  });
+
+  for (const id of ["encrypt-vault-fill", "decrypt-vault-fill"]) {
+    $<HTMLSelectElement>(id).addEventListener("change", (event) => {
+      const entry = vaultEntries.find((item) => item.id === (event.target as HTMLSelectElement).value);
+      if (!entry) return;
+      if (id === "encrypt-vault-fill") {
+        $<HTMLInputElement>("encrypt-password").value = entry.password;
+      } else {
+        $<HTMLInputElement>("decrypt-password").value = entry.password;
+      }
+    });
+  }
+
+  $("mode-password").addEventListener("click", () => {
+    creatorMode = "password";
+    $("mode-password").classList.add("is-active");
+    $("mode-passphrase").classList.remove("is-active");
+    $("password-options").classList.remove("hidden");
+    $("passphrase-options").classList.add("hidden");
+  });
+  $("mode-passphrase").addEventListener("click", () => {
+    creatorMode = "passphrase";
+    $("mode-passphrase").classList.add("is-active");
+    $("mode-password").classList.remove("is-active");
+    $("passphrase-options").classList.remove("hidden");
+    $("password-options").classList.add("hidden");
+  });
+  $("pw-length").addEventListener("input", () => {
+    $("pw-length-value").textContent = $<HTMLInputElement>("pw-length").value;
+  });
+  $("pp-words").addEventListener("input", () => {
+    $("pp-words-value").textContent = $<HTMLInputElement>("pp-words").value;
+  });
+  $("generate-secret").addEventListener("click", generateCreatorSecret);
+  $("copy-secret").addEventListener("click", () => {
+    if (generatedSecret) void copyText(generatedSecret);
+  });
+  $("use-on-encrypt").addEventListener("click", () => {
+    if (!generatedSecret) generateCreatorSecret();
+    $<HTMLInputElement>("encrypt-password").value = generatedSecret;
+    switchTab("encrypt");
+  });
+  $("save-generated-vault").addEventListener("click", () => {
+    if (!generatedSecret) generateCreatorSecret();
+    if (!vaultUnlocked) {
+      switchTab("vault");
+      setStatus("vault-status", "Unlock or create the vault, then save this password.", "error");
+      return;
+    }
+    $<HTMLInputElement>("vault-password").value = generatedSecret;
+    switchTab("vault");
+  });
+  $("show-pass-card").addEventListener("click", () => {
+    if (!generatedSecret) generateCreatorSecret();
+    $("pass-card").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  $("print-pass-card").addEventListener("click", () => {
+    if (!generatedSecret) generateCreatorSecret();
+    window.print();
+  });
+}
+
+async function init(): Promise<void> {
+  bindUi();
+  drawWaveform(null, null);
+  fillVaultSelects();
+  renderVaultList();
+  try {
+    vaultExists = Boolean(await loadVaultBlob());
+    $("vault-master-label").textContent = vaultExists
+      ? "Master passphrase"
+      : "Create a master passphrase";
+  } catch {
+    vaultExists = false;
+  }
+}
+
+void init();

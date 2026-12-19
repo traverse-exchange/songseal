@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Songseal hides encrypted messages inside music files. Everything runs locally in your browser."
+    />
+    <title>Songseal — Hide encrypted messages in music</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <div>
+            <p class="eyebrow">Local audio studio</p>
+            <h1>Songseal</h1>
+          </div>
+        </div>
+        <div class="badge" title="No audio, message, or password ever leaves this device">
+          <span class="badge-dot"></span>
+          100% Local &amp; Offline Processing — Nothing leaves your device
+        </div>
+      </header>
+
+      <p class="lede">
+        Encrypt a private message, scatter it imperceptibly through a song, and share the WAV.
+        The other person needs the file and the password — nothing is uploaded, streamed, or stored on a server.
+      </p>
+
+      <nav class="tabs" aria-label="Songseal sections">
+        <button class="tab is-active" data-tab="encrypt" type="button">Encrypt</button>
+        <button class="tab" data-tab="decrypt" type="button">Decrypt</button>
+        <button class="tab" data-tab="vault" type="button">Password Vault</button>
+        <button class="tab" data-tab="passwords" type="button">Password Creator</button>
+      </nav>
+
+      <main>
+        <section class="panel is-active" id="panel-encrypt" data-panel="encrypt">
+          <div class="panel-grid">
+            <article class="card">
+              <div class="card-head">
+                <h2>Hide a message</h2>
+                <p>Upload a song or generate a demo track, then seal the message into the audio.</p>
+              </div>
+
+              <label class="dropzone" id="encrypt-drop">
+                <input id="encrypt-file" type="file" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a,.aac" />
+                <strong>Drop a music file here</strong>
+                <span>WAV, MP3, FLAC, OGG, or M4A — decoded on this device</span>
+              </label>
+              <div class="row-actions">
+                <button class="btn ghost" id="generate-demo" type="button">Generate Demo Track</button>
+                <p class="file-meta" id="encrypt-file-meta">No song loaded yet.</p>
+              </div>
+
+              <label class="field">
+                <span>Secret message</span>
+                <textarea id="encrypt-message" rows="6" placeholder="Write the message you want to hide…"></textarea>
+              </label>
+              <div class="meter-row">
+                <div class="capacity-bar" aria-hidden="true"><span id="capacity-fill"></span></div>
+                <p class="hint" id="capacity-label">Load a song to see how much it can hold.</p>
+              </div>
+
+              <form class="field" id="encrypt-password-form">
+                <span>Password</span>
+                <div class="password-row">
+                  <input id="encrypt-password" type="password" autocomplete="new-password" placeholder="Password for this song" />
+                  <button class="btn icon" id="toggle-encrypt-password" type="button" aria-label="Show password">Show</button>
+                </div>
+              </form>
+              <div class="row-actions wrap">
+                <button class="btn ghost" id="encrypt-generate-password" type="button">Generate password</button>
+                <button class="btn ghost" id="encrypt-generate-passphrase" type="button">Generate passphrase</button>
+                <label class="inline-select">
+                  <span>From vault</span>
+                  <select id="encrypt-vault-fill" disabled>
+                    <option value="">Unlock vault to fill</option>
+                  </select>
+                </label>
+              </div>
+
+              <button class="btn primary wide" id="encrypt-save" type="button">Encrypt &amp; Save</button>
+              <p class="status" id="encrypt-status" role="status"></p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <h2>Listen and compare</h2>
+                <p>The encoded song should sound identical. Only the least significant bits change.</p>
+              </div>
+              <div class="player-toggle">
+                <button class="chip is-active" id="play-original" type="button">Original</button>
+                <button class="chip" id="play-encoded" type="button" disabled>Encoded</button>
+              </div>
+              <canvas id="waveform" width="720" height="160" aria-label="Waveform visualization"></canvas>
+              <div class="player-controls">
+                <button class="btn primary" id="play-toggle" type="button" disabled>Play</button>
+                <audio id="audio-player" preload="auto"></audio>
+                <p class="hint" id="player-hint">Load a song to preview it here.</p>
+              </div>
+              <div class="notice">
+                <strong>Keep the saved file as WAV.</strong>
+                Re-compressing it to MP3, AAC, or a streaming format will strip the hidden message.
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-decrypt" data-panel="decrypt">
+          <article class="card narrow">
+            <div class="card-head">
+              <h2>Reveal a message</h2>
+              <p>Open the encoded WAV, enter the password, and Songseal will authenticate the hidden payload.</p>
+            </div>
+
+            <label class="dropzone" id="decrypt-drop">
+              <input id="decrypt-file" type="file" accept=".wav,audio/wav" />
+              <strong>Drop the encoded WAV here</strong>
+              <span>Use the original lossless WAV — not a re-compressed copy</span>
+            </label>
+            <p class="file-meta" id="decrypt-file-meta">No WAV loaded yet.</p>
+
+            <form class="field" id="decrypt-password-form">
+              <span>Password</span>
+              <div class="password-row">
+                <input id="decrypt-password" type="password" autocomplete="current-password" placeholder="Password for this song" />
+                <button class="btn icon" id="toggle-decrypt-password" type="button" aria-label="Show password">Show</button>
+              </div>
+            </form>
+            <label class="inline-select">
+              <span>From vault</span>
+              <select id="decrypt-vault-fill" disabled>
+                <option value="">Unlock vault to fill</option>
+              </select>
+            </label>
+
+            <button class="btn primary wide" id="decrypt-run" type="button">Decrypt</button>
+            <p class="status" id="decrypt-status" role="status"></p>
+
+            <div class="result hidden" id="decrypt-result">
+              <div class="result-head">
+                <h3>Decrypted message</h3>
+                <button class="btn ghost" id="copy-message" type="button">Copy</button>
+              </div>
+              <pre id="decrypt-message"></pre>
+            </div>
+          </article>
+        </section>
+
+        <section class="panel" id="panel-vault" data-panel="vault">
+          <div class="panel-grid">
+            <article class="card">
+              <div class="card-head">
+                <h2>Encrypted local vault</h2>
+                <p>Passwords stay in this browser, locked with AES-256-GCM and your master passphrase.</p>
+              </div>
+
+              <form id="vault-locked">
+                <label class="field">
+                  <span id="vault-master-label">Master passphrase</span>
+                  <input id="vault-master" type="password" autocomplete="current-password" placeholder="Unlock or create your vault" />
+                </label>
+                <div class="row-actions wrap">
+                  <button class="btn primary" id="vault-unlock" type="submit">Unlock vault</button>
+                  <button class="btn ghost" id="vault-create" type="button">Create vault</button>
+                </div>
+              </form>
+
+              <div id="vault-unlocked" class="hidden">
+                <div class="row-actions wrap">
+                  <button class="btn ghost" id="vault-lock" type="button">Lock vault</button>
+                  <button class="btn ghost" id="vault-export" type="button">Export encrypted backup</button>
+                  <label class="btn ghost file-btn">
+                    Import backup
+                    <input id="vault-import" type="file" accept="application/json,.json" />
+                  </label>
+                </div>
+
+                <form id="vault-form" class="vault-form">
+                  <label class="field">
+                    <span>Label</span>
+                    <input id="vault-label" type="text" placeholder="Song or contact name" required />
+                  </label>
+                  <label class="field">
+                    <span>Password</span>
+                    <input id="vault-password" type="password" autocomplete="off" placeholder="Password to store" required />
+                  </label>
+                  <label class="field">
+                    <span>Note (optional)</span>
+                    <input id="vault-note" type="text" placeholder="Where this password is used" />
+                  </label>
+                  <button class="btn primary" type="submit">Save entry</button>
+                </form>
+              </div>
+              <p class="status" id="vault-status" role="status"></p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <h2>Saved passwords</h2>
+                <p>Copy a password, fill Encrypt or Decrypt, or print an offline pass card.</p>
+              </div>
+              <div id="vault-empty" class="empty-state">Unlock the vault to see saved entries.</div>
+              <ul id="vault-list" class="vault-list"></ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="panel" id="panel-passwords" data-panel="passwords">
+          <div class="panel-grid">
+            <article class="card">
+              <div class="card-head">
+                <h2>Safe password creator</h2>
+                <p>Generated with <code>crypto.getRandomValues</code> on this device.</p>
+              </div>
+
+              <div class="segmented">
+                <button class="chip is-active" id="mode-password" type="button">Random password</button>
+                <button class="chip" id="mode-passphrase" type="button">Diceware passphrase</button>
+              </div>
+
+              <div id="password-options">
+                <label class="field">
+                  <span>Length: <strong id="pw-length-value">20</strong></span>
+                  <input id="pw-length" type="range" min="8" max="64" value="20" />
+                </label>
+                <div class="checks">
+                  <label><input id="pw-upper" type="checkbox" checked /> Uppercase</label>
+                  <label><input id="pw-lower" type="checkbox" checked /> Lowercase</label>
+                  <label><input id="pw-digits" type="checkbox" checked /> Digits</label>
+                  <label><input id="pw-symbols" type="checkbox" checked /> Symbols</label>
+                  <label><input id="pw-ambiguous" type="checkbox" checked /> Avoid ambiguous characters</label>
+                </div>
+              </div>
+
+              <div id="passphrase-options" class="hidden">
+                <label class="field">
+                  <span>Words: <strong id="pp-words-value">6</strong></span>
+                  <input id="pp-words" type="range" min="4" max="10" value="6" />
+                </label>
+                <label class="field">
+                  <span>Separator</span>
+                  <input id="pp-separator" type="text" value="-" maxlength="3" />
+                </label>
+                <div class="checks">
+                  <label><input id="pp-capitalize" type="checkbox" /> Capitalize words</label>
+                  <label><input id="pp-number" type="checkbox" checked /> Add a number</label>
+                </div>
+              </div>
+
+              <button class="btn primary" id="generate-secret" type="button">Generate</button>
+              <div class="generated-box">
+                <code id="generated-secret">Click Generate to create a secret.</code>
+                <button class="btn ghost" id="copy-secret" type="button">Copy</button>
+              </div>
+              <div class="strength">
+                <div class="strength-bar" data-score="0"><span id="strength-fill"></span></div>
+                <p class="hint" id="strength-label">Entropy will appear here.</p>
+              </div>
+              <div class="row-actions wrap">
+                <button class="btn ghost" id="use-on-encrypt" type="button">Use on Encrypt</button>
+                <button class="btn ghost" id="save-generated-vault" type="button">Save to vault</button>
+                <button class="btn ghost" id="show-pass-card" type="button">Offline pass card</button>
+              </div>
+            </article>
+
+            <article class="card" id="pass-card-card">
+              <div class="card-head">
+                <h2>Off-network handoff</h2>
+                <p>Share the password in person. The QR code is drawn locally and never uploaded.</p>
+              </div>
+              <div class="pass-card" id="pass-card">
+                <p class="eyebrow">Songseal offline pass card</p>
+                <h3>Private password</h3>
+                <canvas id="qr-canvas" width="240" height="240" aria-label="QR code for the password"></canvas>
+                <p class="pass-secret" id="pass-secret">Generate a password to create a card.</p>
+                <p class="hint">Hand this over in person. Do not send it by email, chat, or any network.</p>
+              </div>
+              <button class="btn primary" id="print-pass-card" type="button">Print pass card</button>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <p>AES-256-GCM · PBKDF2-SHA256 · keyed LSB spread-spectrum · no network requests for audio, messages, or passwords.</p>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
