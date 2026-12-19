@@ -5,31 +5,54 @@ import {
   type PipelineProgress,
 } from "./songseal-pipeline";
 import type { PcmAudio } from "./wav";
+import { WorkerCancelledError } from "./worker-errors";
 
 export interface EncryptJobResult extends EncryptPipelineResult {}
 
 let workerFactory: (() => Worker) | null = null;
-let activeWorker: Worker | null = null;
+
+interface PendingWorkerJob {
+  worker: Worker;
+  reject: (error: Error) => void;
+  detachListeners: () => void;
+}
+
+const pendingJobs = new Map<string, PendingWorkerJob>();
+
+function settleJob(id: string, outcome: "resolve" | "reject", error?: Error): boolean {
+  const job = pendingJobs.get(id);
+  if (!job) return false;
+  pendingJobs.delete(id);
+  job.detachListeners();
+  if (outcome === "reject") {
+    job.reject(error ?? new WorkerCancelledError());
+  }
+  return true;
+}
+
+function rejectAllJobsOnWorker(worker: Worker, error: Error): void {
+  for (const [id, job] of pendingJobs) {
+    if (job.worker === worker) {
+      pendingJobs.delete(id);
+      job.detachListeners();
+      job.reject(error);
+    }
+  }
+}
 
 export function preferSongsealWorker(factory: () => Worker): void {
   workerFactory = factory;
 }
 
 export function terminateActiveCryptoWorker(): void {
-  if (activeWorker) {
-    activeWorker.terminate();
-    activeWorker = null;
+  const workers = new Set<Worker>();
+  for (const job of pendingJobs.values()) {
+    workers.add(job.worker);
   }
-}
-
-function trackWorker(worker: Worker): Worker {
-  activeWorker = worker;
-  return worker;
-}
-
-function clearWorker(worker: Worker): void {
-  if (activeWorker === worker) {
-    activeWorker = null;
+  const err = new WorkerCancelledError();
+  for (const worker of workers) {
+    rejectAllJobsOnWorker(worker, err);
+    worker.terminate();
   }
 }
 
@@ -55,21 +78,27 @@ export async function encryptWithWorkerOrMain(
     return runEncryptPipeline(input, message, password, options);
   }
 
-  const worker = trackWorker(workerFactory!());
+  const worker = workerFactory!();
   const id = createId();
   const signal = options?.signal;
-  const onAbort = () => worker.postMessage({ type: "cancel", id });
+  const onAbort = () => {
+    worker.postMessage({ type: "cancel", id });
+    if (!settleJob(id, "reject", new WorkerCancelledError())) {
+      rejectAllJobsOnWorker(worker, new WorkerCancelledError());
+    }
+    worker.terminate();
+  };
   signal?.addEventListener("abort", onAbort);
 
   try {
     let fileBuffer: ArrayBuffer | undefined;
     if (input.file) {
       fileBuffer = await input.file.arrayBuffer();
-      if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+      if (signal?.aborted) throw new WorkerCancelledError();
     }
 
     return await new Promise<EncryptJobResult>((resolve, reject) => {
-      worker.onmessage = (event: MessageEvent) => {
+      const onMessage = (event: MessageEvent) => {
         const data = event.data;
         if (data.id !== id) return;
         if (data.type === "progress") {
@@ -77,18 +106,20 @@ export async function encryptWithWorkerOrMain(
           return;
         }
         if (data.type === "aborted") {
-          reject(new DOMException("Songseal operation cancelled.", "AbortError"));
-          clearWorker(worker);
+          settleJob(id, "reject", new WorkerCancelledError());
           worker.terminate();
           return;
         }
         if (data.type === "error") {
+          pendingJobs.delete(id);
+          detach();
           reject(Object.assign(new Error(data.message), { name: data.name ?? "Error" }));
-          clearWorker(worker);
           worker.terminate();
           return;
         }
         if (data.type === "encrypt-result") {
+          pendingJobs.delete(id);
+          detach();
           const original: PcmAudio = {
             sampleRate: data.original.sampleRate,
             channels: data.original.channels,
@@ -105,15 +136,23 @@ export async function encryptWithWorkerOrMain(
             encodedWav: new Uint8Array(data.encodedWav),
             integrity: data.integrity,
           });
-          clearWorker(worker);
           worker.terminate();
         }
       };
-      worker.onerror = (err) => {
+      const onError = (err: ErrorEvent) => {
+        pendingJobs.delete(id);
+        detach();
         reject(err.error ?? new Error("Worker failed."));
-        clearWorker(worker);
         worker.terminate();
       };
+      const detach = () => {
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+      };
+
+      worker.addEventListener("message", onMessage);
+      worker.addEventListener("error", onError);
+      pendingJobs.set(id, { worker, reject, detachListeners: detach });
 
       const msg = {
         id,
@@ -161,18 +200,24 @@ export async function decryptWithWorkerOrMain(
     return result.message;
   }
 
-  const worker = trackWorker(workerFactory!());
+  const worker = workerFactory!();
   const id = createId();
   const signal = options?.signal;
-  const onAbort = () => worker.postMessage({ type: "cancel", id });
+  const onAbort = () => {
+    worker.postMessage({ type: "cancel", id });
+    if (!settleJob(id, "reject", new WorkerCancelledError())) {
+      rejectAllJobsOnWorker(worker, new WorkerCancelledError());
+    }
+    worker.terminate();
+  };
   signal?.addEventListener("abort", onAbort);
 
   try {
     const fileBuffer = await file.arrayBuffer();
-    if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
+    if (signal?.aborted) throw new WorkerCancelledError();
 
     return await new Promise<string>((resolve, reject) => {
-      worker.onmessage = (event: MessageEvent) => {
+      const onMessage = (event: MessageEvent) => {
         const data = event.data;
         if (data.id !== id) return;
         if (data.type === "progress") {
@@ -180,28 +225,38 @@ export async function decryptWithWorkerOrMain(
           return;
         }
         if (data.type === "aborted") {
-          reject(new DOMException("Songseal operation cancelled.", "AbortError"));
-          clearWorker(worker);
+          settleJob(id, "reject", new WorkerCancelledError());
           worker.terminate();
           return;
         }
         if (data.type === "error") {
+          pendingJobs.delete(id);
+          detach();
           reject(new Error(data.message));
-          clearWorker(worker);
           worker.terminate();
           return;
         }
         if (data.type === "decrypt-result") {
+          pendingJobs.delete(id);
+          detach();
           resolve(data.message);
-          clearWorker(worker);
           worker.terminate();
         }
       };
-      worker.onerror = (err) => {
+      const onError = (err: ErrorEvent) => {
+        pendingJobs.delete(id);
+        detach();
         reject(err.error ?? new Error("Worker failed."));
-        clearWorker(worker);
         worker.terminate();
       };
+      const detach = () => {
+        worker.removeEventListener("message", onMessage);
+        worker.removeEventListener("error", onError);
+      };
+
+      worker.addEventListener("message", onMessage);
+      worker.addEventListener("error", onError);
+      pendingJobs.set(id, { worker, reject, detachListeners: detach });
 
       worker.postMessage(
         {
@@ -218,4 +273,9 @@ export async function decryptWithWorkerOrMain(
   } finally {
     signal?.removeEventListener("abort", onAbort);
   }
+}
+
+/** @internal Test hook — count of in-flight worker promises not yet settled. */
+export function pendingWorkerJobCountForTests(): number {
+  return pendingJobs.size;
 }

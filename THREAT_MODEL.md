@@ -53,8 +53,26 @@ v1 encodings include a detectable `SS01` header in the LSB stream. v2 used a 32-
 
 ### Mobile networking and backups
 
-- **Android**: `android:allowBackup="false"`, `fullBackupContent="false"`, and data-extraction rules exclude vault data from cloud/device backup. `network_security_config.xml` disallows cleartext; the Capacitor WebView loads bundled assets from `https://localhost` only.
-- **iOS**: App Transport Security disallows arbitrary loads; `ITSAppUsesNonExemptEncryption` is `false` (standard AES in the app only — verify annually for export compliance).
+What is **enforced in repository config/code** (and covered by automated policy tests):
+
+| Layer | Enforcement |
+| --- | --- |
+| Web bundle CSP | `index.html` meta policy: `connect-src 'none'`, no remote script/style hosts |
+| Capacitor | `server.allowNavigation: []`, `cleartext: false`, `androidScheme: https` |
+| Android | `network_security_config.xml`: no cleartext, system CAs only; `MainActivity` `BridgeWebViewClient` blocks non-local `http://` / `https://` in `shouldInterceptRequest` and navigation |
+| iOS | ATS: no arbitrary loads / no arbitrary web content loads; `OfflineWebViewNavigation` cancels external WKWebView navigations |
+| Shared policy | `src/lib/mobile-net-policy.ts` (unit-tested URL rules) |
+
+What still requires **physical-device verification** (not asserted by CI):
+
+- That OEM/Android WebView builds honor intercept/navigation hooks under every OS version and WebView provider update.
+- That no Capacitor or OS plugin opens unexpected outbound sockets during real use.
+- That ATS + WKWebView behavior matches expectations when Apple changes WebKit defaults.
+
+Other mobile notes:
+
+- **Android**: `android:allowBackup="false"`, `fullBackupContent="false"`, and data-extraction rules exclude vault data from cloud/device backup.
+- **iOS**: `ITSAppUsesNonExemptEncryption` is `false` (standard AES in the app only — verify annually for export compliance).
 - Songseal does not open application network sockets for user content; `INTERNET` on Android is required by the Capacitor host WebView, not for exfiltration.
 
 ## Reporting
