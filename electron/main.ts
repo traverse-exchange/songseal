@@ -75,6 +75,11 @@ function installTray(): void {
 
 function enforceOfflineSession(): void {
   const ses = session.defaultSession;
+  // RC-P0-001: Chromium may fetch spellcheck dictionaries before webRequest hooks
+  // run on cold start; disable at the session level before any BrowserWindow exists.
+  ses.setSpellCheckerEnabled(false);
+  ses.setSpellCheckerLanguages([]);
+
   const csp = contentSecurityPolicy(isDev);
 
   ses.webRequest.onHeadersReceived((details, callback) => {
@@ -128,6 +133,7 @@ async function createMainWindow(): Promise<BrowserWindow> {
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
+      spellcheck: false,
     },
   });
 
