@@ -33,6 +33,7 @@ import {
   writeVaultLockTimeoutMs,
   type VaultLockTimeoutMs,
 } from "./lib/vault-lock";
+import { clearSensitiveUi, querySensitiveUiElements } from "./lib/ui-secrets";
 import type { AudioIntegrityReport } from "./lib/audio-integrity";
 import { mountFirstRunGuide } from "./lib/onboarding-ui";
 import type { PipelineProgress } from "./lib/songseal-pipeline";
@@ -691,6 +692,8 @@ function lockVault(fromAutoLock = false): void {
   stopVaultLockWatch();
   vaultUnlocked = false;
   clearVaultEntries(vaultEntries);
+  generatedSecret = "";
+  clearSensitiveUi(querySensitiveUiElements(document));
   $("vault-locked").classList.remove("hidden");
   $("vault-unlocked").classList.add("hidden");
   $<HTMLInputElement>("vault-master").value = "";

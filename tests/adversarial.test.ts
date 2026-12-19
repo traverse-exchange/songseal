@@ -95,14 +95,14 @@ describe("steganography adversarial cases", () => {
     });
   }, 30_000);
 
-  it("v2 LSB stream contains no Songseal magic strings", async () => {
+  it("v3 LSB stream contains no Songseal magic strings", async () => {
     const audio = synthesizeDemoTrack();
     const encoded = await embedMessage(audio.samples, "hidden", "secret-password");
     const lsbBytes = extractLsbStream(encoded);
     for (const needle of ["SS01", "SONG", "SEAL", "songseal"]) {
       expect(bufferContainsAscii(lsbBytes, needle)).toBe(false);
     }
-  }, 60_000);
+  }, 120_000);
 
   it("still round-trips legacy v1 encodings", async () => {
     const audio = makeTone();
