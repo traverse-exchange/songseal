@@ -17,7 +17,11 @@ import { maxMessageBytes, StegoError } from "./lib/stego";
 import { MessengerController } from "./lib/messenger/controller";
 import { clearMessengerMemory } from "./lib/messenger/memory";
 import { defaultMessengerState } from "./lib/messenger/defaults";
+import { reconcileMessengerAttachments } from "./lib/messenger/reconcile";
 import { assertVaultBackupImportSize } from "./lib/messenger/limits";
+import { assertVaultBlobKdfParameters } from "./lib/vault-kdf";
+import { enqueueVaultBlobWrite } from "./lib/vault-persist";
+import { sealVaultPayloadShape } from "./lib/vault-payload";
 import {
   bindMessengerUi,
   clearMessengerUiOnLock,
@@ -29,7 +33,6 @@ import {
   createEntryId,
   loadVaultBlob,
   openVault,
-  saveVaultBlob,
   sealVault,
   type VaultBlob,
   type VaultEntry,
@@ -108,6 +111,7 @@ let creatorMode: "password" | "passphrase" = "password";
 let activeTab: TabId = "encrypt";
 let encryptAbort: AbortController | null = null;
 let decryptAbort: AbortController | null = null;
+let inboxDecryptAbort: AbortController | null = null;
 
 function messengerUiDeps(): MessengerUiDeps {
   return {
@@ -127,6 +131,11 @@ function messengerUiDeps(): MessengerUiDeps {
     },
     vaultSessionGeneration: currentVaultLockGeneration,
     assertVaultSessionActive,
+    beginInboxDecrypt: () => {
+      inboxDecryptAbort?.abort();
+      inboxDecryptAbort = new AbortController();
+      return inboxDecryptAbort.signal;
+    },
   };
 }
 
@@ -360,6 +369,8 @@ function cancelDecryptPipeline(): void {
 function cancelAllCryptoWork(): void {
   cancelEncryptPipeline();
   cancelDecryptPipeline();
+  inboxDecryptAbort?.abort();
+  inboxDecryptAbort = null;
 }
 
 async function encryptAndSave(): Promise<void> {
@@ -418,7 +429,12 @@ async function encryptAndSave(): Promise<void> {
     await saveWavFile(encodedBlob, suggestedName);
     if (vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked) {
       const contactId = $<HTMLSelectElement>("encrypt-contact-fill").value || null;
-      await messengerController.addOutboxBlob(encodedBlob, suggestedName, contactId);
+      await messengerController.addOutboxBlob(
+        encodedBlob,
+        suggestedName,
+        contactId,
+        vaultSession,
+      );
       await persistVault();
       renderMessengerPanels(messengerUiDeps());
     }
@@ -709,12 +725,16 @@ function renderVaultList(): void {
 }
 
 async function persistVault(): Promise<void> {
+  if (!vaultUnlocked) return;
   const master = $<HTMLInputElement>("vault-master").value;
-  const blob = await sealVault(master, {
-    entries: vaultEntries,
-    messenger: messengerController.state,
-  });
-  await saveVaultBlob(blob);
+  if (!master) return;
+  const generation = currentVaultLockGeneration();
+  const payload = sealVaultPayloadShape(vaultEntries, messengerController.state);
+  const blob = await sealVault(master, payload);
+  if (generation !== currentVaultLockGeneration()) {
+    return;
+  }
+  await enqueueVaultBlobWrite(generation, blob);
 }
 
 async function unlockOrCreate(create: boolean): Promise<void> {
@@ -743,6 +763,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
       const payload = await openVault(master, existing);
       vaultEntries = payload.entries;
       messengerController.replaceState(payload.messenger);
+      await reconcileMessengerAttachments(messengerController.state);
       vaultExists = true;
     }
     vaultUnlocked = true;
@@ -850,11 +871,22 @@ async function importVault(file: File): Promise<void> {
   try {
     assertVaultBackupImportSize(file.size);
     const parsed = JSON.parse(await file.text()) as VaultBlob;
+    assertVaultBlobKdfParameters(parsed);
     const master = $<HTMLInputElement>("vault-master").value;
+    const vaultSession = currentVaultLockGeneration();
     const payload = await openVault(master, parsed);
+    assertVaultSessionActive(vaultSession);
     vaultEntries = payload.entries;
     messengerController.replaceState(payload.messenger);
-    await saveVaultBlob(parsed);
+    await reconcileMessengerAttachments(messengerController.state);
+    const generation = currentVaultLockGeneration();
+    const blob = await sealVault(
+      master,
+      sealVaultPayloadShape(vaultEntries, messengerController.state),
+    );
+    if (generation === currentVaultLockGeneration()) {
+      await enqueueVaultBlobWrite(generation, blob);
+    }
     vaultExists = true;
     fillVaultSelects();
     renderVaultList();

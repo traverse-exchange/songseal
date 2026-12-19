@@ -20,6 +20,7 @@ export type MessengerUiDeps = {
   fillDecryptPassword: (password: string) => void;
   vaultSessionGeneration: () => number;
   assertVaultSessionActive: (capturedGeneration: number) => void;
+  beginInboxDecrypt: () => AbortSignal;
 };
 
 const $ = <T extends HTMLElement>(id: string): T | null =>
@@ -197,7 +198,8 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         del.textContent = "Delete";
         del.addEventListener("click", () => {
           void (async () => {
-            await deps.controller.deleteInboxItem(item.id);
+            const vaultSession = deps.vaultSessionGeneration();
+            await deps.controller.deleteInboxItem(item.id, vaultSession);
             await deps.persistVault();
             renderMessengerPanels(deps);
             deps.setStatus("inbox-status", "Inbox item and audio removed.", "ok");
@@ -243,7 +245,12 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         share.addEventListener("click", () => {
           void (async () => {
             try {
-              await deps.controller.shareOutboxItem(item.id, deps.getDesktopBridge());
+              const vaultSession = deps.vaultSessionGeneration();
+              await deps.controller.shareOutboxItem(
+                item.id,
+                vaultSession,
+                deps.getDesktopBridge(),
+              );
               deps.setStatus("outbox-status", "Share sheet or save dialog opened.", "ok");
             } catch (error) {
               deps.setStatus(
@@ -273,7 +280,8 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         del.textContent = "Delete";
         del.addEventListener("click", () => {
           void (async () => {
-            await deps.controller.deleteOutboxItem(item.id);
+            const vaultSession = deps.vaultSessionGeneration();
+            await deps.controller.deleteOutboxItem(item.id, vaultSession);
             await deps.persistVault();
             renderMessengerPanels(deps);
             deps.setStatus("outbox-status", "Outbox item and audio removed.", "ok");
@@ -406,7 +414,8 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
       }
       try {
         const contactId = $<HTMLSelectElement>("inbox-import-contact")?.value || null;
-        await deps.controller.importInboxFile(file, contactId || null);
+        const vaultSession = deps.vaultSessionGeneration();
+        await deps.controller.importInboxFile(file, contactId || null, vaultSession);
         await deps.persistVault();
         importInput.value = "";
         renderMessengerPanels(deps);
@@ -438,9 +447,12 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
         return;
       }
       const vaultSession = deps.vaultSessionGeneration();
+      const signal = deps.beginInboxDecrypt();
       try {
-        const result = await deps.controller.decryptInboxItem(id, password);
-        deps.assertVaultSessionActive(vaultSession);
+        const result = await deps.controller.decryptInboxItem(id, password, {
+          vaultSession,
+          signal,
+        });
         const body = $("inbox-decrypt-message");
         if (body) body.textContent = result.message;
         $("inbox-decrypt-result")?.classList.remove("hidden");

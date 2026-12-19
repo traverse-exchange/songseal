@@ -1,0 +1,218 @@
+/**
+ * @vitest-environment happy-dom
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/lib/messenger/limits", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/lib/messenger/limits")>();
+  return {
+    ...actual,
+    MAX_MESSENGER_ATTACHMENT_BYTES: 32,
+    MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES: 48,
+  };
+});
+
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import * as cryptoModule from "../src/lib/crypto";
+import {
+  __test_setPutMessengerBlobDelayMs,
+  countMessengerBlobs,
+  getMessengerBlob,
+  putMessengerBlob,
+  wipeMessengerBlobStore,
+} from "../src/lib/messenger/blob-store";
+import { MessengerController } from "../src/lib/messenger/controller";
+import { messengerAttachmentBytesUsed } from "../src/lib/messenger/limits";
+import { reconcileMessengerAttachments } from "../src/lib/messenger/reconcile";
+import { drainVaultWriteQueue, enqueueVaultBlobWrite } from "../src/lib/vault-persist";
+import { sealVaultPayloadShape } from "../src/lib/vault-payload";
+import {
+  bumpVaultLockGeneration,
+  currentVaultLockGeneration,
+} from "../src/lib/vault-session";
+import { loadVaultBlob, openVault, saveVaultBlob, sealVault, type VaultEntry } from "../src/lib/vault";
+
+const vaultEntries: VaultEntry[] = [
+  {
+    id: "race-entry",
+    label: "Keep me",
+    password: "entry-password-should-survive",
+    note: "",
+    createdAt: 1,
+  },
+];
+
+describe("vault persist race (real sealVault + IndexedDB)", () => {
+  beforeEach(async () => {
+    globalThis.indexedDB = new IDBFactory();
+    bumpVaultLockGeneration();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("does not seal an empty vault if entries are cleared during PBKDF2", async () => {
+    const payload = sealVaultPayloadShape(vaultEntries, {
+      contacts: [],
+      inbox: [],
+      outbox: [],
+      history: [],
+      settings: { saveMessageHistory: false },
+    });
+    const originalDerive = cryptoModule.deriveBitsFromPassword;
+    vi.spyOn(cryptoModule, "deriveBitsFromPassword").mockImplementation(async (...args) => {
+      payload.entries.length = 0;
+      await new Promise((r) => setTimeout(r, 30));
+      return originalDerive(...args);
+    });
+    const blob = await sealVault("persist-master", payload);
+    const opened = await openVault("persist-master", blob);
+    expect(opened.entries).toHaveLength(1);
+    expect(opened.entries[0]?.password).toBe("entry-password-should-survive");
+  }, 60_000);
+
+  it("skips IndexedDB commit when lock generation changes during sealVault", async () => {
+    const generation = currentVaultLockGeneration();
+    const goodPayload = sealVaultPayloadShape(vaultEntries, {
+      contacts: [],
+      inbox: [],
+      outbox: [],
+      history: [],
+      settings: { saveMessageHistory: false },
+    });
+    const goodBlob = await sealVault("lock-master", goodPayload);
+    await saveVaultBlob(goodBlob);
+    const verifyGood = await openVault("lock-master", goodBlob);
+    expect(verifyGood.entries[0]?.label).toBe("Keep me");
+
+    const originalDerive = cryptoModule.deriveBitsFromPassword;
+    vi.spyOn(cryptoModule, "deriveBitsFromPassword").mockImplementation(async (...args) => {
+      await new Promise((r) => setTimeout(r, 40));
+      return originalDerive(...args);
+    });
+
+    vaultEntries.length = 0;
+    const emptyLooking = sealVaultPayloadShape([], {
+      contacts: [],
+      inbox: [],
+      outbox: [],
+      history: [],
+      settings: { saveMessageHistory: false },
+    });
+    const sealPromise = sealVault("lock-master", emptyLooking);
+    bumpVaultLockGeneration();
+    const staleBlob = await sealPromise;
+    await expect(enqueueVaultBlobWrite(generation, staleBlob)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await drainVaultWriteQueue();
+
+    const onDisk = await loadVaultBlob();
+    expect(onDisk).not.toBeNull();
+    const restored = await openVault("lock-master", onDisk!);
+    expect(restored.entries[0]?.label).toBe("Keep me");
+  }, 60_000);
+});
+
+describe("messenger vault-session guards (real controller + delayed IDB)", () => {
+  const fixture = () =>
+    readFileSync(join(import.meta.dirname, "../spec/fixtures/v2-regression.wav"));
+
+  beforeEach(async () => {
+    globalThis.indexedDB = new IDBFactory();
+    __test_setPutMessengerBlobDelayMs(0);
+    await wipeMessengerBlobStore();
+    bumpVaultLockGeneration();
+  });
+
+  afterEach(() => {
+    __test_setPutMessengerBlobDelayMs(0);
+  });
+
+  it("does not add inbox metadata if vault locks during IndexedDB put", async () => {
+    const controller = new MessengerController();
+    const session = currentVaultLockGeneration();
+    __test_setPutMessengerBlobDelayMs(50);
+    const importPromise = controller.importInboxFile(
+      new File([fixture()], "stale-name.wav", { type: "audio/wav" }),
+      null,
+      session,
+    );
+    bumpVaultLockGeneration();
+    await expect(importPromise).rejects.toMatchObject({ name: "AbortError" });
+    expect(controller.state.inbox).toHaveLength(0);
+    expect(await countMessengerBlobs("inbox")).toBe(0);
+  });
+
+  it("does not add history when vault session ends during decrypt", async () => {
+    const controller = new MessengerController();
+    controller.setHistoryOptIn(true);
+    const session = currentVaultLockGeneration();
+    const meta = await controller.importInboxFile(
+      new File([fixture()], "vector.wav", { type: "audio/wav" }),
+      null,
+      session,
+    );
+    const delayDecrypt = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+      bumpVaultLockGeneration();
+      return "recovered-after-lock";
+    });
+    const lockedController = new MessengerController(controller.state, delayDecrypt);
+    await expect(
+      lockedController.decryptInboxItem(meta.id, "wrong", { vaultSession: session }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(lockedController.listHistory()).toHaveLength(0);
+  });
+
+  it("reconciles orphan blobs and missing metadata on unlock", async () => {
+    const controller = new MessengerController();
+    const session = currentVaultLockGeneration();
+    const meta = await controller.importInboxFile(
+      new File([fixture()], "keep.wav", { type: "audio/wav" }),
+      null,
+      session,
+    );
+    await putMessengerBlob("inbox", "orphan-id", new Blob([fixture()]));
+    controller.state.inbox = controller.state.inbox.filter((item) => item.id !== meta.id);
+    const missingMeta = {
+      id: "missing-blob",
+      filename: "ghost.wav",
+      sizeBytes: 10,
+      importedAt: Date.now(),
+      contactId: null,
+      status: "sealed" as const,
+    };
+    controller.state.inbox.push(missingMeta);
+
+    const result = await reconcileMessengerAttachments(controller.state);
+    expect(result.orphanedBlobsRemoved).toBe(2);
+    expect(result.missingBlobMetaRemoved).toBe(1);
+    expect(controller.state.inbox).toHaveLength(0);
+    expect(await countMessengerBlobs("inbox")).toBe(0);
+    expect(await getMessengerBlob("inbox", meta.id)).toBeNull();
+  });
+
+  it("enforces aggregate attachment storage across mailboxes", async () => {
+    const limits = await import("../src/lib/messenger/limits");
+    const aggregateSpy = vi
+      .spyOn(limits, "assertMessengerAggregateAttachmentBytes")
+      .mockImplementation((used, add) => {
+        if (used + add > 40) {
+          throw new Error("Messenger attachment storage is full (aggregate limit test).");
+        }
+      });
+    const controller = new MessengerController();
+    const session = currentVaultLockGeneration();
+    await controller.importInboxFile(new File([new Uint8Array(28)], "a.wav"), null, session);
+    await expect(
+      controller.importInboxFile(new File([new Uint8Array(20)], "b.wav"), null, session),
+    ).rejects.toThrow(/aggregate limit/);
+    expect(aggregateSpy).toHaveBeenCalledTimes(2);
+    aggregateSpy.mockRestore();
+  });
+});

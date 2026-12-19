@@ -29,12 +29,31 @@ See [THREAT_MODEL.md](../THREAT_MODEL.md) (Messenger section) for the full table
 | Resource | Limit |
 |----------|--------|
 | Single inbox/outbox WAV | 200 MiB (`MAX_MEMORY_BITMAP_BYTES`) |
+| Combined inbox + outbox attachment bytes | `200 × 200 MiB` aggregate cap (`MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES`) |
 | Inbox / outbox item count | 200 each |
 | Contacts | 200 |
 | Opt-in history entries | 500 |
 | Vault backup JSON import | 8 MiB |
+| Vault inner JSON `schemaVersion` | `2` (see below) |
 
-Deleting an inbox/outbox row removes the IndexedDB blob **before** vault metadata is dropped (no orphaned attachments).
+Deleting an inbox/outbox row removes the IndexedDB blob **before** vault metadata is dropped. On **vault unlock**, Messenger runs **attachment reconciliation**: orphaned IndexedDB WAV blobs (no metadata) are deleted, and metadata rows whose blob is missing after a crash are dropped.
+
+### Vault inner payload versioning
+
+The plaintext inside the vault ciphertext is JSON (`VaultPayload`):
+
+| `schemaVersion` | Meaning |
+|-----------------|--------|
+| *(absent)* or **1** | Legacy: array-only vault entries, or early messenger objects without an explicit version field. |
+| **2** | Current: `{ schemaVersion, entries, messenger }` written on every seal. |
+
+**Upgrade:** Opening an older vault parses legacy shapes via `parseVaultPayload` and re-seals with `schemaVersion: 2` on the next persist.
+
+**Rollback:** Restore a pre–Phase 1 encrypted vault backup export, or abandon PR #9 without merging (see Rollback below). Newer `schemaVersion` values from a future app release require an app update.
+
+**Persist safety:** `sealVault` snapshots payload before PBKDF2; IndexedDB vault writes are queued and gated on the vault **lock generation** so a lock during KDF cannot overwrite on-disk data with an empty vault.
+
+**Restore validation:** `saveMessageHistory` must be JSON boolean `true` (string `"false"` is treated as off). Restored messenger metadata is checked against the limits table; vault backup KDF iteration counts are validated **before** PBKDF2 runs.
 
 ## Rebase status
 

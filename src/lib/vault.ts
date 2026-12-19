@@ -14,7 +14,12 @@ import {
   PBKDF2_ITERATIONS,
   SALT_BYTES,
 } from "./crypto";
-import { parseVaultPayload, type VaultPayload } from "./vault-payload";
+import { assertVaultBlobKdfParameters } from "./vault-kdf";
+import {
+  parseVaultPayload,
+  snapshotVaultPayload,
+  type VaultPayload,
+} from "./vault-payload";
 
 export interface VaultEntry {
   id: string;
@@ -49,6 +54,7 @@ export async function sealVault(
   if (!masterPassphrase) {
     throw new Error("A master passphrase is required.");
   }
+  const frozen = snapshotVaultPayload(payload);
   const salt = randomBytes(SALT_BYTES);
   const iv = randomBytes(IV_BYTES);
   const raw = await deriveBitsFromPassword(masterPassphrase, salt, 256, iterations);
@@ -58,7 +64,7 @@ export async function sealVault(
     await crypto.subtle.encrypt(
       { name: "AES-GCM", iv: toArrayBuffer(iv) },
       key,
-      toArrayBuffer(utf8Bytes(JSON.stringify(payload))),
+      toArrayBuffer(utf8Bytes(JSON.stringify(frozen))),
     ),
   );
   return {
@@ -78,9 +84,7 @@ export async function openVault(
   if (!masterPassphrase) {
     throw new Error("A master passphrase is required.");
   }
-  if (blob.v !== 1 || blob.kdf !== "PBKDF2-SHA256") {
-    throw new Error("This vault backup uses an unsupported format.");
-  }
+  assertVaultBlobKdfParameters(blob);
   const salt = base64ToBytes(blob.salt);
   const iv = base64ToBytes(blob.iv);
   const ciphertext = base64ToBytes(blob.ciphertext);
