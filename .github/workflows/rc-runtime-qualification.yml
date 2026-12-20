@@ -27,9 +27,11 @@ jobs:
           node scripts/runtime-smoke.mjs | tee browser-smoke.json
       - name: Configure Electron sandbox helper
         run: |
-          sudo chown root:root node_modules/electron/dist/chrome-sandbox
-          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
-          test "$(stat -c '%u:%a' node_modules/electron/dist/chrome-sandbox)" = '0:4755'
+          helper="$(dirname "$(node -p 'require(\"electron\")')")/chrome-sandbox"
+          test -f "$helper"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+          test "$(stat -c '%u:%a' "$helper")" = '0:4755'
       - name: Electron smoke
         run: |
           set -o pipefail
