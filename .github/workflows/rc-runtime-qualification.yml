@@ -236,7 +236,13 @@ jobs:
           sudo ausearch -k songseal_net --raw > network-audit-smoke.json || test "$?" -eq 1
           sudo auditctl -s > audit-after-smoke.json
           python3 -c 'import re; from pathlib import Path; a,b=[int(re.search(r"(?m)^lost\s+(\d+)",Path(p).read_text())[1]) for p in ("audit-before-smoke.json","audit-after-smoke.json")]; assert a==b, "Audit records lost"'
+      - name: Classify kernel network destinations
+        if: always()
+        run: |
+          set -o pipefail
+          python3 scripts/classify-network-audit.py network-audit-smoke.json | tee classified-smoke.json
       - name: Packaged Electron disconnected network namespace
+        if: always()
         run: |
           set -o pipefail
           sudo unshare --net -- bash -c '

@@ -96,6 +96,7 @@ jobs:
             grep -Eiq '\bEncrypt\b' android-runtime/visible-labels.txt
             grep -Eiq '\bDecrypt\b' android-runtime/visible-labels.txt
             python3 scripts/assert-native-ui.py android-runtime/window.xml || echo '::warning::WebView accessibility labels absent; separate accessibility acceptance outstanding'
+            python3 scripts/android-functional-accessibility.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
