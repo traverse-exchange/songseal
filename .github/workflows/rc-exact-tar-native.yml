@@ -82,6 +82,7 @@ jobs:
             adb exec-out screencap -p > android-runtime/launch.png
             adb shell uiautomator dump /sdcard/songseal-window.xml
             adb pull /sdcard/songseal-window.xml android-runtime/window.xml
+            python3 scripts/assert-native-ui.py android-runtime/window.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -153,6 +154,8 @@ jobs:
           xcrun simctl spawn "$device" launchctl list | grep app.songseal.mobile
           mkdir -p simulator
           xcrun simctl io "$device" screenshot simulator/launch.png
+      - name: Assert visible iOS interface
+        run: swift scripts/assert-ios-ui.swift simulator/launch.png
       - name: Archive simulator application
         run: |
           mkdir -p simulator
@@ -160,6 +163,7 @@ jobs:
           test -n "$app"
           ditto -c -k --keepParent "$app" simulator/Songseal-simulator.zip
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: exact-combined-ios-simulator-qa
           path: simulator/
