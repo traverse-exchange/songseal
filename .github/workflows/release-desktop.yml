@@ -85,7 +85,7 @@ jobs:
         run: npm run icons
 
       - name: Build desktop packages
-        run: npm run ${{ matrix.npm_script }}
+        run: npm run ${{ matrix.npm_script }} -- --publish never
         env:
           CI: true
 
