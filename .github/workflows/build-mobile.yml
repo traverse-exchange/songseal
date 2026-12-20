@@ -45,6 +45,12 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
+      - name: Emulator launch smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: adb install android/app/build/outputs/apk/debug/app-debug.apk && adb shell am start -W -n app.songseal.mobile/.MainActivity && sleep 8 && adb shell pidof app.songseal.mobile
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
@@ -83,6 +89,18 @@ jobs:
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
             build
+      - name: Simulator launch smoke
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for k,ds in json.load(sys.stdin)["devices"].items() if "iOS" in k for d in ds if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          app=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Build/Products/Debug-iphonesimulator/App.app' -type d -print -quit)
+          test -n "$app"
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" app.songseal.mobile
+          sleep 8
+          xcrun simctl spawn "$device" launchctl list | grep app.songseal.mobile
       - name: Archive simulator application
         run: |
           mkdir -p simulator

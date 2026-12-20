@@ -1,0 +1,51 @@
+name: RC runtime qualification
+on:
+  push:
+    branches: [fix/rc-build-004-ios-capacitor]
+permissions:
+  contents: read
+jobs:
+  browser-desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - run: npm run desktop:build
+      - name: Browser smoke
+        run: |
+          npm run preview > /tmp/songseal-preview.log 2>&1 &
+          npx wait-on http://127.0.0.1:43123
+          node scripts/runtime-smoke.mjs
+      - name: Electron smoke
+        run: xvfb-run -a node scripts/runtime-smoke.mjs --desktop
+      - run: git diff --exit-code -- package-lock.json package.json
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - name: Capture audits and enforce high severity gate
+        run: |
+          mkdir -p audit
+          npm audit --json > audit/all.json || true
+          npm audit --omit=dev --json > audit/production.json || true
+          node -e 'for(const p of ["all","production"]){const a=require("./audit/"+p+".json");if(!a.metadata||a.error)process.exit(1);console.log(p,a.metadata.vulnerabilities);if(a.metadata.vulnerabilities.high||a.metadata.vulnerabilities.critical)process.exitCode=1}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: songseal-dependency-audit
+          path: audit/
+          if-no-files-found: error

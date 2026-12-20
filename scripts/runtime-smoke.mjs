@@ -1,0 +1,43 @@
+import { chromium, _electron as electron } from 'playwright';
+import assert from 'node:assert/strict';
+const desktop = process.argv.includes('--desktop');
+let app, browser, context;
+const external = [], errors = [];
+try {
+  if (desktop) {
+    app = await electron.launch({args:['.'], timeout:60000});
+  } else {
+    browser = await chromium.launch();
+    context = await browser.newContext();
+  }
+  const page = desktop ? await app.firstWindow() : await context.newPage();
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', req => {
+    const u = new URL(req.url());
+    if (['http:','https:','ws:','wss:'].includes(u.protocol) && !( !desktop && u.origin === 'http://127.0.0.1:43123')) external.push(req.url());
+  });
+  if (!desktop) await page.goto('http://127.0.0.1:43123');
+  await page.locator('#tab-encrypt').waitFor({state:'visible'});
+  await page.locator('#tab-decrypt').click();
+  await page.locator('#panel-decrypt').waitFor({state:'visible'});
+  await page.locator('#tab-encrypt').click();
+  await page.locator('#generate-demo').click();
+  await page.waitForFunction(() => !document.querySelector('#play-toggle').disabled, {timeout:30000});
+  const blocked = await page.evaluate(async () => {
+    try { await fetch('https://songseal-runtime.invalid/probe'); return false; } catch { return true; }
+  });
+  assert.equal(blocked,true);
+  if (desktop) {
+    const prefs = await app.evaluate(({BrowserWindow}) => {
+      const p=BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
+      return {contextIsolation:p.contextIsolation,nodeIntegration:p.nodeIntegration,sandbox:p.sandbox,spellcheck:p.spellcheck};
+    });
+    assert.deepEqual(prefs,{contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false});
+  }
+  assert.deepEqual(external,[]);
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({desktop,ui:true,demo:true,fetchRejected:true,observedExternalRequests:external.length,pageErrors:errors.length}));
+} finally {
+  await app?.close();
+  await browser?.close();
+}
