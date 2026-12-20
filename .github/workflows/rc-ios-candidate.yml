@@ -38,6 +38,19 @@ jobs:
       - name: Verify unsigned simulator build
         working-directory: ios/App
         run: xcodebuild -project App.xcodeproj -scheme App -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+      - name: Collect simulator build for internal QA
+        if: success()
+        run: |
+          mkdir -p simulator
+          app=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Build/Products/Debug-iphonesimulator/App.app' -type d -print -quit)
+          test -n "$app"
+          ditto -c -k --keepParent "$app" simulator/Songseal-simulator.zip
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: songseal-ios-simulator-qa
+          path: simulator/Songseal-simulator.zip
+          if-no-files-found: error
       - name: Collect candidate configuration
         if: always()
         run: |
