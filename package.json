@@ -20,7 +20,7 @@
     "desktop:dist:mac": "npm run desktop:build && electron-builder --mac dmg zip --arm64 --x64",
     "desktop:dist:win": "npm run desktop:build && electron-builder --win nsis portable",
     "desktop:dist:linux": "npm run desktop:build && electron-builder --linux AppImage deb",
-    "mobile:sync": "npm run build && npx cap sync",
+    "mobile:sync": "npm run build && npx cap sync && node scripts/normalize-capacitor-native.mjs",
     "mobile:ios": "npm run mobile:sync && npx cap open ios",
     "mobile:android": "npm run mobile:sync && npx cap open android"
   },
