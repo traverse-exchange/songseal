@@ -28,6 +28,8 @@ jobs:
       - name: Configure Electron sandbox helper
         run: |
           helper="$(dirname "$(node -p 'require("electron")')")/chrome-sandbox"
+          printf 'Resolved helper: %s\n' "$helper"
+          ls -la "$(dirname "$helper")"
           test -f "$helper"
           sudo chown root:root "$helper"
           sudo chmod 4755 "$helper"
@@ -76,11 +78,13 @@ jobs:
       - name: Resolve isolated tar override candidate
         run: |
           npm pkg set 'overrides.tar=8.0.2'
+          rm package-lock.json
           npm install --package-lock-only --ignore-scripts
           mkdir -p candidate
           cp package.json package-lock.json candidate/
           npm audit --json > candidate/audit.json || true
           npm ci
+          npm ls --all --json > candidate/dependency-tree.json
           npm test
           npm run desktop:build
           npm run desktop:dist:linux -- --publish never
@@ -90,4 +94,30 @@ jobs:
         with:
           name: dependency-remediation-candidate
           path: candidate/
+          if-no-files-found: error
+  moderate-remediation-experiment:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Evaluate isolated packaging downgrade
+        run: |
+          mkdir -p moderate
+          npm pkg set 'devDependencies.electron-builder=25.1.0'
+          npm install --package-lock-only --ignore-scripts
+          cp package.json package-lock.json moderate/
+          npm audit --json > moderate/audit.json || true
+          npm ci
+          npm ls --all --json > moderate/dependency-tree.json
+          npm test
+          npm run desktop:dist:linux -- --publish never
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moderate-remediation-experiment
+          path: moderate/
           if-no-files-found: error
