@@ -50,6 +50,25 @@ jobs:
           name: runtime-smoke-evidence
           path: '*-smoke.json'
       - run: git diff --exit-code -- package-lock.json package.json
+  session-interruption:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - name: Explicit session interruption regression gate
+        run: |
+          set -o pipefail
+          npx vitest run tests/messenger-ui-session-presentation-m09.test.ts tests/vault-unlock-lifecycle.test.ts tests/vault-operation-ordering.test.ts --reporter=verbose | tee session-interruption.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: session-interruption-evidence
+          path: session-interruption.log
   dependency-audit:
     runs-on: ubuntu-latest
     steps:
