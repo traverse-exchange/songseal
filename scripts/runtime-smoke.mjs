@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const desktop = process.argv.includes('--desktop');
-let app, browser, context;
+let app, browser, context, temp;
+const fs = require('node:fs');
+const path = require('node:path');
 const external = [], errors = [];
 try {
   if (desktop) {
@@ -30,17 +32,30 @@ try {
   await page.locator('#tab-encrypt').click();
   await page.locator('#generate-demo').click();
   await page.waitForFunction(() => !document.querySelector('#play-toggle').disabled, undefined, {timeout:30000});
-  if (!desktop) {
-    await context.setOffline(true);
+  {
+    if (!desktop) await context.setOffline(true);
     const message = 'Songseal synthetic offline qualification';
     const password = 'QA-only-passphrase-2026';
     await page.locator('#encrypt-message').fill(message);
     await page.locator('#encrypt-password').fill(password);
     await page.locator('#encrypt-track-outbox').uncheck();
-    const downloadPromise = page.waitForEvent('download', {timeout:120000});
-    await page.locator('#encrypt-save').click();
-    const download = await downloadPromise;
-    const wav = await download.path();
+    let wav;
+    if (desktop) {
+      temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'songseal-qa-'));
+      wav = path.join(temp,'qualification.wav');
+      await app.evaluate(({dialog}, filePath) => { dialog.showSaveDialog = async () => ({canceled:false,filePath}); }, wav);
+      await page.locator('#encrypt-save').click();
+      const deadline = Date.now()+120000;
+      while (!fs.existsSync(wav) || fs.statSync(wav).size < 44) {
+        assert.ok(Date.now()<deadline,'WAV save timed out');
+        await new Promise(r=>setTimeout(r,250));
+      }
+      await page.waitForFunction(()=>!document.querySelector('#encrypt-save').disabled,undefined,{timeout:120000});
+    } else {
+      const downloadPromise = page.waitForEvent('download', {timeout:120000});
+      await page.locator('#encrypt-save').click();
+      wav = await (await downloadPromise).path();
+    }
     assert.ok(wav);
     await page.locator('#tab-decrypt').click();
     await page.locator('#decrypt-file').setInputFiles({name:'qualification.wav',mimeType:'audio/wav',buffer:require('node:fs').readFileSync(wav)});
@@ -62,8 +77,8 @@ try {
     await page.locator('#vault-unlock').click();
     await page.locator('#vault-list').getByText('Synthetic QA entry',{exact:true}).waitFor({timeout:60000});
     await page.locator('#vault-lock').click();
-    await context.setOffline(false);
-    console.log(JSON.stringify({offlineRoundtrip:true,vaultLockUnlock:true}));
+    if (!desktop) await context.setOffline(false);
+    console.log(JSON.stringify({desktop,roundtrip:true,browserOffline:!desktop,vaultLockUnlock:true}));
   }
   const blocked = await page.evaluate(async () => {
     const violation = new Promise(resolve => document.addEventListener('securitypolicyviolation', e => resolve(e.violatedDirective), {once:true}));
@@ -83,4 +98,5 @@ try {
 } finally {
   await app?.close();
   await browser?.close();
+  if (temp) fs.rmSync(temp,{recursive:true,force:true});
 }
