@@ -170,6 +170,13 @@ jobs:
           xcrun simctl io "$device" screenshot simulator/launch.png
       - name: Assert visible iOS interface
         run: swift scripts/assert-ios-ui.swift simulator/launch.png
+      - name: Functional iOS accessibility gate
+        run: |
+          set -euo pipefail
+          gem install xcodeproj --no-document --user-install
+          ruby scripts/configure-ios-accessibility-tests.rb
+          device=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["state"]=="Booted"))')
+          xcodebuild -project ios/App/App.xcodeproj -scheme SongsealAccessibility -destination "platform=iOS Simulator,id=$device" -resultBundlePath "$PWD/simulator/accessibility.xcresult" CODE_SIGNING_ALLOWED=NO test 2>&1 | tee simulator/accessibility.log
       - name: Archive simulator application
         run: |
           mkdir -p simulator
