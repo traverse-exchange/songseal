@@ -123,3 +123,23 @@ jobs:
             release/*
           if-no-files-found: error
 
+      - name: Retain individual macOS installers
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-combined-macos-installers
+          path: |
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: error
+      - name: Record macOS installer hashes
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          find release -maxdepth 1 -type f \( -name '*.dmg' -o -name '*.zip' \) -exec shasum -a 256 {} \; > macos-installer-sha256.txt
+          test -s macos-installer-sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: exact-combined-macos-hashes
+          path: macos-installer-sha256.txt
