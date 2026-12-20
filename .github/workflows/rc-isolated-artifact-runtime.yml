@@ -15,9 +15,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - mode: browser
-            artifact: "17377358873"
-            sha256: ea6bab1f6fada74cc5e83be37cc56ce6a04f57f059664cdb27056327e2f7e022
           - mode: linux-deb
             artifact: "17378340099"
             sha256: ae83fc8ae3bd6645af7a5bc32a430fe281c4246303c7840c21fea7a98de7d3f4

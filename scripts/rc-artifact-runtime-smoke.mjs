@@ -55,11 +55,17 @@ try {
     page=await app.firstWindow();
     assert.ok(page.url().startsWith('file:'),'expected packaged file URL rather than Vite dev server');
     const prefs=await app.evaluate(({BrowserWindow})=>{
-      const p=BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
-      return {contextIsolation:p.contextIsolation,nodeIntegration:p.nodeIntegration,sandbox:p.sandbox,spellcheck:p.spellcheck};
+      const wc=BrowserWindow.getAllWindows()[0].webContents;
+      const p=wc.getLastWebPreferences();
+      const s=wc.session;
+      return {contextIsolation:p.contextIsolation,nodeIntegration:p.nodeIntegration,sandbox:p.sandbox,spellcheck:p.spellcheck??null,sessionSpellcheck:typeof s.isSpellCheckerEnabled==='function'?s.isSpellCheckerEnabled():null};
     });
-    assert.deepEqual(prefs,{contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false});
-    record('packaged renderer preferences',prefs);
+    assert.equal(prefs.contextIsolation,true);
+    assert.equal(prefs.nodeIntegration,false);
+    assert.equal(prefs.sandbox,true);
+    assert.notEqual(prefs.spellcheck,true);
+    assert.equal(prefs.sessionSpellcheck,false,'require effective disabled spellcheck in the packaged session');
+    record('packaged renderer preferences and effective session spellcheck',prefs);
   } else {
     browser=await chromium.launch();
     context=await browser.newContext({acceptDownloads:true});
