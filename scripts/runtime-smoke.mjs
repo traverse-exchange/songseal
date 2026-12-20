@@ -33,7 +33,7 @@ try {
   if (desktop) {
     const prefs = await app.evaluate(({BrowserWindow}) => {
       const p=BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
-      return {contextIsolation:p.contextIsolation,nodeIntegration:p.nodeIntegration,sandbox:p.sandbox,spellcheck:p.spellcheck};
+      return {contextIsolation:p.contextIsolation,nodeIntegration:p.nodeIntegration,sandbox:p.sandbox,spellcheck:BrowserWindow.getAllWindows()[0].webContents.session.isSpellCheckerEnabled()};
     });
     assert.deepEqual(prefs,{contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false});
   }
