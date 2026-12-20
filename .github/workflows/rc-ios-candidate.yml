@@ -64,3 +64,34 @@ jobs:
           name: ios-dependency-candidate
           path: candidate/
           if-no-files-found: error
+
+  android-candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - name: Resolve and validate Capacitor 9
+        run: |
+          npm install --save-exact @capacitor/cli@9.2.0 --package-lock-only --ignore-scripts
+          npm ci
+          npm test
+          npm run mobile:sync
+          sed -i 's/minSdkVersion = 24/minSdkVersion = 26/' android/variables.gradle
+          grep -q 'minSdkVersion = 26' android/variables.gradle
+      - name: Build Android candidate
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: songseal-android-cap9-candidate
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
