@@ -190,24 +190,21 @@ jobs:
       - name: Inspect generated Cordova integration
         run: |
           cat android/capacitor-cordova-android-plugins/build.gradle
-          cat android/capacitor-cordova-android-plugins/cordova.variables.gradle
+          if test -f android/capacitor-cordova-android-plugins/cordova.variables.gradle; then cat android/capacitor-cordova-android-plugins/cordova.variables.gradle; fi
           npm ls --all --json > /tmp/songseal-deps.json
           python3 - <<'PY'
           import json
           from pathlib import Path
-          def inspect(deps):
-              for name, item in deps.items():
-                  p = Path('node_modules') / name / 'plugin.xml'
-                  if p.exists():
-                      raise SystemExit('Cordova plugin present; manual hook review required: ' + name)
-                  inspect(item.get('dependencies', {}))
-          inspect(json.load(open('/tmp/songseal-deps.json')).get('dependencies', {}))
+          plugins = list(Path('node_modules').rglob('plugin.xml'))
+          assert not plugins, f'Cordova plugin inventory requires review: {plugins}'
           p = Path('android/capacitor-cordova-android-plugins/build.gradle')
           s = p.read_text()
-          assert 'cdvPluginPostBuildExtras' in s
-          # Empty generated Cordova module: initialize absent hook list only.
-          p.write_text("if (!project.ext.has('cdvPluginPostBuildExtras')) { project.ext.cdvPluginPostBuildExtras = [] }\n" + s if False else s.replace('cdvPluginPostBuildExtras.each', "(project.ext.has('cdvPluginPostBuildExtras') ? cdvPluginPostBuildExtras : []).each"))
-          assert p.read_text() != s, 'Unexpected generated hook syntax'
+          for name in ('SUB-PROJECT DEPENDENCIES', 'PLUGIN GRADLE EXTENSIONS'):
+              import re
+              assert re.search(r'// '+name+r' START\s*// '+name+r' END', s), name
+          old = 'for (def func : cdvPluginPostBuildExtras) {'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, "for (def func : (project.ext.has('cdvPluginPostBuildExtras') ? cdvPluginPostBuildExtras : [])) {"))
           PY
       - name: Build Android candidate
         working-directory: android
