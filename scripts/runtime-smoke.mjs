@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const desktop = process.argv.includes('--desktop');
-let app, browser, context, temp;
+let app, browser, context, temp, profile;
 const fs = require('node:fs');
 const path = require('node:path');
 const external = [], errors = [];
 try {
   if (desktop) {
     assert.ok(process.env.SONGSEAL_PACKAGED_EXECUTABLE, 'Packaged executable required');
-    app = await electron.launch({executablePath: process.env.SONGSEAL_PACKAGED_EXECUTABLE, args:[], chromiumSandbox:true, timeout:60000});
+    profile = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'songseal-profile-'));
+    app = await electron.launch({executablePath: process.env.SONGSEAL_PACKAGED_EXECUTABLE, args:[`--user-data-dir=${profile}`], chromiumSandbox:true, timeout:60000});
   } else {
     browser = await chromium.launch();
     context = await browser.newContext();
@@ -83,7 +84,12 @@ try {
     await page.locator('#tab-vault').click();
     await page.locator('#vault-master').fill(password);
     await page.locator('#vault-create').click();
-    await page.locator('#vault-unlocked').waitFor({state:'visible',timeout:60000});
+    try {
+      await page.locator('#vault-unlocked').waitFor({state:'visible',timeout:60000});
+    } catch (error) {
+      console.error(JSON.stringify({vaultStatus:await page.locator('#vault-status').textContent()}));
+      throw error;
+    }
     await page.locator('#vault-label').fill('Synthetic QA entry');
     await page.locator('#vault-password').fill(password);
     await page.locator('#vault-form button[type=submit]').click();
@@ -117,4 +123,5 @@ try {
   await app?.close();
   await browser?.close();
   if (temp) fs.rmSync(temp,{recursive:true,force:true});
+  if (profile) fs.rmSync(profile,{recursive:true,force:true});
 }
