@@ -70,6 +70,9 @@ jobs:
       - name: Sync Capacitor (web → native)
         run: npm run mobile:sync
 
+      - name: Test
+        run: npm test
+
       - name: Verify unsigned iOS build
         working-directory: ios/App
         run: |
@@ -80,3 +83,14 @@ jobs:
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
             build
+      - name: Archive simulator application
+        run: |
+          mkdir -p simulator
+          app=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Build/Products/Debug-iphonesimulator/App.app' -type d -print -quit)
+          test -n "$app"
+          ditto -c -k --keepParent "$app" simulator/Songseal-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: songseal-ios-simulator-qa
+          path: simulator/Songseal-simulator.zip
+          if-no-files-found: error

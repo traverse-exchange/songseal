@@ -62,6 +62,15 @@ final class OfflineNavigationGate: NSObject, WKNavigationDelegate {
         }
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences, decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        guard action.targetFrame != nil, let url = action.request.url,
+              OfflineWebViewNavigation.isAllowedOfflineUrl(url.absoluteString),
+              let original = original else {
+            decisionHandler(.cancel, preferences)
+            return
+        }
+        if original.webView?(webView, decidePolicyFor: action, preferences: preferences, decisionHandler: decisionHandler) != nil {
+            return
+        }
         self.webView(webView, decidePolicyFor: action) { policy in decisionHandler(policy, preferences) }
     }
 }
