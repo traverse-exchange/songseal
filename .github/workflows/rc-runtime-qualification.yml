@@ -27,6 +27,9 @@ jobs:
           node scripts/runtime-smoke.mjs | tee browser-smoke.json
       - name: Configure Electron sandbox helper
         run: |
+          ./node_modules/.bin/install-electron
+          executable="$(node -p 'require("electron")')"
+          test -x "$executable"
           helper="$(dirname "$(node -p 'require("electron")')")/chrome-sandbox"
           printf 'Resolved helper: %s\n' "$helper"
           ls -la "$(dirname "$helper")"
