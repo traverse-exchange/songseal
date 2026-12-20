@@ -1,0 +1,40 @@
+name: RC iOS dependency candidate
+on:
+  push:
+    branches: [fix/rc-build-004-ios-capacitor]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Resolve exact CLI candidate
+        run: |
+          npm view @capacitor/cli@9.2.0 version engines --json
+          npm install --save-exact @capacitor/cli@9.2.0 --package-lock-only --ignore-scripts
+          npm ci
+      - name: Test and synchronize
+        run: |
+          npm test
+          npm run mobile:sync
+          git diff --stat
+      - name: Verify unsigned simulator build
+        working-directory: ios/App
+        run: xcodebuild -project App.xcodeproj -scheme App -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
+      - name: Collect candidate configuration
+        if: always()
+        run: |
+          mkdir -p candidate
+          git diff --binary > candidate/dependency.patch
+          cp package.json package-lock.json candidate/
+          cp ios/App/CapApp-SPM/Package.swift candidate/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-dependency-candidate
+          path: candidate/
+          if-no-files-found: error
