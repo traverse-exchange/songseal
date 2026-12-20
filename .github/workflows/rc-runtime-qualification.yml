@@ -23,6 +23,8 @@ jobs:
         run: |
           set -o pipefail
           npm run preview > /tmp/songseal-preview.log 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
           npx wait-on http://127.0.0.1:43123
           node scripts/runtime-smoke.mjs | tee browser-smoke.json
       - name: Configure Electron sandbox helper
@@ -40,7 +42,7 @@ jobs:
       - name: Electron smoke
         run: |
           set -o pipefail
-          DEBUG=pw:browser xvfb-run -a node scripts/runtime-smoke.mjs --desktop 2>&1 | tee electron-smoke.json
+          env -u VITE_DEV_SERVER_URL -u ELECTRON_RENDERER_URL NODE_ENV=production DEBUG=pw:browser xvfb-run -a node scripts/runtime-smoke.mjs --desktop 2>&1 | tee electron-smoke.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
