@@ -1,4 +1,4 @@
-name: RC exact tar native qualification
+name: RC exact combined native qualification
 on:
   push:
     branches: [fix/rc-build-004-ios-capacitor]
@@ -33,13 +33,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50661228679
-          name: dependency-remediation-candidate
+          run-id: 50662001136
+          name: targeted-moderate-experiment
           path: exact-candidate
       - name: Verify exact candidate bytes
         shell: bash
         run: |
-          node -e 'const fs=require("fs"),c=require("crypto");for(const [p,h] of Object.entries({"package.json":"a839e9628b966d94ebf54b661c1337028442b3f9160791328fb11b6ed9021c63","package-lock.json":"ec249d478e338cd286ad699cec668bed6df972cda8fcc8f856cc92e5270af908"})){const b=fs.readFileSync("exact-candidate/"+p);if(c.createHash("sha256").update(b).digest("hex")!==h)throw Error("Candidate mismatch "+p);fs.writeFileSync(p,b)}'
+          node -e 'const fs=require("fs"),c=require("crypto");for(const [p,h] of Object.entries({"package.json":"c3c74dfbfe9b5330a56dccbce493c58e00e01ee4db53eae4bb5239b9aec9ac48","package-lock.json":"332e969267384b682c9e6348c1fabb6642ccf9c4a40c5196ca42ebb8dfa1a0f5"})){const b=fs.readFileSync("exact-candidate/"+p);if(c.createHash("sha256").update(b).digest("hex")!==h)throw Error("Candidate mismatch "+p);fs.writeFileSync(p,b)}'
       - name: Install dependencies
         run: |
           npm ci
@@ -55,6 +55,12 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
+      - name: Retain built APK before runtime gate
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-combined-android-built-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -79,13 +85,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: exact-tar-android-runtime
+          name: exact-combined-android-runtime
           path: android-runtime/
           if-no-files-found: warn
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: exact-tar-android-debug-apk
+          name: exact-combined-android-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
@@ -105,13 +111,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50661228679
-          name: dependency-remediation-candidate
+          run-id: 50662001136
+          name: targeted-moderate-experiment
           path: exact-candidate
       - name: Verify exact candidate bytes
         shell: bash
         run: |
-          node -e 'const fs=require("fs"),c=require("crypto");for(const [p,h] of Object.entries({"package.json":"a839e9628b966d94ebf54b661c1337028442b3f9160791328fb11b6ed9021c63","package-lock.json":"ec249d478e338cd286ad699cec668bed6df972cda8fcc8f856cc92e5270af908"})){const b=fs.readFileSync("exact-candidate/"+p);if(c.createHash("sha256").update(b).digest("hex")!==h)throw Error("Candidate mismatch "+p);fs.writeFileSync(p,b)}'
+          node -e 'const fs=require("fs"),c=require("crypto");for(const [p,h] of Object.entries({"package.json":"c3c74dfbfe9b5330a56dccbce493c58e00e01ee4db53eae4bb5239b9aec9ac48","package-lock.json":"332e969267384b682c9e6348c1fabb6642ccf9c4a40c5196ca42ebb8dfa1a0f5"})){const b=fs.readFileSync("exact-candidate/"+p);if(c.createHash("sha256").update(b).digest("hex")!==h)throw Error("Candidate mismatch "+p);fs.writeFileSync(p,b)}'
       - name: Install dependencies
         run: |
           npm ci
@@ -155,6 +161,6 @@ jobs:
           ditto -c -k --keepParent "$app" simulator/Songseal-simulator.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: exact-tar-ios-simulator-qa
+          name: exact-combined-ios-simulator-qa
           path: simulator/
           if-no-files-found: error

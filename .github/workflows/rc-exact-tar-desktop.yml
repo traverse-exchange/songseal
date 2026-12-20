@@ -1,4 +1,4 @@
-name: RC exact tar desktop qualification
+name: RC exact combined desktop qualification
 
 on:
   push:
@@ -26,13 +26,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50661228679
-          name: dependency-remediation-candidate
+          run-id: 50662001136
+          name: targeted-moderate-experiment
           path: exact-candidate
       - name: Verify exact candidate bytes
         shell: bash
         run: |
-          node -e 'const fs=require("fs"),c=require("crypto");for(const [p,h] of Object.entries({"package.json":"a839e9628b966d94ebf54b661c1337028442b3f9160791328fb11b6ed9021c63","package-lock.json":"ec249d478e338cd286ad699cec668bed6df972cda8fcc8f856cc92e5270af908"})){const b=fs.readFileSync("exact-candidate/"+p);if(c.createHash("sha256").update(b).digest("hex")!==h)throw Error("Candidate mismatch "+p);fs.writeFileSync(p,b)}'
+          node -e 'const fs=require("fs"),c=require("crypto");for(const [p,h] of Object.entries({"package.json":"c3c74dfbfe9b5330a56dccbce493c58e00e01ee4db53eae4bb5239b9aec9ac48","package-lock.json":"332e969267384b682c9e6348c1fabb6642ccf9c4a40c5196ca42ebb8dfa1a0f5"})){const b=fs.readFileSync("exact-candidate/"+p);if(c.createHash("sha256").update(b).digest("hex")!==h)throw Error("Candidate mismatch "+p);fs.writeFileSync(p,b)}'
       - name: Install dependencies
         run: |
           npm ci
@@ -49,7 +49,7 @@ jobs:
       - name: Upload SBOM
         uses: actions/upload-artifact@v4
         with:
-          name: exact-tar-sbom
+          name: exact-combined-sbom
           path: songseal-sbom.cdx.json
           if-no-files-found: error
 
@@ -61,13 +61,13 @@ jobs:
         include:
           - os: macos-latest
             npm_script: desktop:dist:mac
-            artifact_name: exact-tar-macos
+            artifact_name: exact-combined-macos
           - os: windows-latest
             npm_script: desktop:dist:win
-            artifact_name: exact-tar-windows
+            artifact_name: exact-combined-windows
           - os: ubuntu-latest
             npm_script: desktop:dist:linux
-            artifact_name: exact-tar-linux
+            artifact_name: exact-combined-linux
 
     runs-on: ${{ matrix.os }}
 
@@ -87,13 +87,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50661228679
-          name: dependency-remediation-candidate
+          run-id: 50662001136
+          name: targeted-moderate-experiment
           path: exact-candidate
       - name: Verify exact candidate bytes
         shell: bash
         run: |
-          node -e 'const fs=require("fs"),c=require("crypto");for(const [p,h] of Object.entries({"package.json":"a839e9628b966d94ebf54b661c1337028442b3f9160791328fb11b6ed9021c63","package-lock.json":"ec249d478e338cd286ad699cec668bed6df972cda8fcc8f856cc92e5270af908"})){const b=fs.readFileSync("exact-candidate/"+p);if(c.createHash("sha256").update(b).digest("hex")!==h)throw Error("Candidate mismatch "+p);fs.writeFileSync(p,b)}'
+          node -e 'const fs=require("fs"),c=require("crypto");for(const [p,h] of Object.entries({"package.json":"c3c74dfbfe9b5330a56dccbce493c58e00e01ee4db53eae4bb5239b9aec9ac48","package-lock.json":"332e969267384b682c9e6348c1fabb6642ccf9c4a40c5196ca42ebb8dfa1a0f5"})){const b=fs.readFileSync("exact-candidate/"+p);if(c.createHash("sha256").update(b).digest("hex")!==h)throw Error("Candidate mismatch "+p);fs.writeFileSync(p,b)}'
       - name: Install dependencies
         run: |
           npm ci
