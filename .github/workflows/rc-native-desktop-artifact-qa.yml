@@ -1,0 +1,170 @@
+name: RC native desktop artifact runtime
+on:
+  push:
+    branches: [qa/rc-desktop-native-20261220]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    env:
+      QA_MODE: windows-nsis
+      QA_EVIDENCE: qa-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify exact Windows artifact and extract installer and portable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force qa-evidence,qa-packages | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'songseal-windows.zip'
+          curl.exe --retry 2 --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/17377348164/zip" -o $zip
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact retrieval failed' }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne '1d4823e72000446eb45ba9de7aa8e6346764ffb2892cdb293ba90209063e4025') { throw 'Archive digest mismatch' }
+          "Artifact 17377348164 SHA256=$hash, source 455307fad6ff81bc8b4dd6c1954aa03e8393986a" | Set-Content qa-evidence/artifact-environment.txt
+          Get-ComputerInfo | Select-Object WindowsProductName,WindowsVersion,OsArchitecture | Out-String | Add-Content qa-evidence/artifact-environment.txt
+          $env:QA_ARCHIVE = $zip
+          @'
+          import os, pathlib, zipfile
+          with zipfile.ZipFile(os.environ['QA_ARCHIVE']) as z:
+              assert z.testzip() is None
+              for name in ('Songseal Setup 1.0.0.exe','Songseal 1.0.0.exe'):
+                  matches=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==name]
+                  assert len(matches)==1, (name,matches)
+                  pathlib.Path('qa-packages',name).write_bytes(z.read(matches[0]))
+          print('Verified CRC and extracted exact NSIS and portable EXEs')
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Archive integrity/extraction failed' }
+          Get-ChildItem qa-packages/*.exe | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            "$($_.Name) SHA256=$((Get-FileHash $_.FullName -Algorithm SHA256).Hash) Authenticode=$($sig.Status)" | Tee-Object -FilePath qa-evidence/windows-signatures.txt -Append
+          }
+      - name: Install isolated automation tools
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'qa-tools'
+          npm install --prefix $tools --no-save --package-lock=false playwright@1.58.2
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright install failed' }
+          New-Item -ItemType Junction -Path node_modules -Target (Join-Path $tools 'node_modules') | Out-Null
+      - name: Install exact NSIS package on disposable runner
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path 'qa-packages/Songseal Setup 1.0.0.exe').Path
+          $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          "NSIS exit code: $($p.ExitCode)" | Tee-Object qa-evidence/windows-install.txt
+          if ($p.ExitCode -ne 0) { throw 'NSIS installer failed' }
+          $candidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Songseal\Songseal.exe'),
+            (Join-Path $env:ProgramFiles 'Songseal\Songseal.exe')
+          )
+          $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (!$exe) { throw 'Installed Songseal executable not found' }
+          Get-Process -Name Songseal -ErrorAction SilentlyContinue | Stop-Process -Force
+          "QA_EXECUTABLE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Windows installed renderer checks
+        shell: pwsh
+        env:
+          DEBUG: 'pw:browser*'
+        run: node scripts/rc-desktop-artifact-smoke.mjs
+      - name: Portable process launch smoke
+        if: always()
+        shell: pwsh
+        run: |
+          if (!(Test-Path 'qa-packages/Songseal 1.0.0.exe')) { throw 'Verified portable unavailable' }
+          Get-Process -Name Songseal -ErrorAction SilentlyContinue | Stop-Process -Force
+          $p = Start-Process -FilePath (Resolve-Path 'qa-packages/Songseal 1.0.0.exe').Path -PassThru
+          Start-Sleep -Seconds 12
+          $apps = @(Get-Process -Name Songseal -ErrorAction SilentlyContinue)
+          "Portable bootstrap PID=$($p.Id), Songseal process count=$($apps.Count)" | Tee-Object qa-evidence/windows-portable.txt
+          if ($apps.Count -eq 0) { throw 'No portable Songseal application process detected' }
+          $apps | Stop-Process -Force
+          if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
+      - name: Upload scoped Windows evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: songseal-win-artifact-runtime
+          path: |
+            qa-evidence/runtime-results.json
+            qa-evidence/artifact-environment.txt
+            qa-evidence/windows-signatures.txt
+            qa-evidence/windows-install.txt
+            qa-evidence/windows-portable.txt
+          if-no-files-found: warn
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 18
+    env:
+      QA_MODE: macos-zip
+      QA_EVIDENCE: qa-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify exact macOS artifact and extract runner-architecture app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p qa-evidence qa-packages
+          archive="$RUNNER_TEMP/songseal-macos.zip"
+          curl --retry 2 --fail --silent --show-error --location \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/17378031519/zip" -o "$archive"
+          echo "afdd704fef4b84c39daa84197451495751825d12a3072ee1cd265d8b17e545aa  $archive" | shasum -a 256 -c
+          {
+            echo "Artifact 17378031519 source 455307fad6ff81bc8b4dd6c1954aa03e8393986a"
+            shasum -a 256 "$archive"
+            uname -a
+            sw_vers
+          } > qa-evidence/artifact-environment.txt
+          unzip -tq "$archive"
+          if [[ "$(uname -m)" == "arm64" ]]; then name="Songseal-1.0.0-arm64-mac.zip"; else name="Songseal-1.0.0-mac.zip"; fi
+          unzip -j "$archive" "*$name" -d qa-packages
+          ditto -x -k "qa-packages/$name" qa-packages
+          app="$(find "$PWD/qa-packages" -maxdepth 2 -type d -name 'Songseal.app' -print -quit)"
+          test -n "$app"
+          exe="$app/Contents/MacOS/Songseal"
+          test -x "$exe"
+          echo "QA_EXECUTABLE=$exe" >> "$GITHUB_ENV"
+          echo "QA_APP=$app" >> "$GITHUB_ENV"
+          set +e
+          codesign --verify --deep --strict --verbose=2 "$app" > qa-evidence/macos-signature.txt 2>&1
+          echo "codesign exit=$?" >> qa-evidence/macos-signature.txt
+          spctl --assess --type execute --verbose=4 "$app" >> qa-evidence/macos-signature.txt 2>&1
+          echo "Gatekeeper exit=$?" >> qa-evidence/macos-signature.txt
+          cat qa-evidence/macos-signature.txt
+          # Internal QA only: record signing outcome; never remove quarantine, change Gatekeeper or sign locally.
+          exit 0
+      - name: Install isolated automation tools
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qa-tools" --no-save --package-lock=false playwright@1.58.2
+          ln -s "$RUNNER_TEMP/qa-tools/node_modules" node_modules
+      - name: macOS ZIP packaged renderer checks
+        env:
+          DEBUG: 'pw:browser*'
+        run: node scripts/rc-desktop-artifact-smoke.mjs
+      - name: Upload scoped macOS evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: songseal-mac-artifact-runtime
+          path: |
+            qa-evidence/runtime-results.json
+            qa-evidence/artifact-environment.txt
+            qa-evidence/macos-signature.txt
+          if-no-files-found: warn
