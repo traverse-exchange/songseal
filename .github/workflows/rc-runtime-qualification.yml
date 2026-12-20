@@ -98,8 +98,11 @@ jobs:
           name: dependency-remediation-candidate
           path: candidate/
           if-no-files-found: error
-  moderate-remediation-experiment:
+  targeted-moderate-experiment:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,20 +110,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Evaluate isolated packaging downgrade
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50661228679
+          name: dependency-remediation-candidate
+          path: exact-candidate
+      - name: Compare frozen baseline and exact candidate
         run: |
-          mkdir -p moderate
-          npm pkg set 'devDependencies.electron-builder=25.1.0'
+          mkdir -p targeted
+          git fetch --no-tags https://github.com/traverse-exchange/songseal.git 64ae14f6e8c59535d3d31bc0cb0dc7751db24174
+          git show FETCH_HEAD:package-lock.json > targeted/frozen-lock.json
+          node -e 'const fs=require("fs"),crypto=require("crypto");const b=fs.readFileSync("exact-candidate/package-lock.json");if(crypto.createHash("sha256").update(b).digest("hex")!=="ec249d478e338cd286ad699cec668bed6df972cda8fcc8f856cc92e5270af908")throw Error("lock mismatch");const m=fs.readFileSync("exact-candidate/package.json");if(crypto.createHash("sha256").update(m).digest("hex")!=="a839e9628b966d94ebf54b661c1337028442b3f9160791328fb11b6ed9021c63")throw Error("manifest mismatch");const a=JSON.parse(fs.readFileSync("targeted/frozen-lock.json")).packages,n=JSON.parse(b).packages;fs.writeFileSync("targeted/baseline-diff.json",JSON.stringify({added:Object.keys(n).filter(k=>!(k in a)),removed:Object.keys(a).filter(k=>!(k in n)),changed:Object.keys(n).filter(k=>a[k]&&(a[k].version!==n[k].version||a[k].integrity!==n[k].integrity)).map(k=>({path:k,before:a[k],after:n[k]}))},null,2));fs.writeFileSync("package-lock.json",b);fs.writeFileSync("package.json",m)'
+      - name: Isolate semver 7 remediation
+        run: |
+          npm pkg set 'overrides.semver@^7=7.8.6'
           npm install --package-lock-only --ignore-scripts
-          cp package.json package-lock.json moderate/
-          npm audit --json > moderate/audit.json || true
+          cp package.json package-lock.json targeted/
           npm ci
-          npm ls --all --json > moderate/dependency-tree.json
+          npm ls --all --json > targeted/dependency-tree.json
+          npm audit --json > targeted/audit.json || true
+          node -e 'const a=require("./targeted/audit.json");if(a.error||!a.metadata||a.metadata.vulnerabilities.high||a.metadata.vulnerabilities.critical)process.exit(1)'
           npm test
           npm run desktop:dist:linux -- --publish never
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: moderate-remediation-experiment
-          path: moderate/
+          name: targeted-moderate-experiment
+          path: targeted/
           if-no-files-found: error
