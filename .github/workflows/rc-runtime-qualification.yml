@@ -27,12 +27,13 @@ jobs:
           trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
           npx wait-on http://127.0.0.1:43123
           node scripts/runtime-smoke.mjs | tee browser-smoke.json
+      - name: Package Linux production application
+        run: npx electron-builder --linux --dir --publish never
       - name: Configure Electron sandbox helper
         run: |
-          ./node_modules/.bin/install-electron
-          executable="$(node -p 'require("electron")')"
+          executable="$PWD/release/linux-unpacked/songseal"
           test -x "$executable"
-          helper="$(dirname "$(node -p 'require("electron")')")/chrome-sandbox"
+          helper="$(dirname "$executable")/chrome-sandbox"
           printf 'Resolved helper: %s\n' "$helper"
           ls -la "$(dirname "$helper")"
           test -f "$helper"
@@ -42,7 +43,7 @@ jobs:
       - name: Electron smoke
         run: |
           set -o pipefail
-          env -u VITE_DEV_SERVER_URL -u ELECTRON_RENDERER_URL NODE_ENV=production DEBUG=pw:browser xvfb-run -a node scripts/runtime-smoke.mjs --desktop 2>&1 | tee electron-smoke.json
+          env -u VITE_DEV_SERVER_URL -u ELECTRON_RENDERER_URL NODE_ENV=production SONGSEAL_PACKAGED_EXECUTABLE="$PWD/release/linux-unpacked/songseal" DEBUG=pw:browser xvfb-run -a node scripts/runtime-smoke.mjs --desktop 2>&1 | tee electron-smoke.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

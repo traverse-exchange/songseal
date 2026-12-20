@@ -7,12 +7,17 @@ let app, browser, context;
 const external = [], errors = [];
 try {
   if (desktop) {
-    app = await electron.launch({executablePath: require('electron'), args:['.'], chromiumSandbox:true, timeout:60000});
+    assert.ok(process.env.SONGSEAL_PACKAGED_EXECUTABLE, 'Packaged executable required');
+    app = await electron.launch({executablePath: process.env.SONGSEAL_PACKAGED_EXECUTABLE, args:[], chromiumSandbox:true, timeout:60000});
   } else {
     browser = await chromium.launch();
     context = await browser.newContext();
   }
   const page = desktop ? await app.firstWindow() : await context.newPage();
+  if (desktop) {
+    assert.equal(await app.evaluate(({app}) => app.isPackaged), true);
+    assert.equal(new URL(page.url()).protocol, 'file:');
+  }
   page.on('pageerror', e => errors.push(e.message));
   page.on('request', req => {
     const u = new URL(req.url());
