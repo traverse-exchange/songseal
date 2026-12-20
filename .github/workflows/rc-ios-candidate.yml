@@ -22,6 +22,19 @@ jobs:
           npm test
           npm run mobile:sync
           git diff --stat
+      - name: Evaluate iOS 16 deployment target (candidate only)
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('ios/App/CapApp-SPM/Package.swift')
+          s = p.read_text()
+          assert '.iOS(.v15)' in s
+          p.write_text(s.replace('.iOS(.v15)', '.iOS(.v16)'))
+          p = Path('ios/App/App.xcodeproj/project.pbxproj')
+          s = p.read_text()
+          assert 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' in s
+          p.write_text(s.replace('IPHONEOS_DEPLOYMENT_TARGET = 15.0;', 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;'))
+          PY
       - name: Verify unsigned simulator build
         working-directory: ios/App
         run: xcodebuild -project App.xcodeproj -scheme App -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
