@@ -31,6 +31,7 @@ const click = (id) => page.locator('#'+id).click({timeout:60000});
 const fill = (id, value) => page.locator('#'+id).fill(value);
 const tab = async (id) => { await click('tab-'+id); await visible('panel-'+id); };
 const upload = async (file) => {
+  await page.locator('#decrypt-file').setInputFiles([]);
   await page.locator('#decrypt-file').setInputFiles(file);
   await text('decrypt-status','WAV loaded.');
 };
@@ -79,7 +80,7 @@ try {
   await tab('encrypt');
   await click('generate-demo');
   await wait(()=>!document.querySelector('#play-toggle')?.disabled);
-  record('clean launch and demo rendering',desktop?'extracted, verified DEB; no installer execution':'verified APK embedded web bundle on loopback');
+  record('clean launch and demo rendering',desktop?'installed verified DEB on disposable runner':'verified APK embedded web bundle on loopback');
   const csp=await page.evaluate(async probe=>{
     let violation;
     const heard=new Promise(resolve=>window.addEventListener('securitypolicyviolation',e=>{
