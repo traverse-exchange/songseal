@@ -54,3 +54,28 @@ jobs:
           name: songseal-dependency-audit
           path: audit/
           if-no-files-found: error
+  dependency-remediation-candidate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Resolve isolated tar override candidate
+        run: |
+          npm pkg set 'overrides.tar=8.0.2'
+          npm install --package-lock-only --ignore-scripts
+          mkdir -p candidate
+          cp package.json package-lock.json candidate/
+          npm audit --json > candidate/audit.json || true
+          npm ci
+          npm test
+          npm run desktop:build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-remediation-candidate
+          path: candidate/
+          if-no-files-found: error
