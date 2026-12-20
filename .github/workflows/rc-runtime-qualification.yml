@@ -142,3 +142,64 @@ jobs:
           name: targeted-moderate-experiment
           path: targeted/
           if-no-files-found: error
+  exact-combined-runtime:
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50662001136
+          name: targeted-moderate-experiment
+          path: exact-candidate
+      - name: Verify and install exact candidate
+        run: |
+          echo 'c3c74dfbfe9b5330a56dccbce493c58e00e01ee4db53eae4bb5239b9aec9ac48  exact-candidate/package.json' | sha256sum -c
+          echo '332e969267384b682c9e6348c1fabb6642ccf9c4a40c5196ca42ebb8dfa1a0f5  exact-candidate/package-lock.json' | sha256sum -c
+          cp exact-candidate/package*.json .
+          npm ci
+          npm ls --all
+      - run: npm install --prefix "$RUNNER_TEMP/songseal-qa" playwright@1.58.2
+      - run: "$RUNNER_TEMP/songseal-qa/node_modules/.bin/playwright" install --with-deps chromium
+      - run: cp scripts/runtime-smoke.mjs "$RUNNER_TEMP/songseal-qa/runtime-smoke.mjs"
+      - run: npm run desktop:build
+      - name: Browser smoke
+        run: |
+          set -o pipefail
+          npm run preview > /tmp/songseal-preview.log 2>&1 &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
+          npx wait-on http://127.0.0.1:43123
+          node "$RUNNER_TEMP/songseal-qa/runtime-smoke.mjs" | tee browser-smoke.json
+      - name: Package Linux production application
+        run: npx electron-builder --linux --dir --publish never
+      - name: Configure Electron sandbox helper
+        run: |
+          executable="$PWD/release/linux-unpacked/songseal"
+          test -x "$executable"
+          helper="$(dirname "$executable")/chrome-sandbox"
+          printf 'Resolved helper: %s\n' "$helper"
+          ls -la "$(dirname "$helper")"
+          test -f "$helper"
+          sudo chown root:root "$helper"
+          sudo chmod 4755 "$helper"
+          test "$(stat -c '%u:%a' "$helper")" = '0:4755'
+      - name: Electron smoke
+        run: |
+          set -o pipefail
+          env -u VITE_DEV_SERVER_URL -u ELECTRON_RENDERER_URL NODE_ENV=production SONGSEAL_PACKAGED_EXECUTABLE="$PWD/release/linux-unpacked/songseal" DEBUG=pw:browser xvfb-run -a node "$RUNNER_TEMP/songseal-qa/runtime-smoke.mjs" --desktop 2>&1 | tee electron-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-combined-runtime-evidence
+          path: '*-smoke.json'
+      - run: cmp package.json exact-candidate/package.json && cmp package-lock.json exact-candidate/package-lock.json && npm ls --all

@@ -30,6 +30,41 @@ try {
   await page.locator('#tab-encrypt').click();
   await page.locator('#generate-demo').click();
   await page.waitForFunction(() => !document.querySelector('#play-toggle').disabled, undefined, {timeout:30000});
+  if (!desktop) {
+    await context.setOffline(true);
+    const message = 'Songseal synthetic offline qualification';
+    const password = 'QA-only-passphrase-2026';
+    await page.locator('#encrypt-message').fill(message);
+    await page.locator('#encrypt-password').fill(password);
+    await page.locator('#encrypt-track-outbox').uncheck();
+    const downloadPromise = page.waitForEvent('download', {timeout:120000});
+    await page.locator('#encrypt-save').click();
+    const download = await downloadPromise;
+    const wav = await download.path();
+    assert.ok(wav);
+    await page.locator('#tab-decrypt').click();
+    await page.locator('#decrypt-file').setInputFiles({name:'qualification.wav',mimeType:'audio/wav',buffer:require('node:fs').readFileSync(wav)});
+    await page.locator('#decrypt-password').fill(password);
+    await page.locator('#decrypt-run').click();
+    await page.waitForFunction(m=>document.querySelector('#decrypt-message').textContent===m,message,{timeout:120000});
+    await page.locator('#tab-vault').click();
+    await page.locator('#vault-master').fill(password);
+    await page.locator('#vault-create').click();
+    await page.locator('#vault-unlocked').waitFor({state:'visible',timeout:60000});
+    await page.locator('#vault-label').fill('Synthetic QA entry');
+    await page.locator('#vault-password').fill(password);
+    await page.locator('#vault-form button[type=submit]').click();
+    await page.locator('#vault-list').getByText('Synthetic QA entry',{exact:true}).waitFor({timeout:60000});
+    await page.locator('#vault-lock').click();
+    await page.locator('#vault-locked').waitFor({state:'visible'});
+    assert.equal(await page.locator('#vault-list').getByText('Synthetic QA entry',{exact:true}).count(),0);
+    await page.locator('#vault-master').fill(password);
+    await page.locator('#vault-unlock').click();
+    await page.locator('#vault-list').getByText('Synthetic QA entry',{exact:true}).waitFor({timeout:60000});
+    await page.locator('#vault-lock').click();
+    await context.setOffline(false);
+    console.log(JSON.stringify({offlineRoundtrip:true,vaultLockUnlock:true}));
+  }
   const blocked = await page.evaluate(async () => {
     const violation = new Promise(resolve => document.addEventListener('securitypolicyviolation', e => resolve(e.violatedDirective), {once:true}));
     try { await fetch('https://songseal-runtime.invalid/probe'); return false; } catch { return await Promise.race([violation,new Promise(resolve=>setTimeout(()=>resolve('no-csp-event'),3000))]); }
