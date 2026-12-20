@@ -1,0 +1,112 @@
+name: RC isolated artifact runtime
+on:
+  push:
+    branches: [qa/rc-artifact-runtime-20261220]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  runtime:
+    name: Runtime - ${{ matrix.mode }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: browser
+            artifact: "17377358873"
+            sha256: ea6bab1f6fada74cc5e83be37cc56ce6a04f57f059664cdb27056327e2f7e022
+          - mode: linux-deb
+            artifact: "17378340099"
+            sha256: ae83fc8ae3bd6645af7a5bc32a430fe281c4246303c7840c21fea7a98de7d3f4
+    env:
+      QA_MODE: ${{ matrix.mode }}
+      QA_EVIDENCE: qa-evidence
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install isolated QA tools
+        run: |
+          node --version
+          npm install --prefix "$RUNNER_TEMP/qa-tools" --no-save --package-lock=false playwright@1.58.2
+          ln -s "$RUNNER_TEMP/qa-tools/node_modules" node_modules
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Retrieve exact successful candidate artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          EXPECTED_SHA: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p qa-evidence
+          archive="$RUNNER_TEMP/songseal-artifact.zip"
+          curl --retry 2 --fail --silent --show-error --location \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" -o "$archive"
+          echo "$EXPECTED_SHA  $archive" | sha256sum -c
+          {
+            echo "Qualified source SHA: 455307fad6ff81bc8b4dd6c1954aa03e8393986a"
+            echo "Artifact ID: $ARTIFACT"
+            sha256sum "$archive"
+            uname -a
+            cat /etc/os-release
+          } > qa-evidence/artifact-environment.txt
+          unzip -tq "$archive"
+      - name: Extract exact web bundle from verified APK
+        if: matrix.mode == 'browser'
+        run: |
+          python3 - <<'PY'
+          import hashlib, io, zipfile, os
+          from pathlib import Path
+          archive=Path(os.environ['RUNNER_TEMP'])/'songseal-artifact.zip'
+          with zipfile.ZipFile(archive) as z:
+              apk=z.read('app-debug.apk')
+              assert hashlib.sha256(apk).hexdigest()=='4daac1a878606e967b6d012d261ea7b085349ad38256c57cbd6eb456561636ce'
+          with zipfile.ZipFile(io.BytesIO(apk)) as z:
+              assert z.testzip() is None
+              for n in z.namelist():
+                  if n.startswith('assets/public/') and not n.endswith('/'):
+                      rel=Path(n).relative_to('assets/public')
+                      assert '..' not in rel.parts
+                      out=Path('qa-assets')/rel
+                      out.parent.mkdir(parents=True,exist_ok=True)
+                      out.write_bytes(z.read(n))
+          print('Verified APK inner SHA and CRC; extracted real packaged web bundle')
+          PY
+      - name: Browser runtime on loopback with WAN blocked at request layer
+        if: matrix.mode == 'browser'
+        run: |
+          python3 -m http.server 43123 --bind 127.0.0.1 --directory qa-assets > qa-evidence/server.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" || true' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:43123/ > /dev/null && break; sleep 1; done
+          node scripts/rc-artifact-runtime-smoke.mjs
+      - name: Extract verified Linux DEB without system installation
+        if: matrix.mode == 'linux-deb'
+        run: |
+          mkdir -p qa-linux
+          unzip -j "$RUNNER_TEMP/songseal-artifact.zip" '*songseal_1.0.0_amd64.deb' -d "$RUNNER_TEMP"
+          dpkg-deb -x "$RUNNER_TEMP/songseal_1.0.0_amd64.deb" qa-linux
+          exe="$(find "$PWD/qa-linux" -type f -iname songseal -perm /111 -print -quit)"
+          test -n "$exe"
+          echo "QA_EXECUTABLE=$exe" >> "$GITHUB_ENV"
+      - name: Linux packaged renderer runtime smoke
+        if: matrix.mode == 'linux-deb'
+        run: xvfb-run -a node scripts/rc-artifact-runtime-smoke.mjs
+      - name: Upload scoped runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: songseal-artifact-runtime-${{ matrix.mode }}
+          path: |
+            qa-evidence/runtime-results.json
+            qa-evidence/artifact-environment.txt
+            qa-evidence/server.log
+          if-no-files-found: warn
