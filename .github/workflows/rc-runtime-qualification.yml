@@ -217,6 +217,25 @@ jobs:
         run: |
           set -o pipefail
           env -u VITE_DEV_SERVER_URL -u ELECTRON_RENDERER_URL NODE_ENV=production SONGSEAL_PACKAGED_EXECUTABLE="$PWD/release/linux-unpacked/songseal" DEBUG=pw:browser xvfb-run -a node "$RUNNER_TEMP/songseal-qa/runtime-smoke.mjs" --desktop 2>&1 | tee electron-smoke.json
+      - name: Install kernel network audit instrumentation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y auditd
+          sudo service auditd start
+          sudo auditctl -s
+      - name: Process-attributed connected runtime observation
+        run: |
+          set -euo pipefail
+          executable="$PWD/release/linux-unpacked/songseal"
+          rule=(-F arch=b64 -S connect -S sendto -S sendmsg -S sendmmsg -F "exe=$executable" -k songseal_net)
+          sudo auditctl -a always,exit "${rule[@]}"
+          trap 'sudo auditctl -d always,exit "${rule[@]}"' EXIT
+          sudo auditctl -s > audit-before-smoke.json
+          env SONGSEAL_PACKAGED_EXECUTABLE="$executable" xvfb-run -a node "$RUNNER_TEMP/songseal-qa/runtime-smoke.mjs" --desktop 2>&1 | tee monitored-smoke.json
+          sleep 2
+          sudo ausearch -k songseal_net --raw > network-audit-smoke.json || test "$?" -eq 1
+          sudo auditctl -s > audit-after-smoke.json
+          python3 -c 'import re; from pathlib import Path; a,b=[int(re.search(r"(?m)^lost\s+(\d+)",Path(p).read_text())[1]) for p in ("audit-before-smoke.json","audit-after-smoke.json")]; assert a==b, "Audit records lost"'
       - name: Packaged Electron disconnected network namespace
         run: |
           set -o pipefail
