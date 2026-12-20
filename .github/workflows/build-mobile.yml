@@ -10,7 +10,7 @@ on:
 
 jobs:
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,11 +45,18 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
 
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
       - name: Emulator launch smoke
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -accel on
           script: adb install android/app/build/outputs/apk/debug/app-debug.apk && adb shell am start -W -n app.songseal.mobile/.MainActivity && sleep 8 && adb shell pidof app.songseal.mobile
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
@@ -101,6 +108,8 @@ jobs:
           xcrun simctl launch "$device" app.songseal.mobile
           sleep 8
           xcrun simctl spawn "$device" launchctl list | grep app.songseal.mobile
+          mkdir -p simulator
+          xcrun simctl io "$device" screenshot simulator/launch.png
       - name: Archive simulator application
         run: |
           mkdir -p simulator
@@ -110,5 +119,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: songseal-ios-simulator-qa
-          path: simulator/Songseal-simulator.zip
+          path: simulator/
           if-no-files-found: error

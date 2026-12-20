@@ -22,11 +22,12 @@ try {
   await page.locator('#panel-decrypt').waitFor({state:'visible'});
   await page.locator('#tab-encrypt').click();
   await page.locator('#generate-demo').click();
-  await page.waitForFunction(() => !document.querySelector('#play-toggle').disabled, {timeout:30000});
+  await page.waitForFunction(() => !document.querySelector('#play-toggle').disabled, undefined, {timeout:30000});
   const blocked = await page.evaluate(async () => {
-    try { await fetch('https://songseal-runtime.invalid/probe'); return false; } catch { return true; }
+    const violation = new Promise(resolve => document.addEventListener('securitypolicyviolation', e => resolve(e.violatedDirective), {once:true}));
+    try { await fetch('https://songseal-runtime.invalid/probe'); return false; } catch { return await Promise.race([violation,new Promise(resolve=>setTimeout(()=>resolve('no-csp-event'),3000))]); }
   });
-  assert.equal(blocked,true);
+  assert.equal(blocked,'connect-src');
   if (desktop) {
     const prefs = await app.evaluate(({BrowserWindow}) => {
       const p=BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
