@@ -54,6 +54,8 @@ try {
   if(desktop){
     app=await electron.launch({executablePath:process.env.QA_EXECUTABLE,args:[],timeout:60000});
     page=await app.firstWindow();
+    assert.equal(await app.evaluate(({app})=>app.isPackaged),true,'require packaged application');
+    await page.waitForURL(/^file:/,{waitUntil:'domcontentloaded',timeout:60000});
     assert.ok(page.url().startsWith('file:'),'expected packaged file URL rather than Vite dev server');
     const prefs=await app.evaluate(({BrowserWindow})=>{
       const wc=BrowserWindow.getAllWindows()[0].webContents;
