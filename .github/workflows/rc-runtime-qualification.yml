@@ -169,7 +169,8 @@ jobs:
           npm ci
           npm ls --all
       - run: npm install --prefix "$RUNNER_TEMP/songseal-qa" playwright@1.58.2
-      - run: "$RUNNER_TEMP/songseal-qa/node_modules/.bin/playwright" install --with-deps chromium
+      - run: |
+          "$RUNNER_TEMP/songseal-qa/node_modules/.bin/playwright" install --with-deps chromium
       - run: cp scripts/runtime-smoke.mjs "$RUNNER_TEMP/songseal-qa/runtime-smoke.mjs"
       - run: npm run desktop:build
       - name: Browser smoke
