@@ -229,11 +229,23 @@ jobs:
           executable="$PWD/release/linux-unpacked/songseal"
           rule=(-F arch=b64 -S connect -S sendto -S sendmsg -S sendmmsg -F "exe=$executable" -k songseal_net)
           sudo auditctl -a always,exit "${rule[@]}"
+          sudo auditctl -l > audit-rules-smoke.json
+          probe=$(readlink -f "$(command -v python3)")
+          probe_rule=(-F arch=b64 -S connect -F "exe=$probe" -k songseal_probe)
+          sudo auditctl -a always,exit "${probe_rule[@]}"
+          trap 'sudo auditctl -d always,exit "${rule[@]}"; sudo auditctl -d always,exit "${probe_rule[@]}"' EXIT
+          python3 -c 'import socket; s=socket.socket(); s.settimeout(1); s.connect_ex(("127.0.0.1",1)); s.close()'
+          sleep 2
+          sudo ausearch -k songseal_probe --raw > audit-probe-smoke.json
+          grep -q 'type=SOCKADDR' audit-probe-smoke.json
+          sudo auditctl -d always,exit "${probe_rule[@]}"
           trap 'sudo auditctl -d always,exit "${rule[@]}"' EXIT
           sudo auditctl -s > audit-before-smoke.json
           env SONGSEAL_PACKAGED_EXECUTABLE="$executable" xvfb-run -a node "$RUNNER_TEMP/songseal-qa/runtime-smoke.mjs" --desktop 2>&1 | tee monitored-smoke.json
           sleep 2
           sudo ausearch -k songseal_net --raw > network-audit-smoke.json || test "$?" -eq 1
+          sudo auditctl -l > audit-final-rules-smoke.json
+          sudo tail -n 100 /var/log/audit/audit.log | grep -E 'songseal_net|songseal_probe|type=CONFIG_CHANGE' > audit-diagnostics-smoke.json || true
           sudo auditctl -s > audit-after-smoke.json
           python3 -c 'import re; from pathlib import Path; a,b=[int(re.search(r"(?m)^lost\s+(\d+)",Path(p).read_text())[1]) for p in ("audit-before-smoke.json","audit-after-smoke.json")]; assert a==b, "Audit records lost"'
       - name: Classify kernel network destinations
