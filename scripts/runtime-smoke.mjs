@@ -1,11 +1,13 @@
 import { chromium, _electron as electron } from 'playwright';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
 const desktop = process.argv.includes('--desktop');
 let app, browser, context;
 const external = [], errors = [];
 try {
   if (desktop) {
-    app = await electron.launch({args:['.'], timeout:60000});
+    app = await electron.launch({executablePath: require('electron'), args:['.'], chromiumSandbox:true, timeout:60000});
   } else {
     browser = await chromium.launch();
     context = await browser.newContext();
@@ -37,7 +39,7 @@ try {
   }
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({desktop,ui:true,demo:true,fetchRejected:true,observedExternalRequests:external.length,pageErrors:errors.length}));
+  console.log(JSON.stringify({desktop,ui:true,demo:true,fetchRejected:true,cspDirective:blocked,observedExternalRequests:external.length,pageErrors:errors.length}));
 } finally {
   await app?.close();
   await browser?.close();

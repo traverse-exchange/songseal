@@ -21,11 +21,14 @@ jobs:
       - run: npm run desktop:build
       - name: Browser smoke
         run: |
+          set -o pipefail
           npm run preview > /tmp/songseal-preview.log 2>&1 &
           npx wait-on http://127.0.0.1:43123
           node scripts/runtime-smoke.mjs | tee browser-smoke.json
       - name: Electron smoke
-        run: xvfb-run -a node scripts/runtime-smoke.mjs --desktop | tee electron-smoke.json
+        run: |
+          set -o pipefail
+          DEBUG=pw:browser xvfb-run -a node scripts/runtime-smoke.mjs --desktop 2>&1 | tee electron-smoke.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -73,6 +76,8 @@ jobs:
           npm ci
           npm test
           npm run desktop:build
+          npm run desktop:dist:linux -- --publish never
+          npm run mobile:sync
       - uses: actions/upload-artifact@v4
         if: always()
         with:

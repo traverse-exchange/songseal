@@ -57,7 +57,21 @@ jobs:
           api-level: 35
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -accel on
-          script: adb install android/app/build/outputs/apk/debug/app-debug.apk && adb shell am start -W -n app.songseal.mobile/.MainActivity && sleep 8 && adb shell pidof app.songseal.mobile
+          script: |
+            adb install android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -W -n app.songseal.mobile/.MainActivity
+            sleep 8
+            adb shell pidof app.songseal.mobile
+            mkdir -p android-runtime
+            adb exec-out screencap -p > android-runtime/launch.png
+            adb shell uiautomator dump /sdcard/songseal-window.xml
+            adb pull /sdcard/songseal-window.xml android-runtime/window.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-runtime-evidence
+          path: android-runtime/
+          if-no-files-found: warn
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
