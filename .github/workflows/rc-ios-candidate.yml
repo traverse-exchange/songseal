@@ -35,6 +35,65 @@ jobs:
           assert 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' in s
           p.write_text(s.replace('IPHONEOS_DEPLOYMENT_TARGET = 15.0;', 'IPHONEOS_DEPLOYMENT_TARGET = 16.0;'))
           PY
+      - name: Apply SwiftUI lifecycle candidate
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+          root = Path('ios/App/App')
+          (root/'AppDelegate.swift').write_text("""import UIKit
+          import Capacitor
+          class AppDelegate: NSObject, UIApplicationDelegate {
+              func application(_ application: UIApplication, configurationForConnecting session: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+                  let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+                  configuration.delegateClass = SceneDelegate.self
+                  return configuration
+              }
+              func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+                  ApplicationDelegateProxy.shared.application(application, supportedInterfaceOrientationsFor: window)
+              }
+          }
+          """)
+          (root/'SceneDelegate.swift').write_text("""import SwiftUI
+          import Capacitor
+          import UIKit
+          class SceneDelegate: UIResponder, UIWindowSceneDelegate {}
+          @main
+          struct SongsealApp: App {
+              @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+              var body: some Scene {
+                  WindowGroup {
+                      OfflineCapacitorView()
+                          .ignoresSafeArea()
+                          .onOpenURL { SceneDelegateProxy.shared.handle(openURL: $0) }
+                          .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { SceneDelegateProxy.shared.handle(userActivity: $0) }
+                  }
+              }
+          }
+          struct OfflineCapacitorView: UIViewControllerRepresentable {
+              final class Coordinator {
+                  let navigation = OfflineCapWebViewNavigationDelegate()
+              }
+              func makeCoordinator() -> Coordinator { Coordinator() }
+              func makeUIViewController(context: Context) -> CAPBridgeViewController {
+                  let controller = CAPBridgeViewController()
+                  controller.loadViewIfNeeded()
+                  guard let webView = controller.webView else {
+                      preconditionFailure("Songseal WebView unavailable")
+                  }
+                  webView.navigationDelegate = context.coordinator.navigation
+                  return controller
+              }
+              func updateUIViewController(_ controller: CAPBridgeViewController, context: Context) {}
+          }
+          """)
+          p = root/'Info.plist'
+          info = plistlib.loads(p.read_bytes())
+          info['UIApplicationSceneManifest'] = {'UIApplicationSupportsMultipleScenes': False}
+          info.pop('UIMainStoryboardFile', None)
+          assert info['NSAppTransportSecurity']['NSAllowsArbitraryLoads'] is False
+          p.write_bytes(plistlib.dumps(info, sort_keys=False))
+          PY
       - name: Verify unsigned simulator build
         working-directory: ios/App
         run: xcodebuild -project App.xcodeproj -scheme App -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build
