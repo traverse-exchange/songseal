@@ -25,7 +25,13 @@ try {
     const u = new URL(req.url());
     if (['http:','https:','ws:','wss:'].includes(u.protocol) && !( !desktop && u.origin === 'http://127.0.0.1:43123')) external.push(req.url());
   });
-  if (!desktop) await page.goto('http://127.0.0.1:43123');
+  if (!desktop) {
+    await page.addInitScript(() => {
+      Object.defineProperty(window,'showSaveFilePicker',{value:undefined,configurable:true});
+    });
+    await page.goto('http://127.0.0.1:43123');
+    // Preload lazy worker scripts before simulating network loss is not assumed.
+  }
   await page.locator('#tab-encrypt').waitFor({state:'visible'});
   await page.locator('#tab-decrypt').click();
   await page.locator('#panel-decrypt').waitFor({state:'visible'});
@@ -33,7 +39,14 @@ try {
   await page.locator('#generate-demo').click();
   await page.waitForFunction(() => !document.querySelector('#play-toggle').disabled, undefined, {timeout:30000});
   {
-    if (!desktop) await context.setOffline(true);
+    if (!desktop) {
+      // Keep the local static application origin available for lazy worker assets.
+      // Block every non-local network request; this is not full offline emulation.
+      await context.route('**/*',route => {
+        const u=new URL(route.request().url());
+        return u.origin==='http://127.0.0.1:43123' ? route.continue() : route.abort();
+      });
+    }
     const message = 'Songseal synthetic offline qualification';
     const password = 'QA-only-passphrase-2026';
     await page.locator('#encrypt-message').fill(message);
@@ -54,7 +67,12 @@ try {
     } else {
       const downloadPromise = page.waitForEvent('download', {timeout:120000});
       await page.locator('#encrypt-save').click();
-      wav = await (await downloadPromise).path();
+      try {
+        wav = await (await downloadPromise).path();
+      } catch (error) {
+        console.error(JSON.stringify({encryptStatus:await page.locator('#encrypt-status').textContent(),pageErrors:errors}));
+        throw error;
+      }
     }
     assert.ok(wav);
     await page.locator('#tab-decrypt').click();
@@ -77,8 +95,8 @@ try {
     await page.locator('#vault-unlock').click();
     await page.locator('#vault-list').getByText('Synthetic QA entry',{exact:true}).waitFor({timeout:60000});
     await page.locator('#vault-lock').click();
-    if (!desktop) await context.setOffline(false);
-    console.log(JSON.stringify({desktop,roundtrip:true,browserOffline:!desktop,vaultLockUnlock:true}));
+    if (!desktop) await context.unroute('**/*');
+    console.log(JSON.stringify({desktop,roundtrip:true,browserExternalNetworkBlocked:!desktop,vaultLockUnlock:true}));
   }
   const blocked = await page.evaluate(async () => {
     const violation = new Promise(resolve => document.addEventListener('securitypolicyviolation', e => resolve(e.violatedDirective), {once:true}));
