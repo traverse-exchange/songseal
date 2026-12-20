@@ -73,6 +73,7 @@ jobs:
           }
           final class SecuredBridgeController: CAPBridgeViewController {
               private let gate = OfflineNavigationGate()
+              private let popupGate = OfflinePopupGate()
               override func capacitorDidLoad() {
                   super.capacitorDidLoad()
                   guard let webView = webView, let original = webView.navigationDelegate else {
@@ -80,6 +81,21 @@ jobs:
                   }
                   gate.original = original
                   webView.navigationDelegate = gate
+                  popupGate.original = webView.uiDelegate
+                  webView.uiDelegate = popupGate
+              }
+          }
+          final class OfflinePopupGate: NSObject, WKUIDelegate {
+              var original: WKUIDelegate?
+              override func responds(to selector: Selector!) -> Bool {
+                  super.responds(to: selector) || (original?.responds(to: selector) ?? false)
+              }
+              override func forwardingTarget(for selector: Selector!) -> Any? {
+                  if original?.responds(to: selector) == true { return original }
+                  return super.forwardingTarget(for: selector)
+              }
+              func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+                  return nil
               }
           }
           final class OfflineNavigationGate: NSObject, WKNavigationDelegate {
@@ -92,7 +108,7 @@ jobs:
                   return super.forwardingTarget(for: selector)
               }
               func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-                  guard let url = action.request.url, OfflineWebViewNavigation.isAllowedOfflineUrl(url.absoluteString),
+                  guard action.targetFrame != nil, let url = action.request.url, OfflineWebViewNavigation.isAllowedOfflineUrl(url.absoluteString),
                         let original = original else {
                       decisionHandler(.cancel)
                       return
