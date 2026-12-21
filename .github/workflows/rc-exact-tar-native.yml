@@ -76,12 +76,16 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
       - name: Install visual assertion tool
         run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+      - name: Record emulator host resources
+        run: |
+          mkdir -p android-runtime
+          { free -h; df -h; nproc; cat /sys/fs/cgroup/memory.events; cat /sys/fs/cgroup/memory.max; } > android-runtime/host-before.txt
       - name: Emulator launch smoke
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -accel on
+          emulator-options: -memory 2048 -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -accel on
           script: |
             adb install android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n app.songseal.mobile/.MainActivity
@@ -97,6 +101,13 @@ jobs:
             grep -Eiq '\bDecrypt\b' android-runtime/visible-labels.txt
             python3 scripts/assert-native-ui.py android-runtime/window.xml || echo '::warning::WebView accessibility labels absent; separate accessibility acceptance outstanding'
             python3 scripts/android-functional-accessibility.py
+      - name: Collect emulator failure diagnostics
+        if: always()
+        run: |
+          mkdir -p android-runtime
+          { free -h; cat /sys/fs/cgroup/memory.events; cat /sys/fs/cgroup/memory.max; } > android-runtime/host-after.txt
+          sudo journalctl -k --no-pager > android-runtime/kernel.log || true
+          timeout 15 adb logcat -d -t 1000 > android-runtime/logcat.txt 2>&1 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
