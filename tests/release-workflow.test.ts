@@ -1,62 +1,50 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseDocument } from "yaml";
 
-const WORKFLOW_PATH = resolve(".github/workflows/release-desktop.yml");
-
-describe("release-desktop workflow", () => {
-  const source = readFileSync(WORKFLOW_PATH, "utf8");
-  const doc = parseDocument(source);
-
-  it("parses as valid YAML", () => {
-    expect(doc.errors).toHaveLength(0);
-    expect(doc.toJS()).toBeTypeOf("object");
+const source = readFileSync(".github/workflows/release-desktop.yml", "utf8");
+const doc = parseDocument(source);
+describe("release and qualification workflow boundaries", () => {
+  it("parses every workflow and pins external actions to immutable commits", () => {
+    for (const name of readdirSync(".github/workflows").filter(name => name.endsWith(".yml"))) {
+      const text = readFileSync(".github/workflows/" + name, "utf8");
+      const parsed = parseDocument(text);
+      expect(parsed.errors, name).toHaveLength(0);
+      for (const match of text.matchAll(/uses:\s+([^\s]+)/g)) expect(match[1], name).toMatch(/@[a-f0-9]{40}$/);
+    }
   });
-
-  it("includes supply-chain gate and attestation jobs", () => {
-    const workflow = doc.toJS() as {
-      jobs: Record<string, { steps?: { uses?: string; run?: string }[] }>;
-      permissions?: Record<string, string>;
-    };
+  it("generates supply-chain evidence using the committed SBOM tool", () => {
+    const workflow = doc.toJS();
     expect(workflow.jobs.gate).toBeDefined();
-    const buildYaml = workflow.jobs.build?.steps?.map((s) => JSON.stringify(s)).join(" ") ?? "";
-    expect(buildYaml).toMatch(/matrix\.npm_script/);
     expect(workflow.jobs["supply-chain"]).toBeDefined();
-
-    const gateRuns = workflow.jobs.gate?.steps?.map((s) => s.run ?? s.uses ?? "").join("\n") ?? "";
-    expect(gateRuns).toMatch(/npm test/);
-    expect(gateRuns).toMatch(/npm run build/);
-    expect(gateRuns).toMatch(/cyclonedx-npm/);
-
-    const supplySteps =
-      workflow.jobs["supply-chain"]?.steps?.map((s) => s.run ?? s.uses ?? "").join("\n") ?? "";
-    expect(supplySteps).toMatch(/SHA256SUMS/);
-    expect(supplySteps).toMatch(/attest-build-provenance@v2/);
-
-    expect(workflow.permissions?.["id-token"]).toBe("write");
-    expect(workflow.permissions?.attestations).toBe("write");
+    const runs = workflow.jobs.gate.steps.map((step: {run?: string}) => step.run || "").join("\n");
+    expect(runs).toContain("npm test");
+    expect(runs).toContain("npm run build");
+    expect(runs).toContain("npx --no-install cyclonedx-npm");
+    expect(source).toContain("SHA256SUMS.txt");
   });
-
-  it("keeps non-tag qualification runs from publishing", () => {
-    const workflow = doc.toJS() as {
-      jobs: Record<string, { if?: string; steps?: { uses?: string; run?: string }[] }>;
-    };
-    const packaging = workflow.jobs.build.steps?.find((step) =>
-      step.run?.includes("matrix.npm_script"),
-    );
-    expect(packaging?.run).toMatch(/--publish never\s*$/);
-    expect(workflow.jobs.release.if).toBe("startsWith(github.ref, 'refs/tags/v')");
-    const publishAction = "softprops/action-gh-release";
-    const postingJobs = Object.entries(workflow.jobs)
-      .filter(([, job]) => job.steps?.some((step) => step.uses?.startsWith(publishAction)))
-      .map(([job]) => job);
-    expect(postingJobs).toEqual(["release"]);
+  it("limits write credentials to provenance and an explicitly authorized release job", () => {
+    const workflow = doc.toJS();
+    expect(workflow.permissions).toEqual({contents:"read"});
+    expect(workflow.jobs["supply-chain"].permissions).toEqual({contents:"read", "id-token":"write", attestations:"write"});
+    expect(workflow.jobs.release.permissions).toEqual({contents:"write"});
+    expect(workflow.jobs.release.environment).toBe("public-beta");
+    expect(workflow.on.workflow_dispatch.inputs.publish_release.default).toBe(false);
+    expect(workflow.jobs.release.if).toContain("inputs.publish_release");
+    expect(workflow.jobs.release.if).toContain("github.event_name == 'workflow_dispatch'");
+    expect(workflow.jobs.release.if).toContain("startsWith(github.ref, 'refs/tags/v')");
   });
-
-  it("declares expected top-level workflow keys", () => {
-    const workflow = doc.toJS() as { on?: unknown; jobs?: unknown };
-    expect(workflow.on).toBeDefined();
-    expect(workflow.jobs).toBeDefined();
+  it("disables publishing during all installer builds", () => {
+    const workflow = doc.toJS();
+    const packaging = workflow.jobs.build.steps.find((step: {run?: string}) => step.run?.includes("matrix.npm_script"));
+    expect(packaging.run).toMatch(/--publish never\s*$/);
+  });
+  it("qualifies checked-in dependencies without downloading candidate manifests", () => {
+    const text = readFileSync(".github/workflows/qualification.yml", "utf8");
+    expect(text).toContain("github.event.pull_request.head.sha || github.sha");
+    expect(text).toContain("npm ci");
+    expect(text).toContain("check-dependency-audit.mjs");
+    expect(text).toContain("classify-network-trace.py");
+    expect(text).not.toMatch(/npm pkg set|package-lock=false|exact-candidate|run-id:|--no-sandbox/);
   });
 });

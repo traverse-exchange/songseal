@@ -16,3 +16,11 @@
 - [`../research/`](../research/) — optional local experiments and benchmarks (not part of the shipped app)
 - [`../electron/`](../electron/) — offline desktop shell and network policy
 - [`../src/lib/`](../src/lib/) — implementation source
+## Completion and qualification
+
+- [Master roadmap](ROADMAP.md)
+- [Platform support and device matrix](PLATFORM_SUPPORT.md)
+- [Offline runtime qualification](OFFLINE_QUALIFICATION.md)
+- [Dependency remediation review](DEPENDENCY_REVIEW.md)
+
+All completion claims require exact-commit evidence. Public beta authorization is separate from a passing CI run.

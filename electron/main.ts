@@ -89,7 +89,7 @@ function enforceOfflineSession(): void {
   });
 
   ses.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
-    if (isAllowedRequestUrl(details.url, isDev)) {
+    if (isAllowedRequestUrl(details.url, isDev, path.dirname(resolveIndexHtml()))) {
       callback({});
     } else {
       callback({ cancel: true });
@@ -137,15 +137,10 @@ async function createMainWindow(): Promise<BrowserWindow> {
     },
   });
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedNavigationUrl(url, isDev)) {
-      return { action: "allow" };
-    }
-    return { action: "deny" };
-  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 
   win.webContents.on("will-navigate", (event, url) => {
-    if (!isAllowedNavigationUrl(url, isDev)) {
+    if (!isAllowedNavigationUrl(url, isDev, path.dirname(resolveIndexHtml()))) {
       event.preventDefault();
     }
   });

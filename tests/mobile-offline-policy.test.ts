@@ -50,12 +50,12 @@ describe("mobile offline network lock-down", () => {
 
   it("blocks external HTTPS in Android MainActivity intercept hooks", () => {
     const java = readFileSync(
-      join(repoRoot, "android/app/src/main/java/app/songseal/mobile/MainActivity.java"),
+      join(repoRoot, "android/app/src/main/java/app/songseal/mobile/OfflineGuardPlugin.java"),
       "utf8",
     );
     expect(java).toContain("shouldInterceptRequest");
     expect(java).toContain("shouldOverrideUrlLoading");
-    expect(java).toContain("isAllowedOfflineUrl");
+    expect(java).toContain("OfflineUrlPolicy");
   });
 
   it("locks iOS ATS and WKWebView navigation policy", () => {

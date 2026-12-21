@@ -1,6 +1,6 @@
 # Public beta prerelease checklist (Phase 1 Messenger)
 
-Use this list before tagging a **public beta** release. **Do not** create a git tag or GitHub Release until product sign-off. Draft PR #9 remains unmerged until this checklist is satisfied.
+Use this list before tagging a **public beta** release. **Do not** create a git tag or GitHub Release until product sign-off. Issue #13 tracks the frozen RC and release evidence. Qualification candidates do not authorize distribution.
 
 ## Automated gates (CI / local)
 
@@ -8,7 +8,7 @@ Use this list before tagging a **public beta** release. **Do not** create a git 
 - [ ] `npm run build` — production web bundle
 - [ ] `npm run build:electron` — Electron main/preload compile
 - [ ] `npx cap sync` — native projects reflect latest `dist/`
-- [ ] `npm audit --omit=dev` — **0** production dependency vulnerabilities
+- [ ] `npm audit` and `npm audit --omit=dev` — **0** production dependency vulnerabilities
 
 ## Desktop release supply chain (when ready to tag)
 
@@ -59,5 +59,8 @@ Reference workflow: [`.github/workflows/`](../.github/workflows/) — **Build mo
 ## Explicitly out of scope until GA
 
 - Publishing a `v*` git tag or GitHub Release
-- Merging draft PR #9 without review approval
+- Promoting a qualification candidate without evidence review
 - Changing normative crypto/stego engine files (`crypto.ts`, `stego.ts`, `prng.ts`, `wav.ts`)
+## Release authorization
+
+The desktop publishing job runs only for an explicit workflow dispatch on a v-tag with publish_release=true. Protect the public-beta environment with an authorized human reviewer and signing credentials before using it. The environment declaration in YAML does not create reviewer protection. Confirm the approved commit, artifact checksums, test scope, residual risks and signing identity before authorization.

@@ -21,7 +21,7 @@
     "desktop:dist:mac": "npm run desktop:build && electron-builder --mac dmg zip --arm64 --x64",
     "desktop:dist:win": "npm run desktop:build && electron-builder --win nsis portable",
     "desktop:dist:linux": "npm run desktop:build && electron-builder --linux AppImage deb",
-    "mobile:sync": "npm run build && npx cap sync && node scripts/normalize-capacitor-native.mjs",
+    "mobile:sync": "npm run build && node scripts/sync-mobile.mjs",
     "mobile:ios": "npm run mobile:sync && npx cap open ios",
     "mobile:android": "npm run mobile:sync && npx cap open android"
   },
@@ -37,6 +37,7 @@
     "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
+    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@types/node": "^22.10.5",
     "@types/qrcode-generator": "^0.0.16",
     "concurrently": "^9.1.2",
@@ -45,7 +46,9 @@
     "esbuild": "^0.28.0",
     "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
+    "playwright": "1.58.2",
     "sharp": "^0.35.6",
+    "temp": "file:vendor/temp",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2",
@@ -132,6 +135,13 @@
   },
   "overrides": {
     "tar": "8.0.2",
-    "semver@^7": "7.8.6"
+    "semver@^7": "7.8.6",
+    "@electron/asar": "4.3.4",
+    "minimatch@^9.0.3": "11.0.20",
+    "minimatch@^10.2.5": "11.0.20",
+    "temp": "$temp"
+  },
+  "engines": {
+    "node": ">=24 <25"
   }
 }

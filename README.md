@@ -4,6 +4,8 @@
   <img src="./branding/master/songseal-mark.svg" width="120" height="120" alt="Songseal logo — vinyl record with seal mark and SS label" />
 </p>
 
+**Prerelease:** v4 is under release qualification. Signed public distribution and the native-device matrix are not yet approved. See [the master roadmap](docs/ROADMAP.md), [platform status](docs/PLATFORM_SUPPORT.md), and [offline qualification](docs/OFFLINE_QUALIFICATION.md).
+
 Songseal is a fully local web app for hiding authenticated, encrypted messages inside music files.
 
 Everything runs in the browser. Audio, messages, and passwords never leave the device.
@@ -57,7 +59,7 @@ npm run build
 
 ## Desktop app (Electron)
 
-Songseal ships as a **double-clickable, strictly offline** desktop app for **macOS, Windows, and Linux**. The Electron shell uses `contextIsolation`, `sandbox`, and no `nodeIntegration`, blocks external network traffic, and exposes a small preload bridge so **Encrypt & Save** opens the native save dialog.
+Songseal ships as a **double-clickable, designed for offline use** desktop app for **macOS, Windows, and Linux**. The Electron shell uses `contextIsolation`, `sandbox`, and no `nodeIntegration`, blocks external network traffic, and exposes a small preload bridge so **Encrypt & Save** opens the native save dialog.
 
 ### Run the desktop app in development
 
@@ -106,7 +108,7 @@ On native iOS and Android, **Encrypt & Save** writes the lossless WAV to app cac
 ```bash
 npm install
 npm run icons          # desktop + mobile launcher icons from public/favicon.svg
-npm run mobile:sync    # npm run build && npx cap sync
+npm run mobile:sync    # Android on Windows/Linux; Android + iOS on macOS
 npm run mobile:ios     # open Xcode (macOS)
 npm run mobile:android # open Android Studio
 ```
