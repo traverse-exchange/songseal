@@ -22,8 +22,10 @@ cleanup() {
   exit "$status"
 }
 # Type=notify waits until all BPF probes are attached. BEGIN alone is too early.
+# KillMode=mixed interrupts only bpftrace, so the helper that serves its bundled
+# files stays alive until the final events are written.
 if ! sudo systemd-run --quiet --unit="$unit" --service-type=notify \
-  --property=TimeoutStartSec=20 --property=TimeoutStopSec=10 --property=KillSignal=SIGINT \
+  --property=TimeoutStartSec=20 --property=TimeoutStopSec=10 --property=KillSignal=SIGINT --property=KillMode=mixed \
   --property="StandardOutput=append:$evidence/uring.jsonl" \
   --property="StandardError=append:$evidence/uring.stderr" \
   --setenv=BPFTRACE_PERF_RB_PAGES=256 \

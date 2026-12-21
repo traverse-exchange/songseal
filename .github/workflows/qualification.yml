@@ -125,7 +125,8 @@ jobs:
           test "$(stat -c '%u:%a' release/linux-unpacked/chrome-sandbox)" = '0:4755'
           mkdir -p qa-evidence network-evidence
           strace --version > qa-evidence/strace-version.txt
-          "$SONGSEAL_BPFTRACE" --version > qa-evidence/bpftrace-version.txt
+          # The release bundle mounts itself, which this runner only allows for root.
+          sudo "$SONGSEAL_BPFTRACE" --version > qa-evidence/bpftrace-version.txt
           gcc -O2 -Wall -Wextra -Werror scripts/uring-positive-control.c -luring -o "$RUNNER_TEMP/songseal-uring-control"
       - name: Kernel trace positive control
         run: |
