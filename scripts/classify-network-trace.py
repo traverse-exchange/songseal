@@ -15,6 +15,9 @@ OUTBOUND = {"connect", "sendto", "sendmsg", "sendmmsg", "write", "writev",
 READ_ONLY = {"recvfrom", "recvmsg", "recvmmsg", "getsockname", "getpeername",
              "getsockopt", "shutdown", "listen"}
 CALL = re.compile(r"^(?:\d+\.\d+\s+)?(\w+)\((.*)\)\s+=\s+(.*)$")
+# SIGKILL can arrive while a call is stopped at entry. The kernel then skips the
+# call, and strace, unable to read its registers, prints no usable name.
+KILLED_AT_ENTRY = re.compile(r"^(?:\?+|syscall_0xf{12}[0-9a-f]{4})\(.*(?:<unfinished \.\.\.>|\)\s+=\s+\?)$")
 SOCKET_KIND = re.compile(r"^(?:TCP|UDP|RAW|UNIX|NETLINK|socket|SCTP|DCCP|PACKET)", re.I)
 
 def ip_category(address):
@@ -121,10 +124,21 @@ def classify_directory(directory):
     for path in files:
         pending = None
         terminal = False
+        nameless = None
         for number, original in enumerate(path.read_text(encoding="utf-8", errors="strict").splitlines(), 1):
             line = re.sub(r"^\d+\.\d+\s+", "", original)
             if re.search(r"strace:|detached|ptrace\(.*(?:failed|denied)", line, re.I):
                 errors.append(f"{path.name}:{number}: incomplete instrumentation")
+            if nameless is not None:
+                if line == "+++ killed by SIGKILL +++":
+                    rows.append({"trace": path.name, "line": nameless, "syscall": "unknown",
+                                 "category": "killed-before-call"})
+                else:
+                    errors.append(f"{path.name}:{nameless}: unnamed call without a forced kill")
+                nameless = None
+            if pending is None and KILLED_AT_ENTRY.match(line):
+                nameless = number
+                continue
             if "<unfinished ...>" in line:
                 if pending is not None:
                     errors.append(f"{path.name}:{number}: overlapping unfinished calls")
@@ -144,7 +158,7 @@ def classify_directory(directory):
                     started = CALL.match(pending) or CALL.match(pending.rstrip() + ") = ?")
                     name = started[1] if started else "unparsed"
                     if not started or name.startswith("io_uring"):
-                        errors.append(f"{path.name}:{number}: {name} interrupted by termination")
+                        errors.append(f"{path.name}:{number}: {name} interrupted by termination: {pending[:40]!r}")
                     else:
                         category = classify_call(name, started[2], "?")
                         if category:
@@ -171,6 +185,8 @@ def classify_directory(directory):
             category = classify_call(name, args, result)
             if category:
                 rows.append({"trace": path.name, "line": number, "syscall": name, "category": category})
+        if nameless is not None:
+            errors.append(f"{path.name}:{nameless}: unnamed call without a forced kill")
         if pending is not None:
             errors.append(f"{path.name}: unfinished syscall at EOF: {pending.split('(', 1)[0]}")
         if not terminal:

@@ -121,6 +121,17 @@ class NetworkTraceTests(unittest.TestCase):
                      'io_uring_enter(4, 1, 1, 0, NULL, 0 <unfinished ...>) = ?'):
             self.assertFalse(self.interrupted(call)["passed"], call)
 
+    def test_unnamed_call_passes_only_when_killed_before_it_ran(self):
+        for call in ('???( <unfinished ...>', '???()                 = ?',
+                     'syscall_0xfffffffffffffff5(0x1, 0x9, 0, 0, 0, 0x7 <unfinished ...>'):
+            report = self.interrupted(call)
+            self.assertTrue(report["passed"], report)
+            self.assertEqual(report["counts"]["killed-before-call"], 1)
+            for ending in ("", "+++ exited with 0 +++", "+++ killed by SIGTERM +++",
+                           'close(3</tmp/synthetic>) = 0\n+++ killed by SIGKILL +++'):
+                self.assertFalse(self.interrupted(call, ending)["passed"], (call, ending))
+        self.assertFalse(self.interrupted('syscall_0x1f5(0x1 <unfinished ...>')["passed"])
+
     def test_unfinished_call_without_termination_does_not_pass(self):
         report = self.interrupted('recvmsg(3<UNIX-STREAM:[1->2]>,  <unfinished ...>', "")
         self.assertFalse(report["passed"])
