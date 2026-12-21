@@ -98,6 +98,33 @@ class NetworkTraceTests(unittest.TestCase):
         self.assertFalse(result["passed"])
         self.assertIn("Unqualified async opcode: 16", result["errors"])
 
+    def test_async_epoll_registration_is_accounted_without_file_identity(self):
+        def epoll(rows):
+            rows[4].update(opcode=29)
+            rows.pop(5)
+        self.assertTrue(self.async_report(epoll)["passed"])
+
+    def test_async_messages_connections_and_new_opcodes_are_rejected(self):
+        for opcode in (6, 9, 10, 13, 26, 27, 30, 45, 47, 255):
+            self.assertFalse(self.async_report(lambda rows: rows[4].update(opcode=opcode))["passed"], opcode)
+
+    def interrupted(self, call, ending="+++ killed by SIGKILL +++"):
+        return self.report('1.0 execve(""..., 0x1, 0x2) = 0\n1.1 socketpair(AF_UNIX, SOCK_STREAM, 0, [3,4]) = 0\n1.2 ' + call + "\n" + ending + "\n")
+
+    def test_calls_interrupted_by_termination_are_judged_on_entry(self):
+        for call in ('recvmsg(3<UNIX-STREAM:[1->2]>,  <unfinished ...>) = ?',
+                     'sendto(3<UNIX-STREAM:[1->2]>, ""..., 4, 0, NULL, 0 <unfinished ...>',
+                     'close(5</tmp/synthetic> <unfinished ...>) = ?'):
+            self.assertTrue(self.interrupted(call)["passed"], call)
+        for call in ('connect(3<TCP:[9]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("192.0.2.1")}, 16 <unfinished ...>) = ?',
+                     'sendmsg(3,  <unfinished ...>) = ?',
+                     'io_uring_enter(4, 1, 1, 0, NULL, 0 <unfinished ...>) = ?'):
+            self.assertFalse(self.interrupted(call)["passed"], call)
+
+    def test_unfinished_call_without_termination_does_not_pass(self):
+        report = self.interrupted('recvmsg(3<UNIX-STREAM:[1->2]>,  <unfinished ...>', "")
+        self.assertFalse(report["passed"])
+
     def test_async_socket_descriptor_is_not_misclassified_as_file(self):
         self.assertFalse(self.async_report(lambda rows: rows[5].update(mode=0o140600))["passed"])
 

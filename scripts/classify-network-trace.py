@@ -138,7 +138,18 @@ def classify_directory(directory):
                 line = pending + resumed[2]
                 pending = None
             if line.startswith("+++ exited with ") or line.startswith("+++ killed by "):
-                if pending and pending.startswith(("wait4(", "waitid(")):
+                if pending is not None:
+                    # Termination interrupted this call. strace decoded its
+                    # descriptor and address on entry, so judge it on those.
+                    started = CALL.match(pending) or CALL.match(pending.rstrip() + ") = ?")
+                    name = started[1] if started else "unparsed"
+                    if not started or name.startswith("io_uring"):
+                        errors.append(f"{path.name}:{number}: {name} interrupted by termination")
+                    else:
+                        category = classify_call(name, started[2], "?")
+                        if category:
+                            rows.append({"trace": path.name, "line": number, "syscall": name,
+                                         "category": category, "interrupted": True})
                     pending = None
                 terminal = True
                 continue
@@ -161,7 +172,7 @@ def classify_directory(directory):
             if category:
                 rows.append({"trace": path.name, "line": number, "syscall": name, "category": category})
         if pending is not None:
-            errors.append(f"{path.name}: unfinished syscall at EOF")
+            errors.append(f"{path.name}: unfinished syscall at EOF: {pending.split('(', 1)[0]}")
         if not terminal:
             errors.append(f"{path.name}: no process termination record")
     if not saw_exec:
@@ -231,6 +242,9 @@ def validate_uring_evidence(directory, setups, submitted_count, enters):
     # identify regular files; a socket write cannot qualify as a filesystem call.
     read_write = {1, 2, 4, 5, 22, 23}
     path_operations = {0, 3, 17, 18, 19, 21, 24, 25, 28, 35, 36, 37, 38, 39}
+    # EPOLL_CTL (29) only changes which descriptors a process waits on. It carries
+    # no payload or address; traffic on those descriptors is classified separately.
+    readiness_operations = {29}
     seen = set()
     operations = Counter()
     for request in submissions:
@@ -244,7 +258,7 @@ def validate_uring_evidence(directory, setups, submitted_count, enters):
             modes = files.get(key, [])
             if not modes or any(mode != 0o100000 for mode in modes):
                 errors.append("Async read/write lacks verified regular-file identity")
-        elif opcode not in path_operations:
+        elif opcode not in path_operations | readiness_operations:
             errors.append("Unqualified async opcode: " + str(opcode))
     known_events = {"observer-start", "observer-complete", "exec", "ring", "enter", "submit", "file"}
     if any(x.get("event") not in known_events for x in records):

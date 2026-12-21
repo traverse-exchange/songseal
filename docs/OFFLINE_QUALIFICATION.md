@@ -12,7 +12,7 @@ These boundaries do not establish process-wide isolation by themselves. Native f
 
 Use the committed dependency tree, build a packaged application, and run scripts/runtime-smoke.mjs through scripts/trace-electron.sh. The collector traces exec and all descendants, including networking, descriptor duplication/closure, writes, and process lifecycle. strace -yy obtains live socket descriptor metadata, so connected Unix IPC is distinguished from internet sockets without inferring a destination from an inode or descriptor count. Raw traces and classification reports are retained.
 
-Run the synthetic positive control through the same collector before the application. Unknown destinations, unsupported asynchronous I/O, incomplete traces, and non-loopback destinations fail the gate, including failed external connection attempts. The Chromium sandbox must stay enabled. If the tracer cannot observe the sandboxed application, qualification fails; do not add --no-sandbox.
+Run the synthetic positive control through the same collector before the application. Unknown destinations, unsupported asynchronous I/O, incomplete traces, and non-loopback destinations fail the gate, including failed external connection attempts. A call cut short when its process exits is judged by the descriptor and address recorded on entry. The Chromium sandbox must stay enabled. If the tracer cannot observe the sandboxed application, qualification fails; do not add --no-sandbox.
 
 The classifier is exercised with synthetic connected sockets, DNS/UDP attempts, IPv6, unknown descriptors, and incomplete traces. Its result remains bounded by the runtime and instrumentation. Local IPC can ask an OS service to act; process tracing alone does not establish the behavior of every external service. Preserve the earlier unresolved Linux audit captures as superseded evidence.
 
@@ -24,7 +24,7 @@ Physical-device operation, signed installation, cross-device exchange, long idle
 
 ## Asynchronous I/O coverage
 
-The Linux collector also observes io_uring creation, submission and read/write handlers in the kernel. Ring references and accepted submission counts must match the syscall evidence. Read/write requests require actual regular-file identity at the kernel handler; socket operations and unknown opcodes remain rejected. The kernel observer must report no losses or read errors. SQPOLL and registered-ring modes remain unqualified.
+The Linux collector also observes io_uring creation, submission and read/write handlers in the kernel. Ring references and accepted submission counts must match the syscall evidence. Read/write requests require actual regular-file identity at the kernel handler; socket operations and unknown opcodes remain rejected. Event-readiness registration (`EPOLL_CTL`, used by the bundled Node runtime) is accepted because it carries no data or address. The kernel observer must report no losses or read errors. SQPOLL and registered-ring modes remain unqualified.
 
 A systemd notify handshake confirms attachment before app exec; bpftrace BEGIN runs before all probes are attached and is insufficient as a readiness signal. Synthetic file I/O must pass and an asynchronous loopback socket control must fail classification. Missing companion evidence never converts an unknown asynchronous call into a pass.
 
