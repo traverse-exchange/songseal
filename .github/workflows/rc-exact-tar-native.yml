@@ -79,7 +79,7 @@ jobs:
       - name: Record emulator host resources
         run: |
           mkdir -p android-runtime
-          { free -h; df -h; nproc; cat /sys/fs/cgroup/memory.events; cat /sys/fs/cgroup/memory.max; } > android-runtime/host-before.txt
+          { free -h; df -h; nproc; cat /proc/self/cgroup; mount | grep cgroup; for f in /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.failcnt /sys/fs/cgroup/memory/memory.limit_in_bytes; do if [ -r "$f" ]; then echo "$f"; cat "$f"; else echo "Unavailable: $f"; fi; done; } > android-runtime/host-before.txt
       - name: Emulator launch smoke
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -105,7 +105,7 @@ jobs:
         if: always()
         run: |
           mkdir -p android-runtime
-          { free -h; cat /sys/fs/cgroup/memory.events; cat /sys/fs/cgroup/memory.max; } > android-runtime/host-after.txt
+          { free -h; cat /proc/self/cgroup; mount | grep cgroup; for f in /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.failcnt /sys/fs/cgroup/memory/memory.limit_in_bytes; do if [ -r "$f" ]; then echo "$f"; cat "$f"; else echo "Unavailable: $f"; fi; done; } > android-runtime/host-after.txt
           sudo journalctl -k --no-pager > android-runtime/kernel.log || true
           timeout 15 adb logcat -d -t 1000 > android-runtime/logcat.txt 2>&1 || true
       - uses: actions/upload-artifact@v4
