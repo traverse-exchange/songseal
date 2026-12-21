@@ -269,6 +269,19 @@ jobs:
         run: |
           set -o pipefail
           python3 scripts/classify-network-audit.py network-audit-smoke.json | tee classified-smoke.json
+      - name: Summarize unresolved socket evidence
+        if: always()
+        run: |
+          python3 - <<'PY' > socket-summary-smoke.json
+          import collections, json, re
+          from pathlib import Path
+          rows=json.loads(Path('classified-smoke.json').read_text())
+          counts=collections.Counter()
+          for row in rows:
+              fields=dict(re.findall(r'\b(pid|syscall|a0|success|exit)=([^\s]+)',row['syscall']))
+              counts[(row['category'],fields.get('pid'),fields.get('syscall'),fields.get('a0'),fields.get('success'))]+=1
+          print(json.dumps([dict(category=k[0],pid=k[1],syscall=k[2],fd_hex=k[3],success=k[4],count=v) for k,v in counts.items()],indent=2))
+          PY
       - name: Packaged Electron disconnected network namespace
         if: always()
         run: |
