@@ -28,6 +28,8 @@ The Linux collector also observes io_uring creation, submission and read/write h
 
 A systemd notify handshake confirms attachment before app exec; bpftrace BEGIN runs before all probes are attached and is insufficient as a readiness signal. Synthetic file I/O must pass and an asynchronous loopback socket control must fail classification. Missing companion evidence never converts an unknown asynchronous call into a pass.
 
+The observer needs bpftrace 0.24 or newer. The Ubuntu 24.04 package (0.20) refuses to start it, so CI downloads a pinned release, verifies its SHA-256, and passes it to the collector as `SONGSEAL_BPFTRACE`. If the observer cannot start, the collector prints its error and stops before running the application.
+
 Implementation references: [Linux trace events](https://github.com/torvalds/linux/blob/master/include/trace/events/io_uring.h), [operation dispatch](https://github.com/torvalds/linux/blob/master/io_uring/opdef.c), and [bpftrace lifecycle/systemd behavior](https://bpftrace.org/docs/release_024/language). The collector must be requalified when its kernel/tool dependencies change.
 
 Build metadata records the checkout observed when the report is written. A local report alone does not prove that an existing artifact was rebuilt from that checkout. Use a clean exact-revision CI build and its logs, hashes and provenance for release evidence.

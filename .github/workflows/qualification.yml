@@ -103,7 +103,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx --no-install playwright install --with-deps chromium
-      - run: sudo apt-get update && sudo apt-get install -y strace xvfb bpftrace liburing-dev
+      - run: sudo apt-get update && sudo apt-get install -y strace xvfb liburing-dev
+      - name: Install the pinned kernel observer
+        env:
+          BPFTRACE_VERSION: v0.24.1
+          BPFTRACE_SHA256: c242dfb04880a5380d210908b46e1fac2ce8cd711ad327f70b26c589f5810da8
+        run: |
+          binary="$RUNNER_TEMP/songseal-bpftrace"
+          curl --fail --silent --show-error --location --retry 3 -o "$binary" \
+            "https://github.com/bpftrace/bpftrace/releases/download/$BPFTRACE_VERSION/bpftrace"
+          echo "$BPFTRACE_SHA256  $binary" | sha256sum --check --strict
+          chmod 0755 "$binary"
+          echo "SONGSEAL_BPFTRACE=$binary" >> "$GITHUB_ENV"
       - run: npm run desktop:build
       - run: npx --no-install electron-builder --linux --dir --publish never
       - name: Preserve Chromium sandbox and prepare trace entry points
@@ -114,12 +125,13 @@ jobs:
           test "$(stat -c '%u:%a' release/linux-unpacked/chrome-sandbox)" = '0:4755'
           mkdir -p qa-evidence network-evidence
           strace --version > qa-evidence/strace-version.txt
-          bpftrace --version > qa-evidence/bpftrace-version.txt
+          "$SONGSEAL_BPFTRACE" --version > qa-evidence/bpftrace-version.txt
           gcc -O2 -Wall -Wextra -Werror scripts/uring-positive-control.c -luring -o "$RUNNER_TEMP/songseal-uring-control"
       - name: Kernel trace positive control
         run: |
+          set -o pipefail
           SONGSEAL_TRACE_DIR="$PWD/network-evidence/positive-control" scripts/collect-network-trace.sh python3 scripts/network-positive-control.py
-          python3 scripts/classify-network-trace.py network-evidence/positive-control > qa-evidence/positive-control.json
+          python3 scripts/classify-network-trace.py network-evidence/positive-control | tee qa-evidence/positive-control.json
           python3 -c 'import json; r=json.load(open("qa-evidence/positive-control.json")); assert r["counts"].get("loopback",0)>0 and r["counts"].get("unix-ipc",0)>0'
       - name: Async file positive control and socket negative control
         run: |
@@ -131,6 +143,7 @@ jobs:
             echo "Negative control unexpectedly passed" >&2
             exit 1
           fi
+          cat qa-evidence/async-socket-control.json
           python3 -c 'import json; r=json.load(open("qa-evidence/async-socket-control.json")); assert any("Unqualified async opcode: 16" in x for x in r["errors"])'
       - name: Connected packaged runtime from exec through shutdown
         env:

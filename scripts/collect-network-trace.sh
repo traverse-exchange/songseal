@@ -9,6 +9,10 @@ shift
 test -x "$executable"
 script_dir=$(cd "$(dirname "$0")" && pwd)
 unit="songseal-uring-$$"
+# The Ubuntu 24.04 package (0.20) cannot run this observer. Name the reviewed
+# binary explicitly so an older system copy is never picked up silently.
+bpftrace=$(readlink -f "$(command -v -- "${SONGSEAL_BPFTRACE:-bpftrace}")")
+test -x "$bpftrace"
 cleanup() {
   status=$?
   trap - EXIT INT TERM
@@ -18,12 +22,16 @@ cleanup() {
   exit "$status"
 }
 # Type=notify waits until all BPF probes are attached. BEGIN alone is too early.
-sudo systemd-run --quiet --unit="$unit" --service-type=notify \
+if ! sudo systemd-run --quiet --unit="$unit" --service-type=notify \
   --property=TimeoutStartSec=20 --property=TimeoutStopSec=10 --property=KillSignal=SIGINT \
   --property="StandardOutput=append:$evidence/uring.jsonl" \
   --property="StandardError=append:$evidence/uring.stderr" \
-  --setenv=BPFTRACE_STRLEN=512 --setenv=BPFTRACE_PERF_RB_PAGES=256 \
-  /usr/bin/bpftrace -q -k "$script_dir/observe-uring.bt" "$executable"
+  --setenv=BPFTRACE_PERF_RB_PAGES=256 \
+  "$bpftrace" -q -k "$script_dir/observe-uring.bt" "$executable"; then
+  echo "Kernel observer failed to start:" >&2
+  cat "$evidence/uring.stderr" >&2 || true
+  exit 1
+fi
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM

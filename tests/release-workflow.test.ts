@@ -47,4 +47,17 @@ describe("release and qualification workflow boundaries", () => {
     expect(text).toContain("classify-network-trace.py");
     expect(text).not.toMatch(/npm pkg set|package-lock=false|exact-candidate|run-id:|--no-sandbox/);
   });
+  it("runs the kernel observer from a checksum-verified binary", () => {
+    const text = readFileSync(".github/workflows/qualification.yml", "utf8");
+    const collector = readFileSync("scripts/collect-network-trace.sh", "utf8");
+    expect(text).toMatch(/BPFTRACE_SHA256: [a-f0-9]{64}\n/);
+    expect(text).toContain("sha256sum --check --strict");
+    expect(text).not.toMatch(/apt-get install[^\n]*\bbpftrace\b/);
+    expect(collector).toContain("SONGSEAL_BPFTRACE");
+    expect(collector).not.toContain("BPFTRACE_STRLEN");
+  });
+  it("waits for the KVM device rule before checking emulator access", () => {
+    const text = readFileSync(".github/workflows/build-mobile.yml", "utf8");
+    expect(text).toMatch(/udevadm trigger --name-match=kvm --settle\n\s+test -r \/dev\/kvm/);
+  });
 });
