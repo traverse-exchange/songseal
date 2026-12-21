@@ -1,0 +1,61 @@
+// Requires bpftrace 0.24 or newer (has_key, systemd readiness, long strings).
+BEGIN { printf("{\"event\":\"observer-start\"}\n"); }
+tracepoint:sched:sched_process_exec {
+  if (str(args->filename) == str($1) || has_key(@watched, pid)) {
+    @watched[pid] = 1;
+    printf("{\"event\":\"exec\",\"pid\":%d,\"tid\":%d}\n", pid, tid);
+  }
+}
+tracepoint:sched:sched_process_fork /has_key(@watched, pid)/ {
+  @watched[(uint64)args->child_pid] = 1;
+}
+tracepoint:io_uring:io_uring_create {
+  if (has_key(@watched, pid)) {
+    @rings[(uint64)args->ctx] = 1;
+    printf("{\"event\":\"ring\",\"tid\":%d,\"fd\":%d,\"ctx\":\"%llx\",\"flags\":%u}\n",
+           tid, args->fd, (uint64)args->ctx, args->flags);
+  } else if (has_key(@rings, (uint64)args->ctx)) {
+    delete(@rings, (uint64)args->ctx);
+  }
+}
+tracepoint:syscalls:sys_enter_io_uring_enter /has_key(@watched, pid)/ {
+  $table = ((struct task_struct *)curtask)->files->fdt;
+  $context = (uint64)0;
+  // Initialize before assigning: bpftrace otherwise warns that the user and
+  // kernel address spaces differ, and any observer warning fails the gate.
+  $fd = (uint64)0;
+  $limit = (uint64)0;
+  $fd = (uint64)args->fd;
+  $limit = (uint64)$table->max_fds;
+  if (!(args->flags & 16) && $fd < $limit) {
+    $file = $table->fd[$fd];
+    if ($file != 0 && (uint64)$file->f_op == kaddr("io_uring_fops")) {
+      $context = (uint64)$file->private_data;
+    }
+  }
+  printf("{\"event\":\"enter\",\"tid\":%d,\"fd\":%u,\"requested\":%u,\"ctx\":\"%llx\",\"known\":%d}\n",
+         tid, args->fd, args->to_submit, $context, has_key(@rings, $context));
+}
+
+tracepoint:io_uring:io_uring_submit_req /has_key(@rings, (uint64)args->ctx)/ {
+  @generation[(uint64)args->req] = nsecs;
+  printf("{\"event\":\"submit\",\"ctx\":\"%llx\",\"request\":\"%llx\",\"generation\":%llu,\"opcode\":%u}\n",
+         (uint64)args->ctx, (uint64)args->req, @generation[(uint64)args->req], args->opcode);
+}
+kprobe:io_read,kprobe:io_write {
+  $request = (struct io_kiocb *)arg0;
+  if (has_key(@rings, (uint64)$request->ctx)) {
+    $mode = (uint64)0;
+    if ($request->file != 0 && $request->file->f_inode != 0) {
+      $mode = $request->file->f_inode->i_mode;
+    }
+    printf("{\"event\":\"file\",\"request\":\"%llx\",\"generation\":%llu,\"mode\":%u}\n",
+           (uint64)arg0, @generation[(uint64)arg0], $mode);
+  }
+}
+END {
+  printf("{\"event\":\"observer-complete\"}\n");
+  clear(@watched);
+  clear(@rings);
+  clear(@generation);
+}

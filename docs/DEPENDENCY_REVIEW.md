@@ -1,0 +1,17 @@
+# Release dependency review
+
+The application and build tools use the committed package.json and package-lock.json. CI must use npm ci without replacing either file from an artifact or resolving a new version during qualification.
+
+## Desktop packaging remediation
+
+The prior consolidated candidate removed high-severity findings with tar 8.0.2 and semver 7.8.6. Its full audit still reported 11 moderate findings through electron-builder's legacy glob/minimatch tree.
+
+This candidate updates @electron/asar to 4.3.4 and the minimatch 9/10 consumers to 11.0.20. The reviewed consumers use the named minimatch API. asar 4 is an ES module; Node 24 and the builder's dynamic-import path are required. All platform installers must be built and exercised before acceptance.
+
+The remaining temp -> rimraf 2 -> glob 7 path is replaced with a committed, MIT-licensed temp compatibility fork under vendor/temp. Its only source change replaces legacy recursive cleanup with Node fs.rm/fs.rmSync, preserving callback and synchronous entry points. There is no installation-time source patch.
+
+## Acceptance evidence
+
+Run a clean npm ci, npm audit --json, npm audit --omit=dev --json, the complete test suite, npm run desktop:build, npm run mobile:sync, and all supported desktop packaging targets. Retain the reports with the exact candidate commit and lockfile hash. A clean advisory report covers the registry's current database; it does not establish absence of unknown vulnerabilities.
+
+Packaging API regression tests exercise asar archive creation/extraction and synchronous/asynchronous temp cleanup with synthetic data. Cross-platform packaging and native runtime results remain separate release gates.

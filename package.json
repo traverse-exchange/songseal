@@ -6,6 +6,7 @@
   "description": "Hide encrypted messages inside music files. 100% local audio steganography.",
   "main": "dist-electron/main.js",
   "author": "traverse-exchange",
+  "homepage": "https://github.com/traverse-exchange/songseal",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 43123",
     "build": "tsc --noEmit && vite build",
@@ -20,13 +21,13 @@
     "desktop:dist:mac": "npm run desktop:build && electron-builder --mac dmg zip --arm64 --x64",
     "desktop:dist:win": "npm run desktop:build && electron-builder --win nsis portable",
     "desktop:dist:linux": "npm run desktop:build && electron-builder --linux AppImage deb",
-    "mobile:sync": "npm run build && npx cap sync",
+    "mobile:sync": "npm run build && node scripts/sync-mobile.mjs",
     "mobile:ios": "npm run mobile:sync && npx cap open ios",
     "mobile:android": "npm run mobile:sync && npx cap open android"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
-    "@capacitor/cli": "^8.7.1",
+    "@capacitor/cli": "9.2.0",
     "@capacitor/core": "^9.2.0",
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/ios": "^9.2.0",
@@ -36,6 +37,7 @@
     "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
+    "@cyclonedx/cyclonedx-npm": "7.0.1",
     "@types/node": "^22.10.5",
     "@types/qrcode-generator": "^0.0.16",
     "concurrently": "^9.1.2",
@@ -44,7 +46,9 @@
     "esbuild": "^0.28.0",
     "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
+    "playwright": "1.58.2",
     "sharp": "^0.35.6",
+    "temp": "file:vendor/temp",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2",
@@ -69,7 +73,9 @@
       {
         "from": "build/tray",
         "to": "tray",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "mac": {
@@ -126,5 +132,16 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     }
+  },
+  "overrides": {
+    "tar": "8.0.2",
+    "semver@^7": "7.8.6",
+    "@electron/asar": "4.3.4",
+    "minimatch@^9.0.3": "11.0.20",
+    "minimatch@^10.2.5": "11.0.20",
+    "temp": "$temp"
+  },
+  "engines": {
+    "node": ">=24 <25"
   }
 }

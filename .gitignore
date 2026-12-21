@@ -18,3 +18,8 @@ ios/DerivedData/
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
 *.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Local qualification evidence (CI archives exact-commit records)
+qa-evidence/
+network-evidence/
+__pycache__/
