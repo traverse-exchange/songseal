@@ -27,6 +27,8 @@ try {
   }
   const page = desktop ? await app.firstWindow() : await context.newPage();
   if (desktop) {
+    // The window can be reported before it starts loading, when its URL is still empty.
+    await page.waitForURL(/^file:/, {timeout:60000});
     assert.equal(await app.evaluate(({app}) => app.isPackaged), true);
     assert.equal(new URL(page.url()).protocol, 'file:');
   }
