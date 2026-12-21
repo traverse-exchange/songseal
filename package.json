@@ -6,6 +6,7 @@
   "description": "Hide encrypted messages inside music files. 100% local audio steganography.",
   "main": "dist-electron/main.js",
   "author": "traverse-exchange",
+  "homepage": "https://github.com/traverse-exchange/songseal",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 43123",
     "build": "tsc --noEmit && vite build",
@@ -20,13 +21,13 @@
     "desktop:dist:mac": "npm run desktop:build && electron-builder --mac dmg zip --arm64 --x64",
     "desktop:dist:win": "npm run desktop:build && electron-builder --win nsis portable",
     "desktop:dist:linux": "npm run desktop:build && electron-builder --linux AppImage deb",
-    "mobile:sync": "npm run build && npx cap sync",
+    "mobile:sync": "npm run build && npx cap sync && node scripts/normalize-capacitor-native.mjs",
     "mobile:ios": "npm run mobile:sync && npx cap open ios",
     "mobile:android": "npm run mobile:sync && npx cap open android"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
-    "@capacitor/cli": "^8.7.1",
+    "@capacitor/cli": "9.2.0",
     "@capacitor/core": "^9.2.0",
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/ios": "^9.2.0",
@@ -69,7 +70,9 @@
       {
         "from": "build/tray",
         "to": "tray",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "mac": {
@@ -126,5 +129,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     }
+  },
+  "overrides": {
+    "tar": "8.0.2",
+    "semver@^7": "7.8.6"
   }
 }

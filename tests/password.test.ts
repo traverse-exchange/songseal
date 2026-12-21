@@ -60,12 +60,12 @@ describe("password generator", () => {
   it("builds Diceware-style passphrases from the local word list", () => {
     const options = {
       words: 6,
-      separator: "-",
+      separator: " ",
       capitalize: false,
       includeNumber: false,
     };
     const passphrase = generatePassphrase(options);
-    const words = passphrase.split("-");
+    const words = passphrase.split(" ");
     expect(words).toHaveLength(6);
     expect(words.every((word) => WORDLIST.includes(word))).toBe(true);
     expect(passphraseEntropyBits(options)).toBeCloseTo(6 * Math.log2(7776), 5);

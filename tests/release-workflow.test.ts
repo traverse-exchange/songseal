@@ -38,6 +38,22 @@ describe("release-desktop workflow", () => {
     expect(workflow.permissions?.attestations).toBe("write");
   });
 
+  it("keeps non-tag qualification runs from publishing", () => {
+    const workflow = doc.toJS() as {
+      jobs: Record<string, { if?: string; steps?: { uses?: string; run?: string }[] }>;
+    };
+    const packaging = workflow.jobs.build.steps?.find((step) =>
+      step.run?.includes("matrix.npm_script"),
+    );
+    expect(packaging?.run).toMatch(/--publish never\s*$/);
+    expect(workflow.jobs.release.if).toBe("startsWith(github.ref, 'refs/tags/v')");
+    const publishAction = "softprops/action-gh-release";
+    const postingJobs = Object.entries(workflow.jobs)
+      .filter(([, job]) => job.steps?.some((step) => step.uses?.startsWith(publishAction)))
+      .map(([job]) => job);
+    expect(postingJobs).toEqual(["release"]);
+  });
+
   it("declares expected top-level workflow keys", () => {
     const workflow = doc.toJS() as { on?: unknown; jobs?: unknown };
     expect(workflow.on).toBeDefined();
