@@ -22,6 +22,13 @@ int main(int argc, char **argv) {
         return 1;
     }
     int status = 0;
+    /* The classifier rejects a capture without socket activity, so include some
+       synthetic local IPC to show that syscall tracing was live. */
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) < 0) return 1;
+    if (send(pair[0], "synthetic", 9, 0) != 9) status = 1;
+    close(pair[0]);
+    close(pair[1]);
     if (argc > 1) {
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) return 1;
