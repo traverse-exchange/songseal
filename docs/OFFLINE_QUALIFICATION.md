@@ -21,3 +21,13 @@ The classifier is exercised with synthetic connected sockets, DNS/UDP attempts, 
 Record the commit, lockfile SHA-256, packaged executable SHA-256, tool versions, positive control, connected and disconnected runs, raw trace files, classifier output, and native UI results. Confirm first launch, typing, encrypt/save/recover, vault operations, lock/background/restore, idle, and shutdown. Run separate Windows, macOS, Android, iOS, and supported-browser observations with appropriate platform tools.
 
 Physical-device operation, signed installation, cross-device exchange, long idle periods, storage/memory pressure, and OS network capture remain in the release matrix until observed. Simulator launch, unit tests, and screenshots are not substitutes.
+
+## Asynchronous I/O coverage
+
+The Linux collector also observes io_uring creation, submission and read/write handlers in the kernel. Ring references and accepted submission counts must match the syscall evidence. Read/write requests require actual regular-file identity at the kernel handler; socket operations and unknown opcodes remain rejected. The kernel observer must report no losses or read errors. SQPOLL and registered-ring modes remain unqualified.
+
+A systemd notify handshake confirms attachment before app exec; bpftrace BEGIN runs before all probes are attached and is insufficient as a readiness signal. Synthetic file I/O must pass and an asynchronous loopback socket control must fail classification. Missing companion evidence never converts an unknown asynchronous call into a pass.
+
+Implementation references: [Linux trace events](https://github.com/torvalds/linux/blob/master/include/trace/events/io_uring.h), [operation dispatch](https://github.com/torvalds/linux/blob/master/io_uring/opdef.c), and [bpftrace lifecycle/systemd behavior](https://bpftrace.org/docs/release_024/language). The collector must be requalified when its kernel/tool dependencies change.
+
+Build metadata records the checkout observed when the report is written. A local report alone does not prove that an existing artifact was rebuilt from that checkout. Use a clean exact-revision CI build and its logs, hashes and provenance for release evidence.

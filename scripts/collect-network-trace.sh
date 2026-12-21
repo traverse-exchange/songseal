@@ -1,11 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "${SONGSEAL_TRACE_DIR:?Set an evidence directory}"
+: "$SONGSEAL_TRACE_DIR"
 test "$#" -gt 0
 mkdir -p "$SONGSEAL_TRACE_DIR"
+evidence=$(readlink -f "$SONGSEAL_TRACE_DIR")
+executable=$(readlink -f "$(command -v -- "$1")")
+shift
+test -x "$executable"
+script_dir=$(cd "$(dirname "$0")" && pwd)
+unit="songseal-uring-$$"
+cleanup() {
+  status=$?
+  trap - EXIT INT TERM
+  sudo systemctl stop "$unit" || status=1
+  sudo systemctl show "$unit" --property=Result,ExecMainStatus > "$evidence/uring-service.txt" || status=1
+  if ! grep -q '"event":"observer-complete"' "$evidence/uring.jsonl"; then status=1; fi
+  exit "$status"
+}
+# Type=notify waits until all BPF probes are attached. BEGIN alone is too early.
+sudo systemd-run --quiet --unit="$unit" --service-type=notify \
+  --property=TimeoutStartSec=20 --property=TimeoutStopSec=10 --property=KillSignal=SIGINT \
+  --property="StandardOutput=append:$evidence/uring.jsonl" \
+  --property="StandardError=append:$evidence/uring.stderr" \
+  --setenv=BPFTRACE_STRLEN=512 --setenv=BPFTRACE_PERF_RB_PAGES=256 \
+  /usr/bin/bpftrace -q -k "$script_dir/observe-uring.bt" "$executable"
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+python3 -c 'import json,sys; print(json.dumps(dict(ready=True,method="systemd-notify",executable=sys.argv[1])))' "$executable" > "$evidence/uring-ready.json"
 # Root tracer + original-user tracee preserves the Chromium setuid sandbox.
-# Never pass --no-sandbox. -s 0 avoids recording message or password contents.
-exec sudo --preserve-env=DISPLAY,XAUTHORITY,HOME,DBUS_SESSION_BUS_ADDRESS \
-  strace -u "$(id -un)" -ff -ttt -yy -s 0 -o "$SONGSEAL_TRACE_DIR/trace" \
+# -s 0 suppresses message and password contents. No sandbox bypass flags.
+sudo --preserve-env=DISPLAY,XAUTHORITY,HOME,DBUS_SESSION_BUS_ADDRESS \
+  strace -u "$(id -un)" -ff -ttt -yy -s 0 -o "$evidence/trace" \
   -e trace=%network,%process,write,writev,pwrite64,pwritev,pwritev2,sendfile,splice,vmsplice,tee,dup,dup2,dup3,close,close_range,fcntl,io_uring_setup,io_uring_enter,io_uring_register \
-  "$@"
+  "$executable" "$@"

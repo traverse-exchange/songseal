@@ -61,5 +61,57 @@ class NetworkTraceTests(unittest.TestCase):
                       '1.1 execve(""..., 0x1, 0x2) = 0\n']:
             self.assertFalse(self.report(trace)["passed"])
 
+
+    def test_empty_accept_and_terminated_nonnetwork_wait(self):
+        self.check("accept", "7<TCP:[127.0.0.1:1]>, NULL, NULL", "accept-empty", "-1 EAGAIN (Resource temporarily unavailable)")
+        report = self.report('1.0 execve(""..., 0x1, 0x2) = 0\n1.1 socketpair(AF_UNIX, SOCK_STREAM, 0, [3,4]) = 0\n1.2 wait4(123, <unfinished ...>) = ?\n1.3 +++ exited with 0 +++\n')
+        self.assertTrue(report["passed"], report)
+
+    def async_report(self, mutate=None, expected_count=1):
+        import json
+        rows = [
+            {"event":"observer-start"}, {"event":"exec","tid":123,"pid":123},
+            {"event":"ring","tid":123,"fd":22,"ctx":"abc","flags":0},
+            {"event":"enter","tid":123,"fd":22,"requested":1,"known":1,"ctx":"abc"},
+            {"event":"submit","ctx":"abc","request":"def","generation":1,"opcode":23},
+            {"event":"file","request":"def","generation":1,"mode":0o100600},
+            {"event":"observer-complete"},
+        ]
+        stderr = ""
+        if mutate:
+            mutation = mutate(rows)
+            stderr = mutation if isinstance(mutation, str) else ""
+        with tempfile.TemporaryDirectory(prefix="songseal-async-proof-") as directory:
+            root = Path(directory)
+            (root / "uring-ready.json").write_text(json.dumps({"ready":True,"method":"systemd-notify"}))
+            (root / "uring-service.txt").write_text("Result=success\nExecMainStatus=0\n")
+            (root / "uring.stderr").write_text(stderr)
+            (root / "uring.jsonl").write_text("\n".join(json.dumps(x) for x in rows))
+            return module.validate_uring_evidence(directory, [(123,22)], expected_count, [(123,22,1)])
+
+    def test_kernel_metadata_accounts_for_regular_file_async_write(self):
+        result = self.async_report()
+        self.assertTrue(result["passed"], result)
+
+    def test_async_socket_opcode_is_rejected(self):
+        result = self.async_report(lambda rows: rows[4].update(opcode=16))
+        self.assertFalse(result["passed"])
+        self.assertIn("Unqualified async opcode: 16", result["errors"])
+
+    def test_async_socket_descriptor_is_not_misclassified_as_file(self):
+        self.assertFalse(self.async_report(lambda rows: rows[5].update(mode=0o140600))["passed"])
+
+    def test_lost_events_and_incomplete_kernel_observation_fail(self):
+        self.assertFalse(self.async_report(lambda rows: "Lost 1 events")["passed"])
+        self.assertFalse(self.async_report(lambda rows: rows.pop())["passed"])
+        self.assertFalse(self.async_report(expected_count=2)["passed"])
+
+    def test_unknown_ring_reference_and_missing_file_identity_fail(self):
+        self.assertFalse(self.async_report(lambda rows: rows[3].update(known=0))["passed"])
+        def remove_file(rows):
+            rows.pop(5)
+        self.assertFalse(self.async_report(remove_file)["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,54 @@
+BEGIN { printf("{\"event\":\"observer-start\"}\n"); }
+tracepoint:sched:sched_process_exec {
+  if (str(args->filename) == str($1) || @watched[pid]) {
+    @watched[pid] = 1;
+    printf("{\"event\":\"exec\",\"pid\":%d,\"tid\":%d}\n", pid, tid);
+  }
+}
+tracepoint:sched:sched_process_fork /@watched[pid]/ {
+  @watched[args->child_pid] = 1;
+}
+tracepoint:io_uring:io_uring_create {
+  if (@watched[pid]) {
+    @rings[(uint64)args->ctx] = 1;
+    printf("{\"event\":\"ring\",\"tid\":%d,\"fd\":%d,\"ctx\":\"%llx\",\"flags\":%u}\n",
+           tid, args->fd, (uint64)args->ctx, args->flags);
+  } else {
+    delete(@rings[(uint64)args->ctx]);
+  }
+}
+tracepoint:syscalls:sys_enter_io_uring_enter /@watched[pid]/ {
+  $table = ((struct task_struct *)curtask)->files->fdt;
+  $context = (uint64)0;
+  if (!(args->flags & 16) && args->fd < $table->max_fds) {
+    $file = $table->fd[args->fd];
+    if ($file != 0 && (uint64)$file->f_op == kaddr("io_uring_fops")) {
+      $context = (uint64)$file->private_data;
+    }
+  }
+  printf("{\"event\":\"enter\",\"tid\":%d,\"fd\":%u,\"requested\":%u,\"ctx\":\"%llx\",\"known\":%d}\n",
+         tid, args->fd, args->to_submit, $context, @rings[$context]);
+}
+
+tracepoint:io_uring:io_uring_submit_req /@rings[(uint64)args->ctx]/ {
+  @generation[(uint64)args->req] = nsecs;
+  printf("{\"event\":\"submit\",\"ctx\":\"%llx\",\"request\":\"%llx\",\"generation\":%llu,\"opcode\":%u}\n",
+         (uint64)args->ctx, (uint64)args->req, @generation[(uint64)args->req], args->opcode);
+}
+kprobe:io_read,kprobe:io_write {
+  $request = (struct io_kiocb *)arg0;
+  if (@rings[(uint64)$request->ctx]) {
+    $mode = 0;
+    if ($request->file != 0 && $request->file->f_inode != 0) {
+      $mode = $request->file->f_inode->i_mode;
+    }
+    printf("{\"event\":\"file\",\"request\":\"%llx\",\"generation\":%llu,\"mode\":%u}\n",
+           (uint64)arg0, @generation[(uint64)arg0], $mode);
+  }
+}
+END {
+  printf("{\"event\":\"observer-complete\"}\n");
+  clear(@watched);
+  clear(@rings);
+  clear(@generation);
+}

@@ -69,6 +69,8 @@ def destination(args):
     return "unresolved"
 
 def classify_call(name, args, result):
+    if name == "io_uring_setup" and result.startswith("-1 "):
+        return "async-io-denied"
     if name.startswith("io_uring"):
         return "unsupported-async-io"
     if name == "socket":
@@ -93,6 +95,8 @@ def classify_call(name, args, result):
         if "unresolved" in categories:
             return "unresolved"
         return next((item for item in categories if item != "non-network-fd"), "non-network-fd")
+    if name in {"accept", "accept4"} and result.startswith("-1 EAGAIN"):
+        return "accept-empty"
     if name in {"accept", "accept4"} and re.match(r"\d+<", result):
         return destination(result)
     if name in OUTBOUND or name in {"bind", "accept", "accept4"}:
@@ -113,6 +117,7 @@ def classify_directory(directory):
     if not files:
         return {"passed": False, "errors": ["No trace files"], "events": []}
     saw_exec = False
+    uring_setups, uring_submissions, uring_enters = [], 0, []
     for path in files:
         pending = None
         terminal = False
@@ -133,6 +138,8 @@ def classify_directory(directory):
                 line = pending + resumed[2]
                 pending = None
             if line.startswith("+++ exited with ") or line.startswith("+++ killed by "):
+                if pending and pending.startswith(("wait4(", "waitid(")):
+                    pending = None
                 terminal = True
                 continue
             match = CALL.match(line)
@@ -142,6 +149,14 @@ def classify_directory(directory):
                 continue
             name, args, result = match.groups()
             saw_exec |= name in {"execve", "execveat"} and result == "0"
+            if name == "io_uring_setup" and re.match(r"\d+", result):
+                uring_setups.append((int(path.name.rsplit(".", 1)[1]), int(re.match(r"\d+", result)[0])))
+            if name == "io_uring_enter":
+                entry = re.match(r"(\d+).*?, (\d+),", args)
+                if entry:
+                    uring_enters.append((int(path.name.rsplit(".", 1)[1]), int(entry[1]), int(entry[2])))
+            if name == "io_uring_enter" and re.fullmatch(r"\d+", result):
+                uring_submissions += int(result)
             category = classify_call(name, args, result)
             if category:
                 rows.append({"trace": path.name, "line": number, "syscall": name, "category": category})
@@ -153,12 +168,90 @@ def classify_directory(directory):
         errors.append("Initial exec was not captured")
     if not any(row["category"] in {"unix-ipc", "loopback", "kernel-netlink"} for row in rows):
         errors.append("No classified socket activity; capture needs a positive control")
+    async_proof = None
+    if any(row["category"] == "unsupported-async-io" for row in rows):
+        async_proof = validate_uring_evidence(directory, uring_setups, uring_submissions, uring_enters)
+        if async_proof["passed"]:
+            for row in rows:
+                if row["category"] == "unsupported-async-io":
+                    row["category"] = "async-io-accounted"
+        else:
+            errors.extend(async_proof["errors"])
     rejected = {"unresolved", "nonloopback", "unsupported-async-io"}
     counts = {}
     for row in rows:
         counts[row["category"]] = counts.get(row["category"], 0) + 1
     return {"passed": not errors and not any(row["category"] in rejected for row in rows),
-            "trace_files": len(files), "counts": counts, "errors": errors, "events": rows}
+            "trace_files": len(files), "counts": counts, "errors": errors, "async_evidence": async_proof, "events": rows}
+
+
+def validate_uring_evidence(directory, setups, submitted_count, enters):
+    """Require independent kernel evidence for every accepted async request."""
+    from collections import Counter
+    root = Path(directory)
+    errors = []
+    try:
+        ready = json.loads((root / "uring-ready.json").read_text())
+        service = (root / "uring-service.txt").read_text()
+        stderr = (root / "uring.stderr").read_text()
+        records = [json.loads(line) for line in (root / "uring.jsonl").read_text().splitlines() if line.strip()]
+    except (OSError, ValueError) as exc:
+        return {"passed": False, "errors": ["Missing or invalid kernel async evidence: " + str(exc)]}
+    if ready.get("ready") is not True or ready.get("method") != "systemd-notify":
+        errors.append("Kernel observer readiness is unverified")
+    if "Result=success" not in service or "ExecMainStatus=0" not in service:
+        errors.append("Kernel observer did not terminate cleanly")
+    if re.search(r"warning|error|lost|failed|dropped|invalid|cannot", stderr, re.I):
+        errors.append("Kernel observer reported errors or lost events")
+    if sum(x.get("event") == "observer-start" for x in records) != 1 or sum(x.get("event") == "observer-complete" for x in records) != 1:
+        errors.append("Incomplete kernel observer lifecycle")
+    if not any(x.get("event") == "exec" for x in records):
+        errors.append("Kernel observer missed initial exec")
+    rings = [x for x in records if x.get("event") == "ring"]
+    if Counter((x.get("tid"), x.get("fd")) for x in rings) != Counter(setups):
+        errors.append("Async ring creation does not match syscall evidence")
+    if not setups:
+        errors.append("Async activity lacks in-scope ring creation")
+    entered = [x for x in records if x.get("event") == "enter"]
+    if Counter((x.get("tid"), x.get("fd"), x.get("requested")) for x in entered) != Counter(enters):
+        errors.append("Async ring references do not match syscall evidence")
+    contexts = {x.get("ctx") for x in rings}
+    if any(x.get("known") != 1 or x.get("ctx") not in contexts for x in entered):
+        errors.append("Async activity references an unqualified ring")
+    if any(x.get("flags", 0) & 2 for x in rings):
+        errors.append("SQPOLL ring qualification is unsupported")
+    submissions = [x for x in records if x.get("event") == "submit"]
+    if len(submissions) != submitted_count:
+        errors.append("Async submission count does not match syscall evidence")
+    files = {}
+    for record in records:
+        if record.get("event") == "file":
+            files.setdefault((record.get("request"), record.get("generation")), []).append(record.get("mode", 0) & 0o170000)
+    # Stable Linux UAPI opcode values. Read/write handlers must independently
+    # identify regular files; a socket write cannot qualify as a filesystem call.
+    read_write = {1, 2, 4, 5, 22, 23}
+    path_operations = {0, 3, 17, 18, 19, 21, 24, 25, 28, 35, 36, 37, 38, 39}
+    seen = set()
+    operations = Counter()
+    for request in submissions:
+        key = request.get("request"), request.get("generation")
+        opcode = request.get("opcode")
+        if key in seen:
+            errors.append("Duplicate async submission identity")
+        seen.add(key)
+        operations[opcode] += 1
+        if opcode in read_write:
+            modes = files.get(key, [])
+            if not modes or any(mode != 0o100000 for mode in modes):
+                errors.append("Async read/write lacks verified regular-file identity")
+        elif opcode not in path_operations:
+            errors.append("Unqualified async opcode: " + str(opcode))
+    known_events = {"observer-start", "observer-complete", "exec", "ring", "enter", "submit", "file"}
+    if any(x.get("event") not in known_events for x in records):
+        errors.append("Unknown kernel observer record")
+    return {"passed": not errors, "rings": len(rings), "submissions": len(submissions),
+            "opcodes": dict(operations), "errors": errors}
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
