@@ -15,8 +15,9 @@ OUTBOUND = {"connect", "sendto", "sendmsg", "sendmmsg", "write", "writev",
 READ_ONLY = {"recvfrom", "recvmsg", "recvmmsg", "getsockname", "getpeername",
              "getsockopt", "shutdown", "listen"}
 CALL = re.compile(r"^(?:\d+\.\d+\s+)?(\w+)\((.*)\)\s+=\s+(.*)$")
-# SIGKILL can arrive while a call is stopped at entry. The kernel then skips the
-# call, and strace, unable to read its registers, prints no usable name.
+# A forced kill, or another thread ending the process, can arrive while a call is
+# stopped at entry. The kernel then skips the call, and strace, unable to read its
+# registers, prints no usable name.
 KILLED_AT_ENTRY = re.compile(r"^(?:\?+|syscall_0xf{12}[0-9a-f]{4})\(.*(?:<unfinished \.\.\.>|\)\s+=\s+\?)$")
 SOCKET_KIND = re.compile(r"^(?:TCP|UDP|RAW|UNIX|NETLINK|socket|SCTP|DCCP|PACKET)", re.I)
 
@@ -130,11 +131,11 @@ def classify_directory(directory):
             if re.search(r"strace:|detached|ptrace\(.*(?:failed|denied)", line, re.I):
                 errors.append(f"{path.name}:{number}: incomplete instrumentation")
             if nameless is not None:
-                if line == "+++ killed by SIGKILL +++":
+                if line.startswith(("+++ killed by ", "+++ exited with ")):
                     rows.append({"trace": path.name, "line": nameless, "syscall": "unknown",
                                  "category": "killed-before-call"})
                 else:
-                    errors.append(f"{path.name}:{nameless}: unnamed call without a forced kill")
+                    errors.append(f"{path.name}:{nameless}: unnamed call not followed by termination: {line[:40]!r}")
                 nameless = None
             if pending is None and KILLED_AT_ENTRY.match(line):
                 nameless = number
@@ -186,7 +187,7 @@ def classify_directory(directory):
             if category:
                 rows.append({"trace": path.name, "line": number, "syscall": name, "category": category})
         if nameless is not None:
-            errors.append(f"{path.name}:{nameless}: unnamed call without a forced kill")
+            errors.append(f"{path.name}:{nameless}: unnamed call at EOF")
         if pending is not None:
             errors.append(f"{path.name}: unfinished syscall at EOF: {pending.split('(', 1)[0]}")
         if not terminal:
