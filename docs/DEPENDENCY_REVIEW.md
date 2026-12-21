@@ -10,6 +10,12 @@ This candidate updates @electron/asar to 4.3.4 and the minimatch 9/10 consumers 
 
 The remaining temp -> rimraf 2 -> glob 7 path is replaced with a committed, MIT-licensed temp compatibility fork under vendor/temp. Its only source change replaces legacy recursive cleanup with Node fs.rm/fs.rmSync, preserving callback and synchronous entry points. There is no installation-time source patch.
 
+## Property-list parser remediation
+
+On 2026-12-21 the audit began reporting [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), uncontrolled recursion in the binary parser of plist before 5.0.1. The affected copies come from electron-builder and the Capacitor CLI. The CLI is listed as a production dependency, so its copy is also shipped inside the desktop installer, although the application code does not load it. Neither tool has a release that uses a fixed version, so plist is overridden to 5.0.1, the first fixed release.
+
+plist 5 is an ES module, which Node 24 can load from the CommonJS build tools. It returns binary data as Uint8Array instead of Buffer. That can affect native-run when it deploys to a connected iPhone; this project does not use that path. Remove the override when the build tools adopt a fixed version.
+
 ## Acceptance evidence
 
 Run a clean npm ci, npm audit --json, npm audit --omit=dev --json, the complete test suite, npm run desktop:build, npm run mobile:sync, and all supported desktop packaging targets. Retain the reports with the exact candidate commit and lockfile hash. A clean advisory report covers the registry's current database; it does not establish absence of unknown vulnerabilities.

@@ -33,6 +33,26 @@ describe("reviewed desktop packaging dependencies", () => {
     }
   });
 
+  it("round-trips property lists through the desktop and mobile build tools", async () => {
+    const root = mkdtempSync(join(tmpdir(), "songseal-plist-test-"));
+    try {
+      const { parsePlistFile, savePlistFile } = require("app-builder-lib/out/util/plist.js");
+      const file = join(root, "Info.plist");
+      const info = { CFBundleName: "Songseal", LSMinimumVersion: 12, NSSupportsSecureCoding: true };
+      await savePlistFile(file, info);
+      expect({ ...(await parsePlistFile(file)) }).toEqual(info);
+      const consumers = ["app-builder-lib", "@electron/osx-sign", "@electron/universal", "native-run", "@capacitor/cli"];
+      for (const consumer of consumers) {
+        const plist = createRequire(require.resolve(consumer + "/package.json"))("plist");
+        expect({ ...plist.parse(plist.build(info)) }, consumer).toEqual(info);
+      }
+      const simple = createRequire(require.resolve("xcode"))("simple-plist");
+      expect({ ...simple.parse(simple.stringify(info)) }).toEqual(info);
+    } finally {
+      removeOwnedDirectory(root);
+    }
+  });
+
   it("supports tracked synchronous and asynchronous temporary-directory cleanup", async () => {
     const temp = require("../vendor/temp/lib/temp.js").track();
     const root = mkdtempSync(join(tmpdir(), "songseal-temp-test-"));
