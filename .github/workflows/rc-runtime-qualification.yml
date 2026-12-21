@@ -245,13 +245,21 @@ jobs:
           sudo auditctl -l > audit-probe-rules-smoke.json
           sudo journalctl -u auditd --no-pager -n 50 > audit-service-smoke.json
           sudo grep -E 'songseal_probe|songseal_net' /var/log/audit/audit.log > audit-probe-direct-smoke.json || true
-          grep -q 'type=SOCKADDR' audit-probe-smoke.json
+          sudo cat /var/log/audit/audit.log > audit-snapshot.tmp
+          python3 scripts/extract-audit-events.py audit-snapshot.tmp songseal_probe > audit-probe-correlated-smoke.json
+          rm audit-snapshot.tmp
+          grep -q 'type=SOCKADDR' audit-probe-correlated-smoke.json
+          python3 scripts/classify-network-audit.py audit-probe-correlated-smoke.json > audit-probe-classified-smoke.json
+          python3 -c 'import json; a=json.load(open("audit-probe-classified-smoke.json")); assert any(x.get("address")=="127.0.0.1" and x.get("port")==1 for x in a)'
           sudo auditctl -d always,exit "${probe_rule[@]}"
           trap 'sudo auditctl -d always,exit "${rule[@]}"' EXIT
           sudo auditctl -s > audit-before-smoke.json
           env SONGSEAL_PACKAGED_EXECUTABLE="$executable" xvfb-run -a node "$RUNNER_TEMP/songseal-qa/runtime-smoke.mjs" --desktop 2>&1 | tee monitored-smoke.json
           sleep 2
-          sudo ausearch -k songseal_net --raw > network-audit-smoke.json || test "$?" -eq 1
+          sudo ausearch -k songseal_net --raw > audit-ausearch-smoke.json || test "$?" -eq 1
+          sudo cat /var/log/audit/audit.log > audit-snapshot.tmp
+          python3 scripts/extract-audit-events.py audit-snapshot.tmp songseal_net > network-audit-smoke.json
+          rm audit-snapshot.tmp
           sudo auditctl -l > audit-final-rules-smoke.json
           sudo tail -n 100 /var/log/audit/audit.log | grep -E 'songseal_net|songseal_probe|type=CONFIG_CHANGE' > audit-diagnostics-smoke.json || true
           sudo auditctl -s > audit-after-smoke.json
