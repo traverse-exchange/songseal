@@ -137,7 +137,7 @@ Four-core Intel Xeon at 2.1 GHz, stereo 44.1 kHz. Node 24.21.0 figures are media
 
 ## Detectability
 
-Detectability was measured, and the results are being held for the owner's decision, because [`SECURITY.md`](../SECURITY.md) asks for time to fix problems before details are public. Until they are published, **do not assume that a sealed song cannot be recognised as sealed**. [`THREAT_MODEL.md`](../THREAT_MODEL.md) makes no claim that it can't be.
+Detectability was measured, and the owner has decided to hold the results until the next format's design addresses them, because [`SECURITY.md`](../SECURITY.md) asks for time to fix problems before details are public. Until they are published, **do not assume that a sealed song cannot be recognised as sealed**. [`THREAT_MODEL.md`](../THREAT_MODEL.md) makes no claim that it can't be.
 
 The 2026-12-19 note reported that a general-purpose AI model could not tell two files apart. That is not evidence that sealing is undetectable.
 
