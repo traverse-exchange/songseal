@@ -27,7 +27,7 @@ Review a specific commit and record it. [Issue #13](https://github.com/traverse-
 
 ## Known gaps
 
-- Network behaviour has only been traced at the operating system level on Linux.
+- Network use has been observed by the operating system only on CI machines, an emulator and a simulator, and only while the automated app test runs. See [offline qualification](OFFLINE_QUALIFICATION.md).
 - Phone builds have only been tested on an emulator and a simulator.
 - An iPhone device backup may include Songseal's storage. Android backups are turned off.
 - The app does not claim to resist specialist steganalysis. See the [threat model](../THREAT_MODEL.md).
