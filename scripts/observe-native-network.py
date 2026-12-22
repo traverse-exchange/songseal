@@ -98,6 +98,10 @@ def parse_pktap(lines):
     return events, unparsed
 
 
+BUFFER_LIMIT = "debug.bpf_maxbufsize"  # macOS quietly shrinks a larger capture buffer to this.
+BUFFER_KIB = 32768
+
+
 class MacObserver:
     def __init__(self, directory):
         self.capture = directory / "pktap.txt"
@@ -106,10 +110,16 @@ class MacObserver:
         # Turning packets into text while recording is too slow for a busy machine and loses some.
         self.raw = Path(tempfile.mkdtemp()) / "capture.pcapng"
 
+    def set_buffer_limit(self, size):
+        subprocess.run(["sudo", "-n", "sysctl", "-w", f"{BUFFER_LIMIT}={size}"], check=True)
+
     def start(self):
+        self.old_limit = subprocess.run(["sysctl", "-n", BUFFER_LIMIT], check=True, capture_output=True, text=True).stdout.strip()
+        self.set_buffer_limit(BUFFER_KIB * 1024)
         self.errors = self.log.open("w")
         self.process = subprocess.Popen(
-            ["sudo", "-n", "sh", "-c", 'echo $$ > "$1"; exec tcpdump -i pktap,all -s 512 -B 16384 -w "$2"', "sh", str(self.pid), str(self.raw)],
+            ["sudo", "-n", "sh", "-c", 'echo $$ > "$1"; exec nice -n -20 tcpdump -i pktap,all -s 512 -B "$3" -w "$2"',
+             "sh", str(self.pid), str(self.raw), str(BUFFER_KIB)],
             stderr=self.errors)
         deadline = time.time() + 30
         while "listening on" not in self.log.read_text():
@@ -123,6 +133,7 @@ class MacObserver:
         subprocess.run(["sudo", "-n", "kill", "-INT", self.pid.read_text().strip()], check=True)
         self.process.wait(timeout=30)
         self.errors.close()
+        self.set_buffer_limit(self.old_limit)
         with self.capture.open("w") as output, (self.capture.parent / "tcpdump-read.log").open("w") as errors:
             subprocess.run(["sudo", "-n", "tcpdump", "-r", str(self.raw), "-k", "-nn"], check=True, stdout=output, stderr=errors)
         subprocess.run(["sudo", "-n", "rm", str(self.raw)], check=True)
