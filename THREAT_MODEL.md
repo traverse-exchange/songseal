@@ -29,6 +29,7 @@ Songseal is an offline desktop, phone and web app that hides password-protected 
 | Lossy re-compression or format conversion | Destroys LSB payload. |
 | Long-term secrecy if the password is recorded or leaked | Cryptography cannot fix credential compromise. |
 | Memory remanence on the device | See **Honesty caveats** below; vault auto-lock clears references and zeros `Uint8Array` buffers where used. |
+| Copied passwords and messages | They stay on the system clipboard after the vault locks, where other apps, clipboard history or clipboard sync can read them. Songseal does not clear it. |
 | Specialized steganalysis | See **Honesty caveats** below; formats v2 and later remove trivial magic-byte detection only. |
 
 ## Honesty caveats
