@@ -60,4 +60,21 @@ describe("release and qualification workflow boundaries", () => {
     const text = readFileSync(".github/workflows/build-mobile.yml", "utf8");
     expect(text).toMatch(/udevadm trigger --name-match=kvm --settle\n\s+test -r \/dev\/kvm/);
   });
+  it("keeps Apple signing manual, limited to main, and unpublished", () => {
+    const text = readFileSync(".github/workflows/apple-signed.yml", "utf8");
+    const workflow = parseDocument(text).toJS();
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.permissions).toEqual({contents:"read"});
+    for (const job of Object.values(workflow.jobs) as {if: string; environment: string; env?: unknown; permissions?: unknown}[]) {
+      expect(job.if).toBe("github.ref == 'refs/heads/main'");
+      expect(job.environment).toBe("apple-signing");
+      expect(job.env).toBeUndefined();
+      expect(job.permissions).toBeUndefined();
+    }
+    expect(text).toContain("--publish never");
+    expect(text).not.toMatch(/altool|destination -string upload|cache: npm/);
+    for (const name of readdirSync(".github/workflows").filter(name => name !== "apple-signed.yml")) {
+      expect(readFileSync(".github/workflows/" + name, "utf8"), name).not.toMatch(/secrets\.(CSC_|APPLE_)/);
+    }
+  });
 });
