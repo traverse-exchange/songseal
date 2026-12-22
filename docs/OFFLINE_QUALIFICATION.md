@@ -27,7 +27,7 @@ Before the application runs, a control process makes known local and outside con
 
 The first Windows run failed: the application looked up `wpad`, which is Chromium's automatic proxy search, before any page loaded. Proxy search is now turned off, and the lookup did not appear in the next run. Versions up to e059854 make this lookup.
 
-The desktop app sends all browser traffic to a proxy at port 0 of the machine itself, where nothing can listen. This also covers WebRTC, which the page policy and request filter do not. In a local Linux trace, a page script that opened a WebRTC connection sent UDP packets to its STUN server before this change. Afterwards the only attempt was the refused connection to port 0. Nothing in Songseal uses WebRTC. iPhone and web builds have no equivalent block.
+The desktop app sends all browser traffic to a proxy at port 0 of the machine itself, where nothing can listen. This also covers WebRTC, which the page policy and request filter do not. In a local Linux trace, a page script that opened a WebRTC connection sent UDP packets to its STUN server before this change. Afterwards the only attempt was the refused connection to port 0. The app also refuses to resolve any host name, because a `dns-prefetch` link could otherwise send a name chosen by the page to the system's name server. Nothing in Songseal uses WebRTC. iPhone and web builds have no equivalent block.
 
 ## Android observation
 

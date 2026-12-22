@@ -15,6 +15,9 @@ const isDev = !app.isPackaged;
 // on port 0. This covers what the request filter cannot see, such as WebRTC over TCP. It also
 // stops the search for a real proxy, which on Windows looked up "wpad" at every start.
 app.commandLine.appendSwitch("proxy-server", "socks5://127.0.0.1:0");
+// Name lookups do not use the proxy, and a page can ask for one with a dns-prefetch link. The
+// name itself could carry data out, so no name resolves. Development needs its local server.
+app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
 
 let tray: Tray | null = null;
 
