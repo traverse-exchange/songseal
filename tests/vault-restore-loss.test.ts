@@ -8,7 +8,7 @@ import { saveVaultBlob, loadVaultBlob, openVault, sealVault } from "../src/lib/v
 import { beginVaultLifecycle } from "../src/lib/vault-lifecycle";
 import { sealVaultPayloadShape } from "../src/lib/vault-payload";
 import { bumpVaultLockGeneration, currentVaultLockGeneration } from "../src/lib/vault-session";
-import { restoreVaultBackupFromFile, type VaultMemorySnapshot } from "../src/lib/vault-unlock-flow";
+import { restoreVaultBackupFromFile, vaultRestoreLoss, type VaultMemorySnapshot } from "../src/lib/vault-unlock-flow";
 
 const master = "restore-loss-master";
 const wav = () => new Blob([new Uint8Array([82, 73, 70, 70])], { type: "audio/wav" });
@@ -23,7 +23,7 @@ async function setup() {
   let memory: VaultMemorySnapshot = { entries: [entry("old"), entry("new")], messenger: controller.state };
   await saveVaultBlob(await sealVault(master, sealVaultPayloadShape(memory.entries, memory.messenger)));
   const backupJson = await sealVault(master, sealVaultPayloadShape([entry("old")], backupState));
-  const restore = (confirmReplace: (loss: { songs: number; records: number }) => boolean) =>
+  const restore = (confirmReplace: (loss: { songs: number; records: number; changed: number }) => boolean) =>
     restoreVaultBackupFromFile({
       masterPassphrase: master,
       backupJson,
@@ -48,11 +48,21 @@ describe("restoring a backup over an open vault", () => {
     const { restore, memory } = await setup();
     const confirmReplace = vi.fn().mockReturnValue(false);
     expect(await restore(confirmReplace)).toEqual({ restored: false });
-    expect(confirmReplace).toHaveBeenCalledWith({ songs: 1, records: 1 });
+    expect(confirmReplace).toHaveBeenCalledWith({ songs: 1, records: 1, changed: 0 });
     expect(await listMessengerBlobIds("outbox")).toHaveLength(2);
     expect(memory().entries).toHaveLength(2);
     expect((await openVault(master, (await loadVaultBlob())!)).entries).toHaveLength(2);
   }, 60_000);
+
+  it("counts items whose contents changed since the backup", () => {
+    const contact = (password: string) => ({ id: "c", displayName: "A", notes: "", password, createdAt: 1, updatedAt: 1 });
+    const state = (password: string) => ({ ...new MessengerController().state, contacts: [contact(password)] });
+    const current = { entries: [entry("same")], messenger: state("new") };
+    const { id, ...rest } = entry("same");
+    const backup = { entries: [{ ...rest, id }], messenger: state("old") };
+    expect(vaultRestoreLoss(current, backup)).toEqual({ songs: 0, records: 0, changed: 1 });
+    expect(vaultRestoreLoss(current, current)).toEqual({ songs: 0, records: 0, changed: 0 });
+  });
 
   it("replaces the vault once confirmed", async () => {
     const { restore, memory } = await setup();

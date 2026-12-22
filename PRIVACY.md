@@ -19,7 +19,7 @@ We cannot see any of this, and we cannot recover a lost passphrase or password.
 
 Only when you do it yourself:
 
-- **Saving or sharing a song or vault backup** hands the file to the place you choose, such as Files, Mail or a messaging app. That app's own privacy policy applies from then on.
+- **Saving or sharing a song or vault backup** hands the file to the place you choose, such as Files, Mail or a messaging app. That app's own privacy policy applies from then on. On phones, a copy of the shared file stays in Songseal's temporary storage until you next open the app or share something, at least an hour later.
 - **Copying a message or password** puts it on your device's clipboard, where other apps may be able to read it.
 - **Device backups** made by your operating system may include Songseal's data. Songseal turns this off on Android. On iPhone, an iCloud or computer backup may include the encrypted vault and the unencrypted songs in your inbox and outbox.
 

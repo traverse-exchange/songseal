@@ -59,7 +59,7 @@ What is **enforced in repository config/code** (and covered by automated policy 
 | --- | --- |
 | Web bundle CSP | `index.html` meta policy: `connect-src 'none'`, no remote script/style hosts |
 | Capacitor | `server.allowNavigation: []`, `cleartext: false`, `androidScheme: https` |
-| Android | No `INTERNET` permission, so the system refuses connections; `network_security_config.xml`: no cleartext, system CAs only; `MainActivity` `BridgeWebViewClient` blocks non-local `http://` / `https://` in `shouldInterceptRequest` and navigation |
+| Android | No `INTERNET` permission, so the system refuses connections from the app's own process (not from system services or other apps it opens); `network_security_config.xml`: no cleartext, system CAs only; `MainActivity` `BridgeWebViewClient` blocks non-local `http://` / `https://` in `shouldInterceptRequest` and navigation |
 | iOS | ATS: no arbitrary loads / no arbitrary web content loads; `OfflineWebViewNavigation` cancels external WKWebView navigations |
 | Shared policy | `src/lib/mobile-net-policy.ts` (unit-tested URL rules) |
 

@@ -29,7 +29,7 @@ The first Windows run failed: the application looked up `wpad`, which is Chromiu
 
 ## Android observation
 
-The Android app does not request the INTERNET permission, so the system refuses it connections. scripts/observe-android-network.py checks this on an emulator. Firewall rules count and log every packet sent off the device by the app's user ID or an isolated renderer, and the system resolver's log shows name lookups. The adb shell's user ID provides the positive control. The same traffic sent under the app's own user ID must be refused.
+The Android app does not request the INTERNET permission, so the system refuses connections from the app's own process. scripts/observe-android-network.py checks this on an emulator. Firewall rules count and log every packet sent off the device by the app's user ID or an isolated renderer, and the system resolver's log shows name lookups. The adb shell's user ID provides the positive control. The same traffic sent under the app's own user ID must be refused. System services, such as Google Play services, and other apps that Songseal opens have their own user IDs and are not counted.
 
 The first Android run failed: about two seconds after launch, the app's process opened HTTPS connections to a Google address, although every page request is blocked. Songseal's code does not make this connection, so Android's WebView component is the likely source, but that was not confirmed. Versions up to e059854 request the permission and are affected.
 

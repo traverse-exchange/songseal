@@ -52,8 +52,13 @@ export async function createNewVaultOnDevice(
   });
 }
 
-/** What the open vault holds that a backup does not. Restoring the backup deletes it. */
-export type VaultRestoreLoss = { songs: number; records: number };
+/** What restoring a backup would delete from the open vault, or change back to how it was. */
+export type VaultRestoreLoss = { songs: number; records: number; changed: number };
+
+function sameContents(a: object, b: object): boolean {
+  const ordered = (value: object) => JSON.stringify(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)));
+  return ordered(a) === ordered(b);
+}
 
 export function vaultRestoreLoss(
   current: VaultMemorySnapshot,
@@ -63,7 +68,20 @@ export function vaultRestoreLoss(
     const kept = new Set(then.map((item) => item.id));
     return now.filter((item) => !kept.has(item.id)).length;
   };
+  const changed = (now: { id: string }[], then: { id: string }[]): number => {
+    const before = new Map(then.map((item) => [item.id, item]));
+    return now.filter((item) => {
+      const old = before.get(item.id);
+      return old !== undefined && !sameContents(item, old);
+    }).length;
+  };
   return {
+    changed:
+      changed(current.entries, backup.entries) +
+      changed(current.messenger.contacts, backup.messenger.contacts) +
+      changed(current.messenger.history, backup.messenger.history) +
+      changed(current.messenger.inbox, backup.messenger.inbox) +
+      changed(current.messenger.outbox, backup.messenger.outbox),
     songs:
       missing(current.messenger.inbox, backup.messenger.inbox) +
       missing(current.messenger.outbox, backup.messenger.outbox),

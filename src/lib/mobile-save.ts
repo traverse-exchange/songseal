@@ -7,7 +7,7 @@ import type { SaveWavResult } from "./save-wav";
 /** Max bytes per `String.fromCharCode` chunk when building base64 (avoids call-stack limits). */
 export const BASE64_ENCODE_CHUNK_BYTES = 0x8000;
 
-export type MobileFilesystem = Pick<typeof Filesystem, "writeFile" | "getUri" | "deleteFile">;
+export type MobileFilesystem = Pick<typeof Filesystem, "writeFile" | "getUri" | "readdir" | "rmdir">;
 export type MobileShare = Pick<typeof Share, "share">;
 export type MobilePlatform = Pick<typeof Capacitor, "isNativePlatform">;
 
@@ -52,6 +52,25 @@ export function isCapacitorNativePlatform(deps: MobileSaveDeps = defaultDeps()):
   return deps.isNativePlatform();
 }
 
+const EXPORTS = "exports";
+/** Android reports a share as done when an app is chosen, which can be before that app reads the file. */
+const EXPORT_KEEP_MS = 60 * 60 * 1000;
+
+async function removeExport(folder: string, deps: MobileSaveDeps): Promise<void> {
+  await deps.filesystem
+    .rmdir({ path: `${EXPORTS}/${folder}`, directory: Directory.Cache, recursive: true })
+    .catch(() => {});
+}
+
+/** Deletes shared copies once the receiving app has had an hour to read them. */
+export async function removeOldExports(deps: MobileSaveDeps = defaultDeps()): Promise<void> {
+  if (!deps.isNativePlatform()) return;
+  const listing = await deps.filesystem.readdir({ path: EXPORTS, directory: Directory.Cache }).catch(() => null);
+  for (const { name } of listing?.files ?? []) {
+    if (!(Number(name) > Date.now() - EXPORT_KEEP_MS)) await removeExport(name, deps);
+  }
+}
+
 type ShareText = { title: string; text?: string; dialogTitle: string };
 
 /**
@@ -63,10 +82,14 @@ async function shareFileViaCapacitor(
   shareText: ShareText,
   deps: MobileSaveDeps,
 ): Promise<SaveWavResult> {
-  const relativePath = `exports/${Date.now()}-${fileName}`;
+  await removeOldExports(deps);
+  // The receiving app sees the file name, so the time goes in the folder name instead.
+  const folder = String(Date.now());
+  const relativePath = `${EXPORTS}/${folder}/${fileName}`;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const base64 = uint8ArrayToBase64(bytes);
 
+  let shared = false;
   try {
     await deps.filesystem.writeFile({
       path: relativePath,
@@ -93,16 +116,10 @@ async function shareFileViaCapacitor(
       throw error;
     }
 
+    shared = true;
     return "saved";
   } finally {
-    try {
-      await deps.filesystem.deleteFile({
-        path: relativePath,
-        directory: Directory.Cache,
-      });
-    } catch {
-      // Best-effort cleanup of cache export.
-    }
+    if (!shared) await removeExport(folder, deps);
   }
 }
 

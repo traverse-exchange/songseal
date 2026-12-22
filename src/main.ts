@@ -12,7 +12,7 @@ import {
   type PassphraseOptions,
   type PasswordOptions,
 } from "./lib/password";
-import { isCapacitorNativePlatform, saveVaultBackupViaCapacitor } from "./lib/mobile-save";
+import { isCapacitorNativePlatform, removeOldExports, saveVaultBackupViaCapacitor } from "./lib/mobile-save";
 import { saveWavBlob, suggestSealedName } from "./lib/save-wav";
 import { maxMessageBytes, StegoError } from "./lib/stego";
 import { MessengerController } from "./lib/messenger/controller";
@@ -948,14 +948,18 @@ async function exportVault(): Promise<void> {
 }
 
 function confirmVaultReplace(loss: VaultRestoreLoss): boolean {
-  if (loss.songs === 0 && loss.records === 0) return true;
+  if (loss.songs === 0 && loss.records === 0 && loss.changed === 0) return true;
   const parts = [];
   if (loss.records > 0) parts.push(`${loss.records} saved password, contact or history item(s)`);
   if (loss.songs > 0) parts.push(`${loss.songs} inbox or outbox song(s), including the audio`);
-  return window.confirm(
-    `This backup replaces your current vault. It is missing ${parts.join(" and ")}. ` +
-      "Those will be permanently deleted. Replace the vault?",
-  );
+  const warnings = ["This backup replaces your current vault."];
+  if (parts.length > 0) warnings.push(`It is missing ${parts.join(" and ")}. Those will be permanently deleted.`);
+  if (loss.changed > 0) {
+    warnings.push(
+      `${loss.changed} item(s) are different in the backup, such as a changed contact password. Your current versions will be lost.`,
+    );
+  }
+  return window.confirm(`${warnings.join(" ")} Replace the vault?`);
 }
 
 async function importVault(file: File): Promise<void> {
@@ -1323,6 +1327,7 @@ function bindUi(): void {
 
 async function init(): Promise<void> {
   preferSongsealWorker(() => new SongsealWorker());
+  void removeOldExports();
   bindUi();
   bindMessengerUi(messengerUiDeps());
   mountFirstRunGuide();
