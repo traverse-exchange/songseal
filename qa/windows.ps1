@@ -14,14 +14,14 @@ function Report($name,$start,$pids){
   $ev=Get-WinEvent -FilterHashtable @{LogName='Security';Id=5156,5157;StartTime=$start;EndTime=$end} -ErrorAction SilentlyContinue
   $rows=foreach($e in $ev){ $x=[xml]$e.ToXml(); $d=@{}; $x.Event.EventData.Data | ForEach-Object { $d[$_.Name]=$_.'#text' }
     if($d.Application -like '*songseal*'){ [pscustomobject]@{Id=$e.Id;Dst=$d.DestAddress;Port=$d.DestPort;Dir=$d.Direction} } }
-  $out=@($rows | Where-Object { $_.Dst -notlike '127.*' -and $_.Dst -ne '::1' })
+  $ext=@($rows | Where-Object { $_.Dst -notlike '127.*' -and $_.Dst -ne '::1' })
   $dns=@(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-DNS-Client/Operational';Id=3006;StartTime=$start;EndTime=$end} -ErrorAction SilentlyContinue | Where-Object { $pids -contains $_.ProcessId } | ForEach-Object { $_.Properties[0].Value } | Sort-Object -Unique)
-  Say ("{0}: events from all programs={1}, from Songseal={2}, to non-loopback={3}, dns lookups by Songseal={4}" -f $name,@($ev).Count,@($rows).Count,$out.Count,$dns.Count)
-  $out | Group-Object Dst,Port | ForEach-Object { Say "   $($_.Name) x$($_.Count)" }; $dns | ForEach-Object { Say "   dns $_" }
+  Say ("{0}: events from all programs={1}, from Songseal={2}, to non-loopback={3}, dns lookups by Songseal={4}" -f $name,@($ev).Count,@($rows).Count,$ext.Count,$dns.Count)
+  $ext | Group-Object Dst,Port | ForEach-Object { Say "   $($_.Name) x$($_.Count)" }; $dns | ForEach-Object { Say "   dns $_" }
 }
 function Watch-Pids([scriptblock]$until){ $set=@{}; while(-not (& $until)){ Get-Process Songseal -ErrorAction SilentlyContinue | ForEach-Object { $set[$_.Id]=1 }; Start-Sleep -Milliseconds 250 }; return @($set.Keys) }
 # control
-$t=Get-Date; $env:ELECTRON_RUN_AS_NODE='1'; $c=Start-Process $exe -ArgumentList "`"$Qa\net-control.js`"" -PassThru; $env:ELECTRON_RUN_AS_NODE=$null
+$t=Get-Date; $env:ELECTRON_RUN_AS_NODE='1'; $c=Start-Process $exe -ArgumentList "`"$Qa\net-control.cjs`"" -PassThru; $env:ELECTRON_RUN_AS_NODE=$null
 $ids=Watch-Pids { $c.HasExited }; Report 'CONTROL (must show traffic)' $t (@($c.Id)+$ids)
 # plain cold start
 $prof=Join-Path $env:RUNNER_TEMP 'ss-prof'; $t=Get-Date; $a=Start-Process $exe -ArgumentList "--user-data-dir=$prof" -PassThru

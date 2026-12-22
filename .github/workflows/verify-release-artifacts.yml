@@ -33,7 +33,7 @@ jobs:
         run: |
           (cd rc && npm ci --silent && npx --no-install cyclonedx-npm --output-file ../mine.json)
           n(){ jq -r '.components[]|"\(.group//"")/\(.name)@\(.version)"' "$1" | sort; }
-          o="release components $(jq '.components|length' art/songseal-sbom.cdx.json), regenerated $(jq '.components|length' mine.json), differing lines $(diff <(n art/songseal-sbom.cdx.json) <(n mine.json) | grep -c '^[<>]')"
+          o="release components $(jq '.components|length' art/songseal-sbom.cdx.json), regenerated $(jq '.components|length' mine.json), differing lines $(diff <(n art/songseal-sbom.cdx.json) <(n mine.json) | grep -c '^[<>]' || true)"
           echo "::notice title=sbom::$o"
       - name: Compare application code with a fresh build
         run: |
