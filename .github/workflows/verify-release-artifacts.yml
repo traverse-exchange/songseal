@@ -1,0 +1,86 @@
+# Temporary verification workflow. Lives only on this branch; not for merging. Reads artifacts, publishes nothing.
+name: Verify release artifacts (independent check)
+on:
+  push:
+    branches: [claude/project-thread-abukbe]
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+env:
+  RC: e0598541594707e96c6746a6aafaf213e6d2b94b
+  RUN_ID: "51085923859"
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, ref: "${{ env.RC }}", path: rc }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, path: qa }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: "24.21.0" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: songseal-release-supply-chain, path: art, run-id: "${{ env.RUN_ID }}", github-token: "${{ github.token }}" }
+      - name: Checksums and provenance
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cd art; o=$(sha256sum --check --strict SHA256SUMS.txt 2>&1; echo "checksum exit $?"; sha256sum SHA256SUMS.txt; stat -c '%s %n' *; sha256sum * | sort -k2)
+          for f in *; do gh attestation verify "$f" -R traverse-exchange/songseal --source-digest $RC --signer-workflow traverse-exchange/songseal/.github/workflows/release-desktop.yml >/dev/null 2>&1; o="$o"$'\n'"attestation exit $? $f"; done
+          echo "$o"; echo "::notice title=files::${o//$'\n'/%0A}"
+      - name: SBOM against lockfile
+        run: |
+          (cd rc && npm ci --silent && npx --no-install cyclonedx-npm --output-file ../mine.json)
+          n(){ jq -r '.components[]|"\(.group//"")/\(.name)@\(.version)"' "$1" | sort; }
+          o="release components $(jq '.components|length' art/songseal-sbom.cdx.json), regenerated $(jq '.components|length' mine.json), differing lines $(diff <(n art/songseal-sbom.cdx.json) <(n mine.json) | grep -c '^[<>]')"
+          echo "::notice title=sbom::$o"
+      - name: Compare application code with a fresh build
+        run: |
+          set +e; (cd rc && npm run desktop:build >/dev/null 2>&1); qa/qa/asar-digest.sh rc > ref.txt; mkdir x; o="fresh build files $(wc -l < ref.txt)"
+          cd x; dpkg-deb -x ../art/songseal_1.0.0_amd64.deb deb; cp ../art/*.AppImage a; chmod +x a; ./a --appimage-extract >/dev/null 2>&1
+          unzip -q ../art/Songseal-1.0.0-arm64-mac.zip -d macarm; unzip -q ../art/Songseal-1.0.0-mac.zip -d macx64
+          7z x -y -onsis "../art/Songseal Setup 1.0.0.exe" >/dev/null; 7z x -y -oport "../art/Songseal 1.0.0.exe" >/dev/null
+          for d in nsis port; do for z in $(find $d -name 'app-*.7z' | tr ' ' '?'); do 7z x -y -o$d/app $z >/dev/null; done; done
+          for d in deb squashfs-root macarm macx64 nsis port; do
+            a=$(find $d -name app.asar | head -1); [ -z "$a" ] && { o="$o"$'\n'"$d: app.asar not found"; continue; }
+            (cd ../rc && npx --no-install asar extract "$OLDPWD/$a" "$OLDPWD/$d.app"); ../qa/qa/asar-digest.sh $d.app > $d.txt
+            o="$o"$'\n'"$d: files $(wc -l < $d.txt), lines differing from fresh build $(diff ../ref.txt $d.txt | grep -c '^[<>]') $(diff ../ref.txt $d.txt | grep '^[<>]' | awk '{print $1 $3}' | head -8 | tr '\n' ' ')"
+          done
+          echo "$o"; echo "::notice title=code::${o//$'\n'/%0A}"
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, art: songseal-windows }
+          - { os: macos-latest, art: songseal-macos, dmg: Songseal-1.0.0-arm64.dmg }
+          - { os: macos-15-intel, art: songseal-macos, dmg: Songseal-1.0.0.dmg }
+          - { os: ubuntu-24.04, art: songseal-linux }
+          - { os: ubuntu-latest, art: songseal-linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, ref: "${{ env.RC }}", path: rc }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: { persist-credentials: false, path: qa }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with: { node-version: "24.21.0" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { name: "${{ matrix.art }}", path: art, run-id: "${{ env.RUN_ID }}", github-token: "${{ github.token }}" }
+      - run: npm ci
+        working-directory: rc
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./qa/qa/windows.ps1 -Dir "$pwd/art" -Repo "$pwd/rc" -Qa "$pwd/qa/qa" -Out "$pwd/out.txt"; exit 0
+      - if: runner.os == 'macOS'
+        run: qa/qa/mac.sh "$PWD/art" "${{ matrix.dmg }}" "$PWD/rc" "$PWD/qa/qa" "$PWD/out.txt" || true
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq strace xvfb >/dev/null
+          qa/qa/linux.sh "$PWD/art" "$PWD/rc" "$PWD/qa/qa" "$PWD/out.txt" || true
+      - name: Report
+        if: always()
+        shell: bash
+        run: o=$(tr -d '\r' < out.txt); echo "::notice title=run ${{ matrix.os }}::${o//$'\n'/%0A}"
