@@ -163,7 +163,18 @@ async function createMainWindow(): Promise<BrowserWindow> {
   return win;
 }
 
+// A second copy could not open the vault's storage, so show the running window instead.
+const isFirstInstance = app.requestSingleInstanceLock();
+if (!isFirstInstance) app.quit();
+app.on("second-instance", () => {
+  const [win] = BrowserWindow.getAllWindows();
+  if (win?.isMinimized()) win.restore();
+  win?.show();
+  win?.focus();
+});
+
 app.whenReady().then(async () => {
+  if (!isFirstInstance) return;
   enforceOfflineSession();
   registerIpc();
   installTray();

@@ -29,6 +29,7 @@ import {
   assertVaultLifecycleUiTransition,
   runVaultOperationExclusive,
 } from "./lib/vault-lifecycle";
+import { claimVaultForThisWindow, nextVaultClaim, releaseVaultClaim } from "./lib/vault-window-claim";
 import {
   createNewVaultOnDevice,
   restoreVaultBackupFromFileCore,
@@ -793,7 +794,9 @@ async function unlockOrCreate(create: boolean): Promise<void> {
   }
   setStatus("vault-status", create ? "Creating encrypted vault…" : "Unlocking vault…");
   const lifecycle = beginVaultLifecycle();
+  const claim = nextVaultClaim();
   try {
+    await claimVaultForThisWindow();
     if (create) {
       vaultEntries = [];
       messengerController.replaceState(defaultMessengerState());
@@ -821,6 +824,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
       error instanceof Error ? error.message : "Could not open the vault.",
       "error",
     );
+    if (!vaultUnlocked) void releaseVaultClaim(claim);
   }
 }
 
@@ -866,6 +870,7 @@ function lockVault(fromAutoLock = false): void {
   cancelAllCryptoWork();
   stopVaultLockWatch();
   vaultUnlocked = false;
+  void releaseVaultClaim();
   clearVaultEntries(vaultEntries);
   clearMessengerMemory(messengerController.state);
   clearMessengerUiOnLock();
@@ -1154,9 +1159,6 @@ function bindUi(): void {
     void copyText($("decrypt-message").textContent ?? "", "decrypt-status");
   });
 
-  $("vault-unlock").addEventListener("click", () => {
-    void unlockOrCreate(false);
-  });
   $("vault-create").addEventListener("click", () => {
     void unlockOrCreate(true);
   });
