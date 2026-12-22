@@ -1,3 +1,5 @@
+const MAX_CHANNELS = 8;
+
 export interface PcmAudio {
   sampleRate: number;
   channels: number;
@@ -52,7 +54,7 @@ export function durationSeconds(audio: PcmAudio): number {
 
 export function encodeWav(audio: PcmAudio): Uint8Array {
   const { sampleRate, channels, samples } = audio;
-  if (channels < 1 || channels > 8) {
+  if (channels < 1 || channels > MAX_CHANNELS) {
     throw new WavError("Unsupported channel count.");
   }
   const dataSize = samples.length * 2;
@@ -132,6 +134,10 @@ function decodePcmSamples(
   const { audioFormat, bitsPerSample, blockAlign, channels } = fmt;
   if (channels < 1) {
     throw new WavError("The WAV file has no audio channels.");
+  }
+  // The header alone sets this, so check it before it decides how much memory to use.
+  if (channels > MAX_CHANNELS) {
+    throw new WavError("Unsupported channel count.");
   }
 
   const bytesPerSample = Math.ceil(bitsPerSample / 8);
