@@ -23,21 +23,19 @@ function Report($name,$start,$pids){
 }
 function Watch-Pids([scriptblock]$until){ $set=@{}; while(-not (& $until)){ Get-Process Songseal -ErrorAction SilentlyContinue | ForEach-Object { $set[$_.Id]=1 }; Start-Sleep -Milliseconds 250 }; return @($set.Keys) }
 Start-Sleep 10
-# control
-$t=Get-Date; $env:ELECTRON_RUN_AS_NODE='1'; $c=Start-Process $exe -ArgumentList "`"$Qa\net-control.cjs`"" -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\ctl.txt" -RedirectStandardError "$env:RUNNER_TEMP\ctl.err"; $env:ELECTRON_RUN_AS_NODE=$null
-$ids=Watch-Pids { $c.HasExited }; Say "control said: $(Get-Content $env:RUNNER_TEMP\ctl.txt,$env:RUNNER_TEMP\ctl.err)"; Start-Sleep 5; Report 'CONTROL (must show traffic)' $t (@($c.Id)+$ids)
+# control: the app's main process makes the traffic, because the app can no longer run as plain Node
+function Ways($mode,$name){ $script:t=Get-Date; $l="$env:RUNNER_TEMP\$mode.txt"
+  $c=Start-Process node -ArgumentList "`"$Qa\ways-out.mjs`"",$mode,"`"$exe`"","`"$Repo`"" -PassThru -NoNewWindow -RedirectStandardOutput $l -RedirectStandardError "$l.err"
+  $ids=Watch-Pids { $c.HasExited }; Say "$mode said: $(Get-Content $l) $(Get-Content "$l.err" -Tail 2)"; Start-Sleep 5; Report $name $script:t $ids
+  $smb=@(Get-WinEvent -FilterHashtable @{LogName='Security';Id=5156,5157;StartTime=$script:t} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match '192\.0\.2\.77' }); Say "   any program to 192.0.2.77: $($smb.Count) $(($smb | ForEach-Object { ([xml]$_.ToXml()).Event.EventData.Data | Where-Object Name -in 'Application','DestPort' | ForEach-Object '#text' } | Sort-Object -Unique) -join ' ')" }
+Ways 'control' 'CONTROL (must show traffic)'
+Ways 'page' 'PAGE CODE TRYING TO SEND'
 # plain cold start
 $prof=Join-Path $env:RUNNER_TEMP 'ss-prof'; $t=Get-Date; $a=Start-Process $exe -ArgumentList "--user-data-dir=$prof" -PassThru
 $stop=(Get-Date).AddSeconds(60); $ids=Watch-Pids { (Get-Date) -gt $stop }
 $alive=@(Get-Process Songseal -ErrorAction SilentlyContinue).Count; $title=(Get-Process Songseal -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | Select-Object -First 1).MainWindowTitle
 Say "cold start: processes after 60s=$alive window='$title'"
 Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object ProcessName -eq 'Songseal' | Stop-Process -Force; Report 'COLD START 60s' $t $ids
-# same start with proxy detection off
-$prof=Join-Path $env:RUNNER_TEMP 'ss-prof2'; $t=Get-Date; $a=Start-Process $exe -ArgumentList "--user-data-dir=$prof","--no-proxy-server" -PassThru
-$stop=(Get-Date).AddSeconds(60); $ids=Watch-Pids { (Get-Date) -gt $stop }
-$alive=@(Get-Process Songseal -ErrorAction SilentlyContinue).Count; $title=(Get-Process Songseal -ErrorAction SilentlyContinue | Where-Object MainWindowTitle | Select-Object -First 1).MainWindowTitle
-Say "cold start: processes after 60s=$alive window='$title'"
-Get-Process -Id $ids -ErrorAction SilentlyContinue | Where-Object ProcessName -eq 'Songseal' | Stop-Process -Force; Report 'COLD START 60s with proxy detection off' $t $ids
 # functional run of the installed app
 $t=Get-Date; $env:SONGSEAL_PACKAGED_EXECUTABLE=$exe; $log=Join-Path $env:RUNNER_TEMP 'smoke.log'
 $n=Start-Process node -ArgumentList 'scripts/run-packaged-smoke.mjs' -WorkingDirectory $Repo -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err"

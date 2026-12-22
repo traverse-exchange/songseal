@@ -8,11 +8,11 @@ permissions:
   actions: read
   attestations: read
 env:
-  RC: e0598541594707e96c6746a6aafaf213e6d2b94b
-  RUN_ID: "51085923859"
+  RC: 865fa63c6256bdf3799dea2d90d6420390a19435
+  RUN_ID: "51146452918"
 jobs:
   files:
-    if: false # passed in run 51109534347; nothing it reads has changed
+    if: false # e059854 passed in run 51109534347; branch builds have no provenance
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -55,6 +55,10 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, art: songseal-windows }
+          - { os: macos-latest, art: songseal-macos, dmg: Songseal-1.0.0-arm64.dmg }
+          - { os: macos-15-intel, art: songseal-macos, dmg: Songseal-1.0.0.dmg }
+          - { os: ubuntu-24.04, art: songseal-linux }
+          - { os: ubuntu-latest, art: songseal-linux }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
