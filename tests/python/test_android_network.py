@@ -8,15 +8,15 @@ spec.loader.exec_module(module)
 
 LISTING = """Chain OUTPUT (policy ACCEPT 10 packets, 900 bytes)
     pkts      bytes target     prot opt in     out     source               destination
-       {}      120            all  --  *      !lo     0.0.0.0/0            0.0.0.0/0            owner UID match 10190
+       {}      120 NFLOG      all  --  *      !lo     0.0.0.0/0            0.0.0.0/0            owner UID match 10190
        {}      0            all  --  *      !lo     0.0.0.0/0            0.0.0.0/0            owner UID match 90000-99999
       77     9000 oem_out    all  --  *      *       0.0.0.0/0            0.0.0.0/0
 """
 
 class AndroidCounterTests(unittest.TestCase):
     def test_counts_only_the_observer_rules(self):
-        self.assertEqual(module.parse_counters(LISTING.format(2, 1)), 3)
-        self.assertEqual(module.parse_counters(LISTING.format(0, 0)), 0)
+        self.assertEqual(module.parse_counters(LISTING.format(2, 1)), [2, 1])
+        self.assertEqual(module.parse_counters(LISTING.format(0, 0)), [0, 0])
 
     def test_missing_rules_are_an_error(self):
         with self.assertRaises(ValueError):

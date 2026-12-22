@@ -11,6 +11,10 @@ import {
 const DEV_SERVER_URL = "http://127.0.0.1:43123";
 const isDev = !app.isPackaged;
 
+// Chromium otherwise looks for a proxy at startup. On Windows that asks the local network
+// for a server called "wpad" before any page loads, which the request filter cannot see.
+app.commandLine.appendSwitch("no-proxy-server");
+
 let tray: Tray | null = null;
 
 function appRoot(): string {

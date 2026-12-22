@@ -101,11 +101,12 @@ class MacObserver:
     def __init__(self, directory):
         self.capture = directory / "pktap.txt"
         self.log = directory / "tcpdump.log"
+        self.pid = directory / "tcpdump.pid"
 
     def start(self):
         self.output, self.errors = self.capture.open("w"), self.log.open("w")
         self.process = subprocess.Popen(
-            ["sudo", "-n", "tcpdump", "-i", "pktap,all", "-k", "-nn", "-l", "-B", "16384"],
+            ["sudo", "-n", "sh", "-c", 'echo $$ > "$1"; exec tcpdump -i pktap,all -k -nn -l -B 16384', "sh", str(self.pid)],
             stdout=self.output, stderr=self.errors)
         deadline = time.time() + 30
         while "listening on" not in self.log.read_text():
@@ -115,8 +116,8 @@ class MacObserver:
 
     def stop(self):
         time.sleep(3)
-        # sudo passes the signal on to tcpdump, which then writes its totals.
-        subprocess.run(["sudo", "-n", "kill", "-INT", str(self.process.pid)], check=True)
+        # Signal tcpdump itself: sudo ignores a signal sent from its own process group.
+        subprocess.run(["sudo", "-n", "kill", "-INT", self.pid.read_text().strip()], check=True)
         self.process.wait(timeout=30)
         self.output.close(), self.errors.close()
         problems = []
