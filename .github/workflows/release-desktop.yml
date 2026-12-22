@@ -103,7 +103,11 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: |
-            release/*
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+            release/*.deb
           if-no-files-found: error
 
   supply-chain:
