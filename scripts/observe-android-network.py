@@ -81,8 +81,8 @@ class Observer:
         output = ""
         for user in (f"{SHELL},{SHELL},{INTERNET_GROUP}", self.uid):
             for address in CONTROL_ADDRESSES.values():
-                output += adb("shell", f"echo x | su {user} toybox nc -u -w 1 {address} 9 2>&1", check=False)
-            output += adb("shell", f"su {user} ping -c 1 -W 1 songseal-observer-control.example.com 2>&1", check=False)
+                output += adb("shell", f"echo x | timeout 5 su {user} toybox nc -u -w 1 {address} 9 2>&1", check=False)
+            output += adb("shell", f"timeout 10 su {user} ping -c 1 -W 1 songseal-observer-control.example.com 2>&1", check=False)
         return output
 
     def packet_log(self):
