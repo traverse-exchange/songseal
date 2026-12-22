@@ -39,6 +39,12 @@ describe("release and qualification workflow boundaries", () => {
     const packaging = workflow.jobs.build.steps.find((step: {run?: string}) => step.run?.includes("matrix.npm_script"));
     expect(packaging.run).toMatch(/--publish never\s*$/);
   });
+  it("uploads only finished installers", () => {
+    const workflow = doc.toJS();
+    const upload = workflow.jobs.build.steps.find((step: {name?: string}) => step.name === "Upload installer artifacts");
+    const paths = upload.with.path.trim().split(/\s+/);
+    expect(paths.sort()).toEqual(["release/*.AppImage", "release/*.deb", "release/*.dmg", "release/*.exe", "release/*.zip"]);
+  });
   it("qualifies checked-in dependencies without downloading candidate manifests", () => {
     const text = readFileSync(".github/workflows/qualification.yml", "utf8");
     expect(text).toContain("github.event.pull_request.head.sha || github.sha");
