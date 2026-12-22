@@ -56,6 +56,7 @@ describe("saveWavViaCapacitor", () => {
     expect(writeArg.recursive).toBe(true);
     expect(writeArg.data).toBe(uint8ArrayToBase64(new Uint8Array([82, 73, 70, 70])));
     expect(deps.share.share).toHaveBeenCalledOnce();
+    expect(JSON.stringify(vi.mocked(deps.share.share).mock.calls[0])).not.toMatch(/songseal|encoded|sealed|password|message/i);
     expect(deps.filesystem.deleteFile).toHaveBeenCalledOnce();
   });
 

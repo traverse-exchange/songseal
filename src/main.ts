@@ -13,7 +13,7 @@ import {
   type PasswordOptions,
 } from "./lib/password";
 import { isCapacitorNativePlatform, saveVaultBackupViaCapacitor } from "./lib/mobile-save";
-import { saveWavBlob } from "./lib/save-wav";
+import { saveWavBlob, suggestSealedName } from "./lib/save-wav";
 import { maxMessageBytes, StegoError } from "./lib/stego";
 import { MessengerController } from "./lib/messenger/controller";
 import { clearMessengerMemory } from "./lib/messenger/memory";
@@ -32,6 +32,7 @@ import {
 import {
   createNewVaultOnDevice,
   restoreVaultBackupFromFileCore,
+  type VaultRestoreLoss,
   unlockExistingVaultFromDisk,
 } from "./lib/vault-unlock-flow";
 import { VaultPersistNotCommittedError } from "./lib/vault-persist";
@@ -106,6 +107,7 @@ const $ = <T extends HTMLElement>(id: string): T => {
 const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab"));
 
 let originalAudio: PcmAudio | null = null;
+let originalName = "";
 let encodedAudio: PcmAudio | null = null;
 let originalBlob: Blob | null = null;
 let encodedBlob: Blob | null = null;
@@ -337,6 +339,7 @@ async function refreshPlayers(rebuild: "all" | "encoded" | "none" = "all"): Prom
 
 async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
   originalAudio = clonePcm(audio);
+  originalName = label;
   await yieldToUi();
   encodedAudio = null;
   encodedBlob = null;
@@ -415,6 +418,7 @@ async function encryptAndSave(): Promise<void> {
   setEncryptProgress({ stage: "derive", percent: 0 });
   setStatus("encrypt-status", "");
   const vaultSession = currentVaultLockGeneration();
+  const sourceName = originalName;
   try {
     const result = await encryptWithWorkerOrMain(
       { pcm: originalAudio },
@@ -441,7 +445,7 @@ async function encryptAndSave(): Promise<void> {
     if (!encodedBlob) {
       throw new Error("Could not write the encoded WAV.");
     }
-    const suggestedName = "songseal-encoded.wav";
+    const suggestedName = suggestSealedName(sourceName);
     await saveWavFile(encodedBlob, suggestedName);
     const trackOutbox = vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked;
     let outboxPersistCommitted = true;
@@ -922,7 +926,7 @@ async function exportVault(): Promise<void> {
   if (isCapacitorNativePlatform()) {
     try {
       const result = await saveVaultBackupViaCapacitor(file, fileName);
-      if (result === "saved") setStatus("vault-status", "Encrypted vault backup shared.", "ok");
+      if (result === "saved") setStatus("vault-status", "Encrypted vault backup shared. It does not include inbox or outbox audio.", "ok");
       else setStatus("vault-status", "Backup cancelled. Nothing was saved.");
     } catch {
       setStatus("vault-status", "Could not export the backup.", "error");
@@ -935,16 +939,27 @@ async function exportVault(): Promise<void> {
   link.download = fileName;
   link.click();
   URL.revokeObjectURL(url);
-  setStatus("vault-status", "Encrypted vault backup downloaded.", "ok");
+  setStatus("vault-status", "Encrypted vault backup downloaded. It does not include inbox or outbox audio.", "ok");
+}
+
+function confirmVaultReplace(loss: VaultRestoreLoss): boolean {
+  if (loss.songs === 0 && loss.records === 0) return true;
+  const parts = [];
+  if (loss.records > 0) parts.push(`${loss.records} saved password, contact or history item(s)`);
+  if (loss.songs > 0) parts.push(`${loss.songs} inbox or outbox song(s), including the audio`);
+  return window.confirm(
+    `This backup replaces your current vault. It is missing ${parts.join(" and ")}. ` +
+      "Those will be permanently deleted. Replace the vault?",
+  );
 }
 
 async function importVault(file: File): Promise<void> {
   const lifecycle = beginVaultLifecycle();
   try {
     const master = $<HTMLInputElement>("vault-master").value;
-    await runVaultOperationExclusive(async () => {
+    const result = await runVaultOperationExclusive(async () => {
       const parsed = JSON.parse(await file.text()) as VaultBlob;
-      await restoreVaultBackupFromFileCore({
+      const outcome = await restoreVaultBackupFromFileCore({
         masterPassphrase: master,
         backupJson: parsed,
         fileSizeBytes: file.size,
@@ -957,14 +972,27 @@ async function importVault(file: File): Promise<void> {
           vaultEntries = snapshot.entries;
           messengerController.replaceState(snapshot.messenger);
         },
+        confirmReplace: confirmVaultReplace,
       });
       assertVaultLifecycleUiTransition(lifecycle);
+      return outcome;
     });
+    if (!result.restored) {
+      setStatus("vault-status", "Import cancelled. Your vault is unchanged.");
+      return;
+    }
     vaultExists = true;
     fillVaultSelects();
     renderVaultList();
     renderMessengerPanels(messengerUiDeps());
-    setStatus("vault-status", "Encrypted backup imported and unlocked.", "ok");
+    const missing = result.songsWithoutAudio;
+    setStatus(
+      "vault-status",
+      missing > 0
+        ? `Encrypted backup imported. ${missing} inbox or outbox song(s) were left out because backups do not include audio.`
+        : "Encrypted backup imported and unlocked.",
+      "ok",
+    );
   } catch (error) {
     setStatus(
       "vault-status",
@@ -1031,7 +1059,7 @@ function bindUi(): void {
   });
 
   $("generate-demo").addEventListener("click", () => {
-    void loadEncryptAudio(synthesizeDemoTrack(), "Songseal demo track");
+    void loadEncryptAudio(synthesizeDemoTrack(), "Demo track");
     setStatus("encrypt-status", "Demo track generated locally.", "ok");
   });
   $("encrypt-message").addEventListener("input", updateCapacity);
@@ -1177,6 +1205,8 @@ function bindUi(): void {
   });
   $<HTMLInputElement>("vault-import").addEventListener("change", () => {
     const file = $<HTMLInputElement>("vault-import").files?.[0];
+    // Clear the choice so the same file can be picked again after cancelling.
+    $<HTMLInputElement>("vault-import").value = "";
     if (file) void importVault(file);
   });
   $("vault-form").addEventListener("submit", (event) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { saveWavBlob } from "../src/lib/save-wav";
+import { saveWavBlob, suggestSealedName } from "../src/lib/save-wav";
 
 describe("saveWavBlob", () => {
   it("uses the desktop bridge when present", async () => {
@@ -32,5 +32,13 @@ describe("saveWavBlob", () => {
     await expect(saveWavBlob(blob, "fallback.wav", null)).rejects.toThrow(
       /No save destination/,
     );
+  });
+});
+describe("suggestSealedName", () => {
+  it("keeps the song's name without revealing Songseal or matching the original", () => {
+    expect(suggestSealedName("My Song.mp3")).toBe("My Song.wav");
+    expect(suggestSealedName("My Song.WAV")).toBe("My Song (1).wav");
+    expect(suggestSealedName("Demo track")).toBe("Demo track.wav");
+    expect(suggestSealedName("")).toBe("song.wav");
   });
 });

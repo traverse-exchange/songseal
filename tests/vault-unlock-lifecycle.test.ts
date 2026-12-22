@@ -69,6 +69,7 @@ describe("vault-unlock-flow lifecycle boundaries", () => {
       async (): Promise<VaultBlob> => backup,
     );
     const restorePromise = restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson: backup,
       fileSizeBytes: 4096,

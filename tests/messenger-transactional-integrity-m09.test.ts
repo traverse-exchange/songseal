@@ -406,6 +406,7 @@ describe("SS-M09 transactional integrity", () => {
     });
     let memoryMessenger = controller.state;
     const restorePromise = restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson,
       fileSizeBytes: 4096,

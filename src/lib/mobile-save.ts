@@ -52,7 +52,7 @@ export function isCapacitorNativePlatform(deps: MobileSaveDeps = defaultDeps()):
   return deps.isNativePlatform();
 }
 
-type ShareText = { title: string; text: string; dialogTitle: string };
+type ShareText = { title: string; text?: string; dialogTitle: string };
 
 /**
  * Writes a file to app cache via the native filesystem bridge, then opens the system share sheet.
@@ -113,12 +113,9 @@ export function saveWavViaCapacitor(
 ): Promise<SaveWavResult> {
   return shareFileViaCapacitor(
     blob,
-    sanitizeFileName(suggestedName, ".wav", "songseal-encoded.wav"),
-    {
-      title: "Songseal encoded WAV",
-      text: "Lossless encoded audio — keep as WAV and share the password separately.",
-      dialogTitle: "Save or share WAV",
-    },
+    sanitizeFileName(suggestedName, ".wav", "song.wav"),
+    // The receiving app can read the title, so it must not say the song holds a message.
+    { title: "Audio file", dialogTitle: "Save or share WAV" },
     deps,
   );
 }
