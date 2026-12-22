@@ -7,6 +7,15 @@ export type SongsealDesktopSave = {
 };
 
 /**
+ * Names a sealed song after its source without revealing that it holds a message.
+ * A WAV source gets a number, so the suggestion never matches the original file.
+ */
+export function suggestSealedName(sourceName: string): string {
+  const base = sourceName.replace(/\.[a-z0-9]{1,5}$/i, "").trim() || "song";
+  return /\.wav$/i.test(sourceName) ? `${base} (1).wav` : `${base}.wav`;
+}
+
+/**
  * Persists a WAV blob via the Electron desktop bridge, Capacitor native share on mobile,
  * the File System Access API, or a transient download link (browser fallback).
  */

@@ -7,7 +7,7 @@ import type { SaveWavResult } from "./save-wav";
 /** Max bytes per `String.fromCharCode` chunk when building base64 (avoids call-stack limits). */
 export const BASE64_ENCODE_CHUNK_BYTES = 0x8000;
 
-export type MobileFilesystem = Pick<typeof Filesystem, "writeFile" | "getUri" | "deleteFile">;
+export type MobileFilesystem = Pick<typeof Filesystem, "writeFile" | "getUri" | "readdir" | "rmdir">;
 export type MobileShare = Pick<typeof Share, "share">;
 export type MobilePlatform = Pick<typeof Capacitor, "isNativePlatform">;
 
@@ -42,9 +42,9 @@ export function uint8ArrayToBase64(data: Uint8Array, chunkBytes = BASE64_ENCODE_
   return btoa(chunks.join(""));
 }
 
-function sanitizeFileName(name: string): string {
-  const base = name.trim() || "songseal-encoded.wav";
-  const withExt = base.toLowerCase().endsWith(".wav") ? base : `${base}.wav`;
+function sanitizeFileName(name: string, extension: string, fallback: string): string {
+  const base = name.trim() || fallback;
+  const withExt = base.toLowerCase().endsWith(extension) ? base : `${base}${extension}`;
   return withExt.replace(/[/\\?%*:|"<>]/g, "-");
 }
 
@@ -52,19 +52,44 @@ export function isCapacitorNativePlatform(deps: MobileSaveDeps = defaultDeps()):
   return deps.isNativePlatform();
 }
 
+const EXPORTS = "exports";
+/** Android reports a share as done when an app is chosen, which can be before that app reads the file. */
+const EXPORT_KEEP_MS = 60 * 60 * 1000;
+
+async function removeExport(folder: string, deps: MobileSaveDeps): Promise<void> {
+  await deps.filesystem
+    .rmdir({ path: `${EXPORTS}/${folder}`, directory: Directory.Cache, recursive: true })
+    .catch(() => {});
+}
+
+/** Deletes shared copies once the receiving app has had an hour to read them. */
+export async function removeOldExports(deps: MobileSaveDeps = defaultDeps()): Promise<void> {
+  if (!deps.isNativePlatform()) return;
+  const listing = await deps.filesystem.readdir({ path: EXPORTS, directory: Directory.Cache }).catch(() => null);
+  for (const { name } of listing?.files ?? []) {
+    if (!(Number(name) > Date.now() - EXPORT_KEEP_MS)) await removeExport(name, deps);
+  }
+}
+
+type ShareText = { title: string; text?: string; dialogTitle: string };
+
 /**
- * Writes a WAV to app cache via the native filesystem bridge, then opens the system share sheet.
+ * Writes a file to app cache via the native filesystem bridge, then opens the system share sheet.
  */
-export async function saveWavViaCapacitor(
+async function shareFileViaCapacitor(
   blob: Blob,
-  suggestedName: string,
-  deps: MobileSaveDeps = defaultDeps(),
+  fileName: string,
+  shareText: ShareText,
+  deps: MobileSaveDeps,
 ): Promise<SaveWavResult> {
-  const fileName = sanitizeFileName(suggestedName);
-  const relativePath = `exports/${Date.now()}-${fileName}`;
+  await removeOldExports(deps);
+  // The receiving app sees the file name, so the time goes in the folder name instead.
+  const folder = String(Date.now());
+  const relativePath = `${EXPORTS}/${folder}/${fileName}`;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const base64 = uint8ArrayToBase64(bytes);
 
+  let shared = false;
   try {
     await deps.filesystem.writeFile({
       path: relativePath,
@@ -80,10 +105,8 @@ export async function saveWavViaCapacitor(
 
     try {
       await deps.share.share({
-        title: "Songseal encoded WAV",
-        text: "Lossless encoded audio — keep as WAV and share the password separately.",
+        ...shareText,
         url: uri,
-        dialogTitle: "Save or share WAV",
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -93,15 +116,41 @@ export async function saveWavViaCapacitor(
       throw error;
     }
 
+    shared = true;
     return "saved";
   } finally {
-    try {
-      await deps.filesystem.deleteFile({
-        path: relativePath,
-        directory: Directory.Cache,
-      });
-    } catch {
-      // Best-effort cleanup of cache export.
-    }
+    if (!shared) await removeExport(folder, deps);
   }
+}
+
+export function saveWavViaCapacitor(
+  blob: Blob,
+  suggestedName: string,
+  deps: MobileSaveDeps = defaultDeps(),
+): Promise<SaveWavResult> {
+  return shareFileViaCapacitor(
+    blob,
+    sanitizeFileName(suggestedName, ".wav", "song.wav"),
+    // The receiving app can read the title, so it must not say the song holds a message.
+    { title: "Audio file", dialogTitle: "Save or share WAV" },
+    deps,
+  );
+}
+
+/** Phone web views ignore download links, so a backup has to leave through the share sheet. */
+export function saveVaultBackupViaCapacitor(
+  blob: Blob,
+  suggestedName: string,
+  deps: MobileSaveDeps = defaultDeps(),
+): Promise<SaveWavResult> {
+  return shareFileViaCapacitor(
+    blob,
+    sanitizeFileName(suggestedName, ".json", "songseal-vault-backup.json"),
+    {
+      title: "Songseal vault backup",
+      text: "Encrypted vault backup. Your master passphrase is needed to open it.",
+      dialogTitle: "Save vault backup",
+    },
+    deps,
+  );
 }

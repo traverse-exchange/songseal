@@ -22,6 +22,12 @@ describe("Electron offline hardening (RC-P0-001)", () => {
     expect(source).toContain("setSpellCheckerLanguages([])");
   });
 
+  it("turns off proxy discovery before the app is ready", () => {
+    const proxyOff = source.indexOf('app.commandLine.appendSwitch("no-proxy-server")');
+    expect(proxyOff).toBeGreaterThan(-1);
+    expect(proxyOff).toBeLessThan(source.indexOf("app.whenReady()"));
+  });
+
   it("configures spellcheck: false while preserving webPreferences security flags", () => {
     expect(source).toMatch(/spellcheck:\s*false/);
     expect(source).toContain("contextIsolation: true");

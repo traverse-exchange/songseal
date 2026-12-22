@@ -52,20 +52,75 @@ export async function createNewVaultOnDevice(
   });
 }
 
-export async function restoreVaultBackupFromFileCore(options: {
+/** What restoring a backup would delete from the open vault, or change back to how it was. */
+export type VaultRestoreLoss = { songs: number; records: number; changed: number };
+
+function sameContents(a: object, b: object): boolean {
+  const ordered = (value: object) => JSON.stringify(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)));
+  return ordered(a) === ordered(b);
+}
+
+export function vaultRestoreLoss(
+  current: VaultMemorySnapshot,
+  backup: VaultMemorySnapshot,
+): VaultRestoreLoss {
+  const missing = (now: { id: string }[], then: { id: string }[]): number => {
+    const kept = new Set(then.map((item) => item.id));
+    return now.filter((item) => !kept.has(item.id)).length;
+  };
+  const changed = (now: { id: string }[], then: { id: string }[]): number => {
+    const before = new Map(then.map((item) => [item.id, item]));
+    return now.filter((item) => {
+      const old = before.get(item.id);
+      return old !== undefined && !sameContents(item, old);
+    }).length;
+  };
+  return {
+    changed:
+      changed(current.entries, backup.entries) +
+      changed(current.messenger.contacts, backup.messenger.contacts) +
+      changed(current.messenger.history, backup.messenger.history) +
+      changed(current.messenger.inbox, backup.messenger.inbox) +
+      changed(current.messenger.outbox, backup.messenger.outbox),
+    songs:
+      missing(current.messenger.inbox, backup.messenger.inbox) +
+      missing(current.messenger.outbox, backup.messenger.outbox),
+    records:
+      missing(current.entries, backup.entries) +
+      missing(current.messenger.contacts, backup.messenger.contacts) +
+      missing(current.messenger.history, backup.messenger.history),
+  };
+}
+
+export type RestoreVaultBackupOptions = {
   masterPassphrase: string;
   backupJson: VaultBlob;
   fileSizeBytes: number;
   lifecycle: VaultLifecycleTicket;
   readMemory: () => VaultMemorySnapshot;
   applyMemory: (snapshot: VaultMemorySnapshot) => void;
-}): Promise<void> {
+  /** Asked before anything is replaced. Returning false leaves the vault as it is. */
+  confirmReplace: (loss: VaultRestoreLoss) => boolean;
+};
+
+export type RestoreVaultBackupResult =
+  | { restored: false }
+  /** Songs the backup lists but whose audio is not on this device. Backups hold no audio. */
+  | { restored: true; songsWithoutAudio: number };
+
+export async function restoreVaultBackupFromFileCore(
+  options: RestoreVaultBackupOptions,
+): Promise<RestoreVaultBackupResult> {
   assertVaultBackupImportSize(options.fileSizeBytes);
   assertVaultBlobKdfParameters(options.backupJson);
   const payload = await openVault(options.masterPassphrase, options.backupJson);
   assertVaultSessionActive(options.lifecycle.vaultSession);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  if (!options.confirmReplace(vaultRestoreLoss(options.readMemory(), payload))) {
+    return { restored: false };
+  }
   const generation = currentVaultLockGeneration();
+  assertVaultSessionActive(options.lifecycle.vaultSession);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
   await executeVaultSealAndCommit(generation, async () =>
     sealVault(
@@ -81,18 +136,16 @@ export async function restoreVaultBackupFromFileCore(options: {
   };
   options.applyMemory(snapshot);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  await reconcileMessengerAttachments(options.readMemory().messenger);
+  const { missingBlobMetaRemoved } = await reconcileMessengerAttachments(
+    options.readMemory().messenger,
+  );
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  return { restored: true, songsWithoutAudio: missingBlobMetaRemoved };
 }
 
-export async function restoreVaultBackupFromFile(options: {
-  masterPassphrase: string;
-  backupJson: VaultBlob;
-  fileSizeBytes: number;
-  lifecycle: VaultLifecycleTicket;
-  readMemory: () => VaultMemorySnapshot;
-  applyMemory: (snapshot: VaultMemorySnapshot) => void;
-}): Promise<void> {
+export async function restoreVaultBackupFromFile(
+  options: RestoreVaultBackupOptions,
+): Promise<RestoreVaultBackupResult> {
   return runVaultOperationExclusive(() => restoreVaultBackupFromFileCore(options));
 }
 

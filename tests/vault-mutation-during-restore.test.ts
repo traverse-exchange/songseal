@@ -78,6 +78,7 @@ describe("mutations during backup restore (UI handler regression)", () => {
     __test_setSaveVaultTxCompleteDelayMs(120);
 
     const restorePromise = restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson,
       fileSizeBytes: 4096,
@@ -143,6 +144,7 @@ describe("mutations during backup restore (UI handler regression)", () => {
     __test_setSaveVaultTxCompleteDelayMs(120);
 
     const restorePromise = restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson,
       fileSizeBytes: 4096,
@@ -212,6 +214,7 @@ describe("mutations during backup restore (UI handler regression)", () => {
     __test_setSaveVaultTxCompleteDelayMs(80);
 
     const restorePromise = restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson,
       fileSizeBytes: 4096,

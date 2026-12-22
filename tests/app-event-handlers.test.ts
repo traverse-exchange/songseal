@@ -134,6 +134,7 @@ describe("application event-handler flows", () => {
 
     await expect(
       restoreVaultBackupFromFile({
+        confirmReplace: () => true,
         masterPassphrase: master,
         backupJson: backup,
         fileSizeBytes: 4096,
