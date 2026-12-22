@@ -1,10 +1,10 @@
 # Songseal threat model
 
-Songseal is a browser-only tool that hides password-protected messages in the least significant bits of 16-bit PCM WAV audio. This document states what that design does and does not protect against.
+Songseal is an offline desktop, phone and web app that hides password-protected messages in the least significant bits of 16-bit PCM WAV audio. This document states what that design does and does not protect against.
 
 ## Trust assumptions
 
-- You trust the browser and device you run Songseal in for the duration of use.
+- You trust the device, and any browser, you run Songseal in for the duration of use.
 - You use a strong, unique password and share it only off-network (in person, pass card, etc.).
 - Encoded songs stay in **lossless WAV**. Re-encoding to MP3, AAC, or streaming formats destroys the payload.
 
@@ -12,7 +12,7 @@ Songseal is a browser-only tool that hides password-protected messages in the le
 
 | Threat | Mitigation |
 |--------|------------|
-| Casual inspection of LSBs for a static “Songseal” marker | **Format v3** (and v2) embed only a random salt at length-derived positions and password-keyed ciphertext. There is no plaintext `SS01` / magic header in new encodings. |
+| Casual inspection of LSBs for a static “Songseal” marker | **Format v4** (and v3 and v2) embed only a random salt at length-derived positions and password-keyed ciphertext. There is no plaintext `SS01` / magic header in new encodings. |
 | Confidentiality of the hidden message without the password | AES-256-GCM after PBKDF2-SHA256 (600,000 iterations) with per-message salt and IV. |
 | Integrity of the hidden message payload | GCM authentication tag; wrong password, tampered embedded bits, or truncation fails decryption. |
 | Network disclosure of audio, message, or password | No backend; processing is local. |
@@ -29,21 +29,21 @@ Songseal is a browser-only tool that hides password-protected messages in the le
 | Lossy re-compression or format conversion | Destroys LSB payload. |
 | Long-term secrecy if the password is recorded or leaked | Cryptography cannot fix credential compromise. |
 | Memory remanence on the device | See **Honesty caveats** below; vault auto-lock clears references and zeros `Uint8Array` buffers where used. |
-| Specialized steganalysis | See **Honesty caveats** below; format v2 removes trivial magic-byte detection only. |
+| Specialized steganalysis | See **Honesty caveats** below; formats v2 and later remove trivial magic-byte detection only. |
 
 ## Honesty caveats
 
 ### Steganography is not provably undetectable
 
-Removing the recognizable static header (format v2) stops **trivial signature detection**—for example, grepping LSBs for a fixed magic string. It does **not** prove or guarantee **statistical undetectability**. An adversary with a matching original file can still diff WAVs and see LSB changes; specialized steganalysis may also flag unnatural LSB patterns. Songseal’s goal is indistinguishability from casual inspection and absence of a public format marker, not resistance to a skilled steganalyst with side information.
+Removing the recognizable static header (format v2 and later) stops **trivial signature detection**—for example, grepping LSBs for a fixed magic string. It does **not** prove or guarantee **statistical undetectability**. An adversary with a matching original file can still diff WAVs and see LSB changes; specialized steganalysis may also flag unnatural LSB patterns. Songseal’s goal is indistinguishability from casual inspection and absence of a public format marker, not resistance to a skilled steganalyst with side information.
 
 ### Memory wiping is best-effort in the browser
 
 Calling `buffer.fill(0)` on `Uint8Array` values (vault lock, crypto helpers) is **best-effort hygiene**. It cannot guarantee that every copy of a secret has been erased from the JavaScript engine, browser internals, garbage-collected objects, WASM, WebCrypto handles, or OS memory. Passwords held as JavaScript **strings** are not zeroable at all; locking the vault clears application references but not underlying runtime copies.
 
-## Decrypt behavior (v3 / v2 / v1)
+## Decrypt behavior (v4 / v3 / v2 / v1)
 
-Without the correct password, decryption fails with the same authentication error whether the WAV contains a v3/v2 payload or is an ordinary unencoded song (v3 is attempted first, then v2, then legacy v1).
+Without the correct password, decryption fails with the same authentication error whether the WAV contains a v4, v3 or v2 payload or is an ordinary unencoded song (v4 is attempted first, then v3, v2 and legacy v1).
 
 ## Legacy formats v1 and v2
 
@@ -72,7 +72,8 @@ What still requires **physical-device verification** (not asserted by CI):
 Other mobile notes:
 
 - **Android**: `android:allowBackup="false"`, `fullBackupContent="false"`, and data-extraction rules exclude vault data from cloud/device backup.
-- **iOS**: `ITSAppUsesNonExemptEncryption` is `false` (standard AES in the app only — verify annually for export compliance).
+- **iOS**: Songseal does not exclude its storage from device backups. An iCloud or computer backup may include the encrypted vault and the unencrypted WAV files in the inbox and outbox. This has not been checked on a device.
+- **iOS**: `ITSAppUsesNonExemptEncryption` is `false`. All encryption uses the system web view's Web Crypto, and none is implemented in the app. The account holder must confirm this answer before the first upload and check whether a yearly US self-classification report is due.
 - Songseal does not open application network sockets for user content; `INTERNET` on Android is required by the Capacitor host WebView, not for exfiltration.
 
 ## Phase 1 Messenger — local inbox/outbox storage

@@ -42,9 +42,9 @@ export function uint8ArrayToBase64(data: Uint8Array, chunkBytes = BASE64_ENCODE_
   return btoa(chunks.join(""));
 }
 
-function sanitizeFileName(name: string): string {
-  const base = name.trim() || "songseal-encoded.wav";
-  const withExt = base.toLowerCase().endsWith(".wav") ? base : `${base}.wav`;
+function sanitizeFileName(name: string, extension: string, fallback: string): string {
+  const base = name.trim() || fallback;
+  const withExt = base.toLowerCase().endsWith(extension) ? base : `${base}${extension}`;
   return withExt.replace(/[/\\?%*:|"<>]/g, "-");
 }
 
@@ -52,15 +52,17 @@ export function isCapacitorNativePlatform(deps: MobileSaveDeps = defaultDeps()):
   return deps.isNativePlatform();
 }
 
+type ShareText = { title: string; text: string; dialogTitle: string };
+
 /**
- * Writes a WAV to app cache via the native filesystem bridge, then opens the system share sheet.
+ * Writes a file to app cache via the native filesystem bridge, then opens the system share sheet.
  */
-export async function saveWavViaCapacitor(
+async function shareFileViaCapacitor(
   blob: Blob,
-  suggestedName: string,
-  deps: MobileSaveDeps = defaultDeps(),
+  fileName: string,
+  shareText: ShareText,
+  deps: MobileSaveDeps,
 ): Promise<SaveWavResult> {
-  const fileName = sanitizeFileName(suggestedName);
   const relativePath = `exports/${Date.now()}-${fileName}`;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const base64 = uint8ArrayToBase64(bytes);
@@ -80,10 +82,8 @@ export async function saveWavViaCapacitor(
 
     try {
       await deps.share.share({
-        title: "Songseal encoded WAV",
-        text: "Lossless encoded audio — keep as WAV and share the password separately.",
+        ...shareText,
         url: uri,
-        dialogTitle: "Save or share WAV",
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -104,4 +104,39 @@ export async function saveWavViaCapacitor(
       // Best-effort cleanup of cache export.
     }
   }
+}
+
+export function saveWavViaCapacitor(
+  blob: Blob,
+  suggestedName: string,
+  deps: MobileSaveDeps = defaultDeps(),
+): Promise<SaveWavResult> {
+  return shareFileViaCapacitor(
+    blob,
+    sanitizeFileName(suggestedName, ".wav", "songseal-encoded.wav"),
+    {
+      title: "Songseal encoded WAV",
+      text: "Lossless encoded audio — keep as WAV and share the password separately.",
+      dialogTitle: "Save or share WAV",
+    },
+    deps,
+  );
+}
+
+/** Phone web views ignore download links, so a backup has to leave through the share sheet. */
+export function saveVaultBackupViaCapacitor(
+  blob: Blob,
+  suggestedName: string,
+  deps: MobileSaveDeps = defaultDeps(),
+): Promise<SaveWavResult> {
+  return shareFileViaCapacitor(
+    blob,
+    sanitizeFileName(suggestedName, ".json", "songseal-vault-backup.json"),
+    {
+      title: "Songseal vault backup",
+      text: "Encrypted vault backup. Your master passphrase is needed to open it.",
+      dialogTitle: "Save vault backup",
+    },
+    deps,
+  );
 }

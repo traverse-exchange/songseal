@@ -12,6 +12,7 @@ import {
   type PassphraseOptions,
   type PasswordOptions,
 } from "./lib/password";
+import { isCapacitorNativePlatform, saveVaultBackupViaCapacitor } from "./lib/mobile-save";
 import { saveWavBlob } from "./lib/save-wav";
 import { maxMessageBytes, StegoError } from "./lib/stego";
 import { MessengerController } from "./lib/messenger/controller";
@@ -917,10 +918,21 @@ async function exportVault(): Promise<void> {
     return;
   }
   const file = new Blob([JSON.stringify(blob, null, 2)], { type: "application/json" });
+  const fileName = "songseal-vault-backup.json";
+  if (isCapacitorNativePlatform()) {
+    try {
+      const result = await saveVaultBackupViaCapacitor(file, fileName);
+      if (result === "saved") setStatus("vault-status", "Encrypted vault backup shared.", "ok");
+      else setStatus("vault-status", "Backup cancelled. Nothing was saved.");
+    } catch {
+      setStatus("vault-status", "Could not export the backup.", "error");
+    }
+    return;
+  }
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "songseal-vault-backup.json";
+  link.download = fileName;
   link.click();
   URL.revokeObjectURL(url);
   setStatus("vault-status", "Encrypted vault backup downloaded.", "ok");
@@ -1269,6 +1281,8 @@ function bindUi(): void {
     if (!generatedSecret) generateCreatorSecret();
     $("pass-card").scrollIntoView({ behavior: "smooth", block: "center" });
   });
+  // Phone web views have no print support.
+  $("print-pass-card").classList.toggle("hidden", isCapacitorNativePlatform());
   $("print-pass-card").addEventListener("click", () => {
     if (!generatedSecret) generateCreatorSecret();
     window.print();

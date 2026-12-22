@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   BASE64_ENCODE_CHUNK_BYTES,
+  saveVaultBackupViaCapacitor,
   saveWavViaCapacitor,
   uint8ArrayToBase64,
   type MobileSaveDeps,
@@ -76,5 +77,25 @@ describe("saveWavViaCapacitor", () => {
     await saveWavViaCapacitor(blob, 'bad/name:"test"', deps);
     const writeArg = vi.mocked(deps.filesystem.writeFile).mock.calls[0]![0];
     expect(writeArg.path).toMatch(/bad-name--test-\.wav$/);
+  });
+});
+
+describe("saveVaultBackupViaCapacitor", () => {
+  it("shares the backup as JSON and removes the cached copy", async () => {
+    const deps = mockDeps();
+    const blob = new Blob(['{"v":1}'], { type: "application/json" });
+    expect(await saveVaultBackupViaCapacitor(blob, "songseal-vault-backup.json", deps)).toBe("saved");
+    const written = vi.mocked(deps.filesystem.writeFile).mock.calls[0]![0];
+    expect(written.path).toMatch(/songseal-vault-backup\.json$/);
+    expect(atob(written.data as string)).toBe('{"v":1}');
+    expect(deps.share.share).toHaveBeenCalledOnce();
+    expect(deps.filesystem.deleteFile).toHaveBeenCalledOnce();
+  });
+
+  it("reports a dismissed share sheet as cancelled", async () => {
+    const deps = mockDeps({ share: { share: vi.fn().mockRejectedValue(new Error("Share canceled")) } });
+    const result = await saveVaultBackupViaCapacitor(new Blob(["{}"]), "backup", deps);
+    expect(result).toBe("cancelled");
+    expect(vi.mocked(deps.filesystem.writeFile).mock.calls[0]![0].path).toMatch(/backup\.json$/);
   });
 });

@@ -11,7 +11,7 @@ Songseal is a local-only steganography tool. This policy describes supported rel
 | Format v1 encoded WAV | Decrypt only | Legacy encodings; new seals use format v4 |
 | Format v2 encoded WAV | Decrypt only | Legacy; new seals use format v4 |
 | Format v3 encoded WAV | Decrypt only | Prior default; new seals use format v4 |
-| Phase 1 Messenger (draft PR) | Best-effort | Local-only layer; see [docs/PHASE1_MESSENGER.md](./docs/PHASE1_MESSENGER.md) |
+| Phase 1 Messenger | Best-effort | Local-only layer; see [docs/PHASE1_MESSENGER.md](./docs/PHASE1_MESSENGER.md) |
 
 We do not provide security support for forked builds, unofficial mirrors, or installers built outside the repository’s **Release desktop** workflow.
 
@@ -112,7 +112,7 @@ The following are generally **out of scope** for core Songseal security claims:
 
 ## Messenger security boundaries (Phase 1)
 
-When Messenger is enabled (draft on `main` via PR #9):
+Contacts, inbox, outbox and history:
 
 | Asset | Protection |
 | --- | --- |
