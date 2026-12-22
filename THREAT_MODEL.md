@@ -59,7 +59,7 @@ What is **enforced in repository config/code** (and covered by automated policy 
 | --- | --- |
 | Web bundle CSP | `index.html` meta policy: `connect-src 'none'`, no remote script/style hosts |
 | Capacitor | `server.allowNavigation: []`, `cleartext: false`, `androidScheme: https` |
-| Android | `network_security_config.xml`: no cleartext, system CAs only; `MainActivity` `BridgeWebViewClient` blocks non-local `http://` / `https://` in `shouldInterceptRequest` and navigation |
+| Android | No `INTERNET` permission, so the system refuses connections; `network_security_config.xml`: no cleartext, system CAs only; `MainActivity` `BridgeWebViewClient` blocks non-local `http://` / `https://` in `shouldInterceptRequest` and navigation |
 | iOS | ATS: no arbitrary loads / no arbitrary web content loads; `OfflineWebViewNavigation` cancels external WKWebView navigations |
 | Shared policy | `src/lib/mobile-net-policy.ts` (unit-tested URL rules) |
 
@@ -74,7 +74,7 @@ Other mobile notes:
 - **Android**: `android:allowBackup="false"`, `fullBackupContent="false"`, and data-extraction rules exclude vault data from cloud/device backup.
 - **iOS**: Songseal does not exclude its storage from device backups. An iCloud or computer backup may include the encrypted vault and the unencrypted WAV files in the inbox and outbox. This has not been checked on a device.
 - **iOS**: `ITSAppUsesNonExemptEncryption` is `false`. All encryption uses the system web view's Web Crypto, and none is implemented in the app. The account holder must confirm this answer before the first upload and check whether a yearly US self-classification report is due.
-- Songseal does not open application network sockets for user content; `INTERNET` on Android is required by the Capacitor host WebView, not for exfiltration.
+- Songseal's code opens no network connections. Browser components can open their own: see the [observations](docs/OFFLINE_QUALIFICATION.md) for two that were found and stopped.
 
 ## Phase 1 Messenger — local inbox/outbox storage
 
