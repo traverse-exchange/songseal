@@ -1,0 +1,151 @@
+{
+ "covers": [
+  "lossydecoded-0372",
+  "lossydecoded-0373",
+  "lossydecoded-0374",
+  "lossless16-0000",
+  "lossless16-0001",
+  "lossless16-0002",
+  "speech8k-0480",
+  "speech8k-0482",
+  "speech8k-0484"
+ ],
+ "results": {
+  "copy with title tags": {
+   "file": {
+    "opens": 9
+   },
+   "backTo16BitWav": {
+    "opens": 9
+   }
+  },
+  "FLAC 16-bit": {
+   "file": {
+    "refused: Please upload the encoded WAV file. Lossy formats strip the hidden message.": 9
+   },
+   "backTo16BitWav": {
+    "opens": 9
+   }
+  },
+  "ALAC": {
+   "file": {
+    "refused: Please upload the encoded WAV file. Lossy formats strip the hidden message.": 9
+   },
+   "backTo16BitWav": {
+    "opens": 9
+   }
+  },
+  "WavPack": {
+   "file": {
+    "refused: Please upload the encoded WAV file. Lossy formats strip the hidden message.": 9
+   },
+   "backTo16BitWav": {
+    "opens": 9
+   }
+  },
+  "AIFF 16-bit": {
+   "file": {
+    "refused: Please upload the encoded WAV file. Lossy formats strip the hidden message.": 9
+   },
+   "backTo16BitWav": {
+    "opens": 9
+   }
+  },
+  "WAV 24-bit": {
+   "file": {
+    "refused: Songseal messages live in 16-bit WAV files. Please upload the original encoded WAV.": 9
+   },
+   "backTo16BitWav": {
+    "opens": 9
+   }
+  },
+  "WAV 32-bit float": {
+   "file": {
+    "refused: Songseal messages live in 16-bit WAV files. Please upload the original encoded WAV.": 9
+   },
+   "backTo16BitWav": {
+    "opens": 9
+   }
+  },
+  "volume down 0.1 dB": {
+   "file": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "volume down 6.02 dB (half)": {
+   "file": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "dithered on export (24 to 16-bit)": {
+   "file": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "trim 0.1 s from the end": {
+   "file": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "resampled to 48 kHz": {
+   "file": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "WAV 8-bit": {
+   "file": {
+    "refused: Songseal messages live in 16-bit WAV files. Please upload the original encoded WAV.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "MP3 320 kbit/s": {
+   "file": {
+    "refused: Please upload the encoded WAV file. Lossy formats strip the hidden message.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "AAC 256 kbit/s": {
+   "file": {
+    "refused: Please upload the encoded WAV file. Lossy formats strip the hidden message.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "Ogg Vorbis quality 10": {
+   "file": {
+    "refused: Please upload the encoded WAV file. Lossy formats strip the hidden message.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  },
+  "Opus 256 kbit/s": {
+   "file": {
+    "refused: Please upload the encoded WAV file. Lossy formats strip the hidden message.": 9
+   },
+   "backTo16BitWav": {
+    "refused: Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.": 9
+   }
+  }
+ }
+}

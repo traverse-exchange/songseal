@@ -1,0 +1,177 @@
+[
+ {
+  "seconds": 30,
+  "bytes": 100,
+  "runs": 3,
+  "sealMs": {
+   "median": 249,
+   "min": 248,
+   "max": 292
+  },
+  "openMs": {
+   "median": 212,
+   "min": 198,
+   "max": 265
+  },
+  "wrongPasswordMs": {
+   "median": 613,
+   "min": 565,
+   "max": 639
+  },
+  "peakMiB": {
+   "median": 72,
+   "min": 72,
+   "max": 73
+  }
+ },
+ {
+  "seconds": 180,
+  "bytes": 100,
+  "runs": 3,
+  "sealMs": {
+   "median": 275,
+   "min": 275,
+   "max": 321
+  },
+  "openMs": {
+   "median": 215,
+   "min": 205,
+   "max": 222
+  },
+  "wrongPasswordMs": {
+   "median": 635,
+   "min": 619,
+   "max": 645
+  },
+  "peakMiB": {
+   "median": 125,
+   "min": 124,
+   "max": 162
+  }
+ },
+ {
+  "seconds": 300,
+  "bytes": 100,
+  "runs": 3,
+  "sealMs": {
+   "median": 293,
+   "min": 292,
+   "max": 307
+  },
+  "openMs": {
+   "median": 214,
+   "min": 201,
+   "max": 220
+  },
+  "wrongPasswordMs": {
+   "median": 661,
+   "min": 637,
+   "max": 759
+  },
+  "peakMiB": {
+   "median": 207,
+   "min": 207,
+   "max": 211
+  }
+ },
+ {
+  "seconds": 1800,
+  "bytes": 100,
+  "runs": 3,
+  "sealMs": {
+   "median": 523,
+   "min": 461,
+   "max": 572
+  },
+  "openMs": {
+   "median": 215,
+   "min": 213,
+   "max": 270
+  },
+  "wrongPasswordMs": {
+   "median": 629,
+   "min": 613,
+   "max": 714
+  },
+  "peakMiB": {
+   "median": 666,
+   "min": 666,
+   "max": 666
+  }
+ },
+ {
+  "seconds": 180,
+  "bytes": 10000,
+  "runs": 3,
+  "sealMs": {
+   "median": 436,
+   "min": 380,
+   "max": 475
+  },
+  "openMs": {
+   "median": 326,
+   "min": 305,
+   "max": 402
+  },
+  "wrongPasswordMs": {
+   "median": 686,
+   "min": 647,
+   "max": 794
+  },
+  "peakMiB": {
+   "median": 167,
+   "min": 167,
+   "max": 182
+  }
+ },
+ {
+  "seconds": 180,
+  "bytes": 100000,
+  "runs": 3,
+  "sealMs": {
+   "median": 1005,
+   "min": 1001,
+   "max": 1219
+  },
+  "openMs": {
+   "median": 1051,
+   "min": 945,
+   "max": 1135
+  },
+  "wrongPasswordMs": {
+   "median": 688,
+   "min": 640,
+   "max": 748
+  },
+  "peakMiB": {
+   "median": 169,
+   "min": 168,
+   "max": 170
+  }
+ },
+ {
+  "seconds": 180,
+  "bytes": 1000000,
+  "runs": 3,
+  "sealMs": {
+   "median": 11697,
+   "min": 10331,
+   "max": 12381
+  },
+  "openMs": {
+   "median": 11721,
+   "min": 10135,
+   "max": 11868
+  },
+  "wrongPasswordMs": {
+   "median": 635,
+   "min": 583,
+   "max": 717
+  },
+  "peakMiB": {
+   "median": 172,
+   "min": 149,
+   "max": 174
+  }
+ }
+]

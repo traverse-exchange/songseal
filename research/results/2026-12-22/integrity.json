@@ -1,0 +1,58 @@
+{
+ "round trip, ascii": {
+  "runs": 500,
+  "exact": 500
+ },
+ "round trip, accents, Arabic, Chinese, emoji": {
+  "runs": 500,
+  "exact": 500
+ },
+ "message at exactly the capacity limit": {
+  "runs": 50,
+  "exact": 50
+ },
+ "message one byte over the limit": {
+  "runs": 50,
+  "refused": 50
+ },
+ "text with half of a surrogate pair": {
+  "runs": 1,
+  "WRONG TEXT": 1
+ },
+ "samples that carry the message": {
+  "used": 616,
+  "of": 44100
+ },
+ "flip the low bit of each used sample, one at a time": {
+  "runs": 616,
+  "refused": 616
+ },
+ "flip the low bit of one unused sample": {
+  "runs": 300,
+  "exact": 300
+ },
+ "replace all bits except the low bit with other audio": {
+  "runs": 20,
+  "exact": 20
+ },
+ "remove one sample from the start": {
+  "runs": 1,
+  "refused": 1
+ },
+ "remove one sample from the end": {
+  "runs": 1,
+  "refused": 1
+ },
+ "add one silent sample at the end": {
+  "runs": 1,
+  "refused": 1
+ },
+ "wrong password": {
+  "runs": 1000,
+  "refused": 1000
+ },
+ "untouched audio": {
+  "runs": 1000,
+  "refused": 1000
+ }
+}

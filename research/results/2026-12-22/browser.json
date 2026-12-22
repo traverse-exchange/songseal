@@ -1,0 +1,178 @@
+{
+ "browser": "Chromium 159.0.8154.112",
+ "deviceRate": 44100,
+ "imports": {
+  "WAV 16-bit 44.1 kHz": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 0,
+   "maxStep": 0
+  },
+  "WAV 16-bit 96 kHz": {
+   "rate": 96000,
+   "channels": 2,
+   "frames": 960000,
+   "referenceFrames": 960000,
+   "changedPct": 0,
+   "maxStep": 0
+  },
+  "WAV 24-bit": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 0,
+   "maxStep": 0
+  },
+  "WAV 32-bit float": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 0.817,
+   "maxStep": 1
+  },
+  "WAV 64-bit float": {
+   "error": "Could not decode this audio file. Try WAV, MP3, FLAC, OGG, or M4A."
+  },
+  "WAV mu-law": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 98.431,
+   "maxStep": 514
+  },
+  "AIFF 16-bit": {
+   "error": "Could not decode this audio file. Try WAV, MP3, FLAC, OGG, or M4A."
+  },
+  "FLAC 16-bit 44.1 kHz": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 0.386,
+   "maxStep": 1
+  },
+  "FLAC 16-bit 48 kHz": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 440999,
+   "referenceFrames": 480000,
+   "changedPct": null,
+   "maxStep": null
+  },
+  "FLAC 16-bit 96 kHz": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 440999,
+   "referenceFrames": 960000,
+   "changedPct": null,
+   "maxStep": null
+  },
+  "FLAC 16-bit 22.05 kHz": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 220500,
+   "changedPct": null,
+   "maxStep": null
+  },
+  "FLAC 16-bit 5.1": {
+   "rate": 44100,
+   "channels": 6,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 0.386,
+   "maxStep": 1
+  },
+  "MP3 320 kbit/s": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 97.464,
+   "maxStep": 539
+  },
+  "Ogg Vorbis": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 99.671,
+   "maxStep": 1252
+  },
+  "Opus": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 440999,
+   "referenceFrames": 480000,
+   "changedPct": null,
+   "maxStep": null
+  },
+  "AAC in M4A": {
+   "rate": 44100,
+   "channels": 2,
+   "frames": 441000,
+   "referenceFrames": 441000,
+   "changedPct": 98.999,
+   "maxStep": 2044
+  },
+  "ALAC in M4A": {
+   "error": "Could not decode this audio file. Try WAV, MP3, FLAC, OGG, or M4A."
+  }
+ },
+ "interopHashes": {
+  "mono-8k": "ce799817501986093c5d8d63f3c8286aea1d7a4b22f8433502a76e20dc16ab6c",
+  "stereo-44k": "86d6719d36b407ae5ed5e2d080902c85aee91afe6a904b8224d8f39336bdf4e2",
+  "six-channel-48k": "8477a4ead9828e05d1dc2a974c148f6dfbdc0f92fa742e715cf5c1123eed3bba"
+ },
+ "opensPythonFile": "sealed by the second encoder",
+ "opensNodeFile": "Ünïcode 音楽 🎵 مرحبا",
+ "timing": [
+  {
+   "seconds": 30,
+   "bytes": 100,
+   "sealMs": 216,
+   "openMs": 223,
+   "wrongPasswordMs": 687
+  },
+  {
+   "seconds": 180,
+   "bytes": 100,
+   "sealMs": 242,
+   "openMs": 244,
+   "wrongPasswordMs": 636
+  },
+  {
+   "seconds": 300,
+   "bytes": 100,
+   "sealMs": 252,
+   "openMs": 228,
+   "wrongPasswordMs": 624
+  },
+  {
+   "seconds": 1800,
+   "bytes": 100,
+   "sealMs": 455,
+   "openMs": 249,
+   "wrongPasswordMs": 628
+  },
+  {
+   "seconds": 180,
+   "bytes": 10000,
+   "sealMs": 389,
+   "openMs": 333,
+   "wrongPasswordMs": 610
+  },
+  {
+   "seconds": 180,
+   "bytes": 100000,
+   "sealMs": 1589,
+   "openMs": 1597,
+   "wrongPasswordMs": 704
+  }
+ ]
+}
