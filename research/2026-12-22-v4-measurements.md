@@ -2,7 +2,7 @@
 
 **Code measured:** `e059854` on `main`, format v4 encoder, unmodified.
 **Raw results:** [`results/2026-12-22/`](./results/2026-12-22/). **To repeat:** [`scripts/run_all.sh`](./scripts/run_all.sh).
-**Status:** one run, by the same Claude session that wrote the scripts. Nobody independent has reviewed it.
+**Status:** run twice, by the same Claude session that wrote the scripts. The second run started from an empty folder and gave identical results, apart from timings. Nobody independent has reviewed it.
 
 ## Summary
 
@@ -14,7 +14,7 @@
 | How much does the audio change? | Never more than one step out of 65,536 per sample. No listening test was done. |
 | Which conversions keep the message? | Lossless ones, but Songseal opens only 16-bit WAV, so other files must be converted back first. |
 | Does importing music keep it intact? | 16- and 24-bit WAV yes. **Not FLAC**, which is slightly altered, or resampled if its rate differs from the device's. |
-| Do different implementations agree? | Yes: Node, Chromium and a second decoder written from the specification. |
+| Do different implementations agree? | Yes: Node on Linux, Windows and macOS, Chromium on Linux, and a second codec written from the specification. |
 | Can someone tell that a song is sealed? | Measured, and reported separately. See [Detectability](#detectability). |
 
 ## Test audio
@@ -112,7 +112,7 @@ Measured in Chromium 159 on Linux, with an audio device rate of 44.1 kHz. The cl
 
 - [`songseal_ref.py`](./scripts/songseal_ref.py) is a second codec, written from `SPECIFICATION.md` in Python with different crypto libraries. It opens the frozen v1, v2, v3 and v4 files, and its v4 output for the reference input is bit-identical.
 - Node 24 and Chromium 159 produced byte-identical sealed files for three fixed inputs (1, 2 and 6 channels). Chromium opened files made by Node and by the Python codec, and the Python codec opened Node's files.
-- The [interoperability workflow](../.github/workflows/research-interop.yml) repeats the Node and Python checks on Linux, Windows and macOS runners. Its result is on the pull request.
+- The [interoperability workflow](../.github/workflows/research-interop.yml) repeated the Node and Python checks on Linux, Windows and macOS. All three produced byte-identical files, and the Python codec opened them ([run](https://github.com/traverse-exchange/songseal/actions/runs/51116077781)).
 - The author of the Python codec had already read the app's source, so it is a second implementation but not a fully independent one.
 - **Not tested:** Firefox, Safari, the packaged desktop apps, Android and iPhone.
 
