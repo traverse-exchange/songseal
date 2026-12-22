@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Run a command while an Android emulator counts one app's outside network use.
+
+Android gives every app its own user ID. Firewall rules count each packet that ID, or
+an isolated web renderer, sends anywhere but the device itself. System name lookups are
+sent by a shared service, so they are read from that service's log, which records the
+asking app. Needs a device where adb can become root, such as an AOSP emulator.
+
+The same rules must first catch traffic sent on purpose under the app's own user ID.
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ISOLATED = "90000-99999"  # App zygote and isolated service user IDs.
+CONTROL_ADDRESSES = {"iptables": "192.0.2.1", "ip6tables": "2001:db8::1"}
+
+
+def adb(*arguments, check=True):
+    return subprocess.run(["adb", *arguments], check=check, capture_output=True, text=True, errors="replace", timeout=90).stdout
+
+
+def parse_counters(listing, count=2):
+    """Packet totals of the first rules in an `iptables -nvxL` listing."""
+    rows = [line.split() for line in listing.splitlines()[2:2 + count]]
+    if len(rows) != count or not all(row and row[0].isdigit() and "owner" in row for row in rows):
+        raise ValueError("Unexpected firewall listing: " + listing[:400])
+    return sum(int(row[0]) for row in rows)
+
+
+def find_lookups(dump, uid):
+    """The log lines for one user ID. Each starts with its time, which keeps them distinct."""
+    return {line.strip() for line in dump.splitlines() if re.search(rf"\buid={uid}\b", line)}
+
+
+class Observer:
+    def __init__(self, package, evidence):
+        self.evidence = evidence
+        adb("root")
+        adb("wait-for-device")
+        if adb("shell", "id", "-u").strip() != "0":
+            raise SystemExit("The device does not allow root")
+        found = re.search(rf"^package:{re.escape(package)} uid:(\d+)", adb("shell", "pm", "list", "packages", "-U", package), re.M)
+        if not found:
+            raise SystemExit(package + " is not installed")
+        self.uid = found[1]
+        adb("shell", "am", "force-stop", package)
+        for tool in CONTROL_ADDRESSES:
+            for owner in (ISOLATED, self.uid):
+                adb("shell", tool, "-w", "-I", "OUTPUT", "1", "!", "-o", "lo", "-m", "owner", "--uid-owner", owner)
+
+    def packets(self, label):
+        totals = {}
+        for tool in CONTROL_ADDRESSES:
+            listing = adb("shell", tool, "-w", "-nvxL", "OUTPUT")
+            (self.evidence / f"{label}-{tool}.txt").write_text(listing)
+            totals[tool] = parse_counters(listing)
+        return totals
+
+    def lookups(self, label):
+        dump = adb("shell", "dumpsys", "dnsresolver")
+        (self.evidence / f"{label}-dnsresolver.txt").write_text(dump)
+        return find_lookups(dump, self.uid)
+
+    def control(self):
+        for address in CONTROL_ADDRESSES.values():
+            adb("shell", f"echo x | su {self.uid} toybox nc -u -w 1 {address} 9", check=False)
+        adb("shell", f"su {self.uid} ping -c 1 -W 1 songseal-observer-control.example.com", check=False)
+
+    def reset(self):
+        for tool in CONTROL_ADDRESSES:
+            adb("shell", tool, "-w", "-Z", "OUTPUT")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--package", required=True)
+    parser.add_argument("--evidence", required=True, type=Path)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    options = parser.parse_args()
+    command = options.command[1:] if options.command[:1] == ["--"] else options.command
+    if not command:
+        parser.error("a command is required")
+    options.evidence.mkdir(parents=True, exist_ok=True)
+
+    observer, problems = Observer(options.package, options.evidence), []
+    before = observer.lookups("before")
+    observer.control()
+    control_packets, control_lookups = observer.packets("control"), observer.lookups("control") - before
+    known = before | control_lookups
+    # The emulator may have no IPv6 route, in which case no IPv6 packet can leave it either.
+    if not control_packets["iptables"]:
+        problems.append("Control not observed: outside packet")
+    if not control_lookups:
+        problems.append("Control not observed: name lookup")
+    observer.reset()
+
+    # The log only covers the last few minutes, so collect it throughout the run.
+    process, lookups = subprocess.Popen(command), set()
+    while True:
+        try:
+            status = process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            status = None
+        lookups |= observer.lookups("application") - known
+        if status is not None:
+            break
+    if status:
+        problems.append(f"The command failed with status {status}")
+    packets = observer.packets("application")
+    if any(packets.values()):
+        problems.append("The app sent packets off the device")
+    if lookups:
+        problems.append("The app looked up names")
+    report = {"passed": not problems, "user_id": observer.uid, "control_packets": control_packets, "control_lookups": sorted(control_lookups),
+              "application_packets": packets, "application_lookups": sorted(lookups), "problems": problems}
+    (options.evidence / "report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
