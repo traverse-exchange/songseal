@@ -45,6 +45,18 @@ describe("release and qualification workflow boundaries", () => {
     const paths = upload.with.path.trim().split(/\s+/);
     expect(paths.sort()).toEqual(["release/*.AppImage", "release/*.deb", "release/*.dmg", "release/*.exe", "release/*.zip"]);
   });
+  it("tests the installed app before any release", () => {
+    const { jobs } = doc.toJS();
+    expect(jobs.release.needs).toEqual(["supply-chain", "installed-app"]);
+    expect(jobs["installed-app"].permissions).toEqual({contents:"read", attestations:"read"});
+    const steps = jobs["installed-app"].steps as {name?: string; run?: string; if?: string}[];
+    expect(steps.some(step => step.run?.includes("SHA256SUMS.txt"))).toBe(true);
+    expect(steps.some(step => step.run?.includes("scripts/test-installed-app.sh"))).toBe(true);
+    const attest = jobs["supply-chain"].steps.find((step: {name?: string}) => step.name === "Attest release artifacts");
+    const verify = steps.find(step => step.run?.includes("gh attestation verify"));
+    expect(attest.if).toBe("github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')");
+    expect(verify?.if).toBe(attest.if);
+  });
   it("qualifies checked-in dependencies without downloading candidate manifests", () => {
     const text = readFileSync(".github/workflows/qualification.yml", "utf8");
     expect(text).toContain("github.event.pull_request.head.sha || github.sha");
