@@ -2,9 +2,9 @@
 """Run a command while an Android emulator counts one app's outside network use.
 
 Android gives every app its own user ID. Firewall rules count each packet that ID, or
-an isolated web renderer, sends anywhere but the device itself. System name lookups are
-sent by a shared service, so they are read from that service's log, which records the
-asking app. Needs a device where adb can become root, such as an AOSP emulator.
+an isolated web renderer, sends anywhere but the device itself. Name lookups are sent by a
+shared service, which only members of the "inet" group may ask, so the running app must not
+be a member. Needs a device where adb can become root, such as an AOSP emulator.
 
 The same kind of rule must first catch traffic sent on purpose under the adb shell's user ID.
 The app has no INTERNET permission, so the same traffic under its own ID must be refused.
@@ -36,9 +36,9 @@ def parse_counters(listing, count=3):
     return [int(row[0]) for row in rows]
 
 
-def find_lookups(dump, uid):
-    """The log lines for one user ID. Each starts with its time, which keeps them distinct."""
-    return {line.strip() for line in dump.splitlines() if re.search(rf"\buid={uid}\b", line)}
+def groups(status):
+    """The group IDs in a /proc/PID/status file."""
+    return re.search(r"^Groups:(.*)$", status, re.M)[1].split()
 
 
 class Observer:
@@ -57,12 +57,15 @@ class Observer:
             for owner in (ISOLATED, self.uid, SHELL):
                 adb("shell", tool, "-w", "-I", "OUTPUT", "1", "!", "-o", "lo", "-m", "owner", "--uid-owner", owner,
                     "-j", "NFLOG", "--nflog-group", LOG_GROUP)
-        self.capture = (evidence / "packets.txt").open("w+")
-        self.tcpdump = subprocess.Popen(["adb", "shell", "tcpdump", "-i", "nflog:" + LOG_GROUP, "-nn", "-l"],
-                                        stdout=self.capture, stderr=subprocess.STDOUT)
+        captures = {"packets.txt": ["nflog:" + LOG_GROUP], "lookups.txt": ["any", "port", "53"]}
+        running = {}
+        for name, (interface, *only) in captures.items():
+            running[name] = subprocess.Popen(["adb", "shell", "tcpdump", "-i", interface, "-nn", "-l", *only],
+                                             stdout=(evidence / name).open("w"), stderr=subprocess.STDOUT)
         time.sleep(3)
-        if self.tcpdump.poll() is not None:
-            raise SystemExit("Packet log did not start: " + (evidence / "packets.txt").read_text())
+        for name, process in running.items():
+            if process.poll() is not None:
+                raise SystemExit("Capture did not start: " + (evidence / name).read_text())
 
     def packets(self, label):
         totals = {}
@@ -72,17 +75,20 @@ class Observer:
             totals[tool] = parse_counters(listing)
         return totals
 
-    def lookups(self, label):
-        dump = adb("shell", "dumpsys", "dnsresolver")
-        (self.evidence / f"{label}-dnsresolver.txt").write_text(dump)
-        return {uid: find_lookups(dump, uid) for uid in (SHELL, self.uid)}
+    def looked_up(self, name):
+        time.sleep(2)
+        return name in (self.evidence / "lookups.txt").read_text(errors="replace")
+
+    def application_groups(self, package):
+        pid = adb("shell", "pidof", package, check=False).split()
+        return groups(adb("shell", "cat", f"/proc/{pid[0]}/status")) if pid else None
 
     def control(self):
         output = ""
-        for user in (f"{SHELL},{SHELL},{INTERNET_GROUP}", self.uid):
+        for user, name in ((f"{SHELL},{SHELL},{INTERNET_GROUP}", "shell"), (self.uid, "app")):
             for address in CONTROL_ADDRESSES.values():
                 output += adb("shell", f"echo x | timeout 5 su {user} toybox nc -u -w 1 {address} 9 2>&1", check=False)
-            output += adb("shell", f"timeout 10 su {user} ping -c 1 -W 1 songseal-observer-control.example.com 2>&1", check=False)
+            output += adb("shell", f"timeout 10 su {user} ping -c 1 -W 1 songseal-{name}-control.example.com 2>&1", check=False)
         return output
 
     def packet_log(self):
@@ -106,41 +112,32 @@ def main():
     options.evidence.mkdir(parents=True, exist_ok=True)
 
     observer, problems = Observer(options.package, options.evidence), []
-    before = observer.lookups("before")
     control_output = observer.control()
-    control_packets, control_lookups = observer.packets("control"), observer.lookups("control")
-    known = control_lookups[observer.uid]
-    control_lookups = control_lookups[SHELL] - before[SHELL]
+    control_packets = observer.packets("control")
     # The emulator may have no IPv6 route, in which case no IPv6 packet can leave it either.
     if not control_packets["iptables"][0]:
         problems.append("Control not observed: outside packet")
-    if not control_lookups:
-        problems.append("Control not observed: name lookup")
-    if any(any(row[1:]) for row in control_packets.values()) or known - before[observer.uid]:
+    if not observer.looked_up("songseal-shell-control"):
+        problems.append("Control not observed: name lookup. " + (options.evidence / "lookups.txt").read_text(errors="replace")[-600:])
+    if any(any(row[1:]) for row in control_packets.values()) or observer.looked_up("songseal-app-control"):
         problems.append("The system let the app's user ID use the network")
     observer.reset()
     logged = len(observer.packet_log())
 
-    # The log only covers the last few minutes, so collect it throughout the run.
-    process, lookups = subprocess.Popen(command), set()
-    while True:
-        try:
-            status = process.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            status = None
-        lookups |= observer.lookups("application")[observer.uid] - known
-        if status is not None:
-            break
+    status = subprocess.run(command).returncode
+    app_groups = observer.application_groups(options.package)
     if status:
         problems.append(f"The command failed with status {status}")
     packets = observer.packets("application")
     if any(any(row[1:]) for row in packets.values()):
         problems.append("The app sent packets off the device")
-    if lookups:
-        problems.append("The app looked up names")
-    report = {"passed": not problems, "user_id": observer.uid, "control_packets": control_packets, "control_lookups": sorted(control_lookups), "control_output": control_output[-800:],
+    if app_groups is None:
+        problems.append("The app was not running at the end")
+    elif INTERNET_GROUP in app_groups:
+        problems.append("The app may use the network and ask for name lookups")
+    report = {"passed": not problems, "user_id": observer.uid, "control_packets": control_packets, "control_output": control_output[-800:],
               "application_packets": packets,
-              "application_packet_log": observer.packet_log()[logged:][:80], "application_lookups": sorted(lookups), "problems": problems}
+              "application_packet_log": observer.packet_log()[logged:][:80], "application_groups": app_groups, "problems": problems}
     (options.evidence / "report.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report, indent=2))
     return 0 if report["passed"] else 1

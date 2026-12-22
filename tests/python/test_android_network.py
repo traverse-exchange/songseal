@@ -23,9 +23,10 @@ class AndroidCounterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.parse_counters("Chain OUTPUT (policy ACCEPT)\n pkts bytes target\n 5 9 oem_out all\n")
 
-    def test_lookups_are_matched_by_whole_user_id(self):
-        dump = "time=1 uid=10190 pid=5 a\ntime=2 uid=101905 pid=6 b\ntime=3 uid=1019 pid=7 c\n"
-        self.assertEqual(module.find_lookups(dump, "10190"), {"time=1 uid=10190 pid=5 a"})
+    def test_reads_the_groups_of_a_process(self):
+        status = "Name:\tapp\nGid:\t3003\t1\t1\t1\nGroups:\t9997 20148 50148 \nVmPeak:\t1 kB\n"
+        self.assertEqual(module.groups(status), ["9997", "20148", "50148"])
+        self.assertEqual(module.groups("Groups:\t\n"), [])
 
 if __name__ == "__main__":
     unittest.main()
