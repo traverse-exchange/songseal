@@ -176,6 +176,7 @@ describe("Messenger UI rollback integration", () => {
 
     let memoryMessenger = controller.state;
     const restorePromise = restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson,
       fileSizeBytes: 4096,

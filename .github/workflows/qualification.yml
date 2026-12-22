@@ -71,6 +71,10 @@ jobs:
       - name: Packaged native runtime
         if: runner.os != 'Linux'
         run: node scripts/run-packaged-smoke.mjs
+      - name: Packaged runtime with network use observed by the operating system
+        if: runner.os != 'Linux'
+        shell: bash
+        run: python3 -B scripts/observe-native-network.py --application 'Songseal*' --evidence qa-evidence/network -- node scripts/run-packaged-smoke.mjs
       - name: Record exact build
         if: always()
         run: node scripts/record-build-evidence.mjs

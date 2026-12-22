@@ -98,17 +98,24 @@ export async function openVault(
   );
   const key = await importAesKey(raw);
   wipe(raw);
+  let plain: ArrayBuffer;
   try {
-    const plain = await crypto.subtle.decrypt(
+    plain = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: toArrayBuffer(iv) },
       key,
       toArrayBuffer(ciphertext),
     );
-    const parsed = JSON.parse(utf8Text(new Uint8Array(plain)));
-    return parseVaultPayload(parsed);
   } catch {
     throw new Error("Could not unlock the vault. Check the master passphrase.");
   }
+  // The passphrase was right, so problems from here on are about the contents.
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(utf8Text(new Uint8Array(plain)));
+  } catch {
+    throw new Error("Vault contents are invalid.");
+  }
+  return parseVaultPayload(parsed);
 }
 
 /** @internal Simulated IndexedDB open latency for regression tests. */

@@ -129,7 +129,7 @@ Push a version tag (`v*`) or run the **Build mobile** workflow manually on GitHu
 | **Google Play** | Create a release keystore, set signing in Android Studio / `gradle` release config, and upload an **AAB** or signed APK from a release build (`./gradlew bundleRelease` after configuring signing). |
 | **Apple App Store** | Use Xcode **Archive**, validate, and distribute with an App Store Connect app record and distribution certificate. |
 
-The Android manifest declares `INTERNET` only because the Capacitor WebView host requires it to load bundled `https://` assets. Songseal does not fetch remote audio, messages, or passwords.
+The Android app does not request the `INTERNET` permission, so Android refuses connections from the app's own process. Bundled files are served inside the app.
 
 ## Verifying releases
 

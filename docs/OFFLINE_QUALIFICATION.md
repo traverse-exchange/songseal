@@ -16,6 +16,23 @@ Run the synthetic positive control through the same collector before the applica
 
 The classifier is exercised with synthetic connected sockets, DNS/UDP attempts, IPv6, unknown descriptors, and incomplete traces. Its result remains bounded by the runtime and instrumentation. Local IPC can ask an OS service to act; process tracing alone does not establish the behavior of every external service. Preserve the earlier unresolved Linux audit captures as superseded evidence.
 
+## Windows, macOS and iPhone simulator observation
+
+scripts/observe-native-network.py runs a command while the operating system records which process uses the network. It fails on any outside connection, attempt or name lookup by the named application.
+
+- Windows: Filtering Platform audit events (allowed and blocked connections), process creation events, and the DNS client log.
+- macOS and the iPhone simulator: tcpdump on every interface, with the kernel's own label for the process behind each packet. For the simulator this includes WebKit's separate processes.
+
+Before the application runs, a control process makes known local and outside connections and a name lookup. If any of them is missing from the record, or packets were dropped, the check fails. Work that the application asks a system service to do is recorded under that service's name, in a separate list that does not affect the result.
+
+The first Windows run failed: the application looked up `wpad`, which is Chromium's automatic proxy search, before any page loaded. Proxy search is now turned off, and the lookup did not appear in the next run. Versions up to e059854 make this lookup.
+
+## Android observation
+
+The Android app does not request the INTERNET permission, so the system refuses connections from the app's own process. scripts/observe-android-network.py checks this on an emulator. Firewall rules count and log every packet sent off the device by the app's user ID or an isolated renderer. Name lookups go through a shared system service that only members of the `inet` group may ask, so the check confirms that the running app is not a member. The adb shell's user ID provides the positive control. The same traffic sent under the app's own user ID must be refused. System services, such as Google Play services, and other apps that Songseal opens have their own user IDs and are not counted.
+
+The first Android run failed: about two seconds after launch, the app's process opened HTTPS connections to a Google address, although every page request is blocked. Songseal's code does not make this connection, so Android's WebView component is the likely source, but that was not confirmed. Versions up to e059854 request the permission and are affected.
+
 ## Required evidence
 
 Record the commit, lockfile SHA-256, packaged executable SHA-256, tool versions, positive control, connected and disconnected runs, raw trace files, classifier output, and native UI results. Confirm first launch, typing, encrypt/save/recover, vault operations, lock/background/restore, idle, and shutdown. Run separate Windows, macOS, Android, iOS, and supported-browser observations with appropriate platform tools.

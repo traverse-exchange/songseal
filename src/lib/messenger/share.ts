@@ -23,11 +23,8 @@ export async function shareOrSaveWavBlob(
       typeof navigator.canShare === "function" ? navigator.canShare({ files: [file] }) : true;
     if (canShare) {
       try {
-        await navigator.share({
-          files: [file],
-          title: "Songseal sealed WAV",
-          text: "Lossless sealed audio — share the password separately and offline.",
-        });
+        // No title or text: the receiving app would learn that the song holds a message.
+        await navigator.share({ files: [file] });
         return "saved";
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") {

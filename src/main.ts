@@ -12,7 +12,8 @@ import {
   type PassphraseOptions,
   type PasswordOptions,
 } from "./lib/password";
-import { saveWavBlob } from "./lib/save-wav";
+import { isCapacitorNativePlatform, removeOldExports, saveVaultBackupViaCapacitor } from "./lib/mobile-save";
+import { saveWavBlob, suggestSealedName } from "./lib/save-wav";
 import { maxMessageBytes, StegoError } from "./lib/stego";
 import { MessengerController } from "./lib/messenger/controller";
 import { clearMessengerMemory } from "./lib/messenger/memory";
@@ -28,9 +29,11 @@ import {
   assertVaultLifecycleUiTransition,
   runVaultOperationExclusive,
 } from "./lib/vault-lifecycle";
+import { claimVaultForThisWindow, nextVaultClaim, releaseVaultClaim } from "./lib/vault-window-claim";
 import {
   createNewVaultOnDevice,
   restoreVaultBackupFromFileCore,
+  type VaultRestoreLoss,
   unlockExistingVaultFromDisk,
 } from "./lib/vault-unlock-flow";
 import { VaultPersistNotCommittedError } from "./lib/vault-persist";
@@ -105,6 +108,7 @@ const $ = <T extends HTMLElement>(id: string): T => {
 const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab"));
 
 let originalAudio: PcmAudio | null = null;
+let originalName = "";
 let encodedAudio: PcmAudio | null = null;
 let originalBlob: Blob | null = null;
 let encodedBlob: Blob | null = null;
@@ -336,6 +340,7 @@ async function refreshPlayers(rebuild: "all" | "encoded" | "none" = "all"): Prom
 
 async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
   originalAudio = clonePcm(audio);
+  originalName = label;
   await yieldToUi();
   encodedAudio = null;
   encodedBlob = null;
@@ -414,6 +419,7 @@ async function encryptAndSave(): Promise<void> {
   setEncryptProgress({ stage: "derive", percent: 0 });
   setStatus("encrypt-status", "");
   const vaultSession = currentVaultLockGeneration();
+  const sourceName = originalName;
   try {
     const result = await encryptWithWorkerOrMain(
       { pcm: originalAudio },
@@ -440,7 +446,7 @@ async function encryptAndSave(): Promise<void> {
     if (!encodedBlob) {
       throw new Error("Could not write the encoded WAV.");
     }
-    const suggestedName = "songseal-encoded.wav";
+    const suggestedName = suggestSealedName(sourceName);
     await saveWavFile(encodedBlob, suggestedName);
     const trackOutbox = vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked;
     let outboxPersistCommitted = true;
@@ -788,7 +794,9 @@ async function unlockOrCreate(create: boolean): Promise<void> {
   }
   setStatus("vault-status", create ? "Creating encrypted vault…" : "Unlocking vault…");
   const lifecycle = beginVaultLifecycle();
+  const claim = nextVaultClaim();
   try {
+    await claimVaultForThisWindow();
     if (create) {
       vaultEntries = [];
       messengerController.replaceState(defaultMessengerState());
@@ -816,6 +824,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
       error instanceof Error ? error.message : "Could not open the vault.",
       "error",
     );
+    if (!vaultUnlocked) void releaseVaultClaim(claim);
   }
 }
 
@@ -861,6 +870,7 @@ function lockVault(fromAutoLock = false): void {
   cancelAllCryptoWork();
   stopVaultLockWatch();
   vaultUnlocked = false;
+  void releaseVaultClaim();
   clearVaultEntries(vaultEntries);
   clearMessengerMemory(messengerController.state);
   clearMessengerUiOnLock();
@@ -917,22 +927,48 @@ async function exportVault(): Promise<void> {
     return;
   }
   const file = new Blob([JSON.stringify(blob, null, 2)], { type: "application/json" });
+  const fileName = "songseal-vault-backup.json";
+  if (isCapacitorNativePlatform()) {
+    try {
+      const result = await saveVaultBackupViaCapacitor(file, fileName);
+      if (result === "saved") setStatus("vault-status", "Encrypted vault backup shared. It does not include inbox or outbox audio.", "ok");
+      else setStatus("vault-status", "Backup cancelled. Nothing was saved.");
+    } catch {
+      setStatus("vault-status", "Could not export the backup.", "error");
+    }
+    return;
+  }
   const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "songseal-vault-backup.json";
+  link.download = fileName;
   link.click();
   URL.revokeObjectURL(url);
-  setStatus("vault-status", "Encrypted vault backup downloaded.", "ok");
+  setStatus("vault-status", "Encrypted vault backup downloaded. It does not include inbox or outbox audio.", "ok");
+}
+
+function confirmVaultReplace(loss: VaultRestoreLoss): boolean {
+  if (loss.songs === 0 && loss.records === 0 && loss.changed === 0) return true;
+  const parts = [];
+  if (loss.records > 0) parts.push(`${loss.records} saved password, contact or history item(s)`);
+  if (loss.songs > 0) parts.push(`${loss.songs} inbox or outbox song(s), including the audio`);
+  const warnings = ["This backup replaces your current vault."];
+  if (parts.length > 0) warnings.push(`It is missing ${parts.join(" and ")}. Those will be permanently deleted.`);
+  if (loss.changed > 0) {
+    warnings.push(
+      `${loss.changed} item(s) are different in the backup, such as a changed contact password. Your current versions will be lost.`,
+    );
+  }
+  return window.confirm(`${warnings.join(" ")} Replace the vault?`);
 }
 
 async function importVault(file: File): Promise<void> {
   const lifecycle = beginVaultLifecycle();
   try {
     const master = $<HTMLInputElement>("vault-master").value;
-    await runVaultOperationExclusive(async () => {
+    const result = await runVaultOperationExclusive(async () => {
       const parsed = JSON.parse(await file.text()) as VaultBlob;
-      await restoreVaultBackupFromFileCore({
+      const outcome = await restoreVaultBackupFromFileCore({
         masterPassphrase: master,
         backupJson: parsed,
         fileSizeBytes: file.size,
@@ -945,14 +981,27 @@ async function importVault(file: File): Promise<void> {
           vaultEntries = snapshot.entries;
           messengerController.replaceState(snapshot.messenger);
         },
+        confirmReplace: confirmVaultReplace,
       });
       assertVaultLifecycleUiTransition(lifecycle);
+      return outcome;
     });
+    if (!result.restored) {
+      setStatus("vault-status", "Import cancelled. Your vault is unchanged.");
+      return;
+    }
     vaultExists = true;
     fillVaultSelects();
     renderVaultList();
     renderMessengerPanels(messengerUiDeps());
-    setStatus("vault-status", "Encrypted backup imported and unlocked.", "ok");
+    const missing = result.songsWithoutAudio;
+    setStatus(
+      "vault-status",
+      missing > 0
+        ? `Encrypted backup imported. ${missing} inbox or outbox song(s) were left out because backups do not include audio.`
+        : "Encrypted backup imported and unlocked.",
+      "ok",
+    );
   } catch (error) {
     setStatus(
       "vault-status",
@@ -1019,7 +1068,7 @@ function bindUi(): void {
   });
 
   $("generate-demo").addEventListener("click", () => {
-    void loadEncryptAudio(synthesizeDemoTrack(), "Songseal demo track");
+    void loadEncryptAudio(synthesizeDemoTrack(), "Demo track");
     setStatus("encrypt-status", "Demo track generated locally.", "ok");
   });
   $("encrypt-message").addEventListener("input", updateCapacity);
@@ -1114,9 +1163,6 @@ function bindUi(): void {
     void copyText($("decrypt-message").textContent ?? "", "decrypt-status");
   });
 
-  $("vault-unlock").addEventListener("click", () => {
-    void unlockOrCreate(false);
-  });
   $("vault-create").addEventListener("click", () => {
     void unlockOrCreate(true);
   });
@@ -1165,6 +1211,8 @@ function bindUi(): void {
   });
   $<HTMLInputElement>("vault-import").addEventListener("change", () => {
     const file = $<HTMLInputElement>("vault-import").files?.[0];
+    // Clear the choice so the same file can be picked again after cancelling.
+    $<HTMLInputElement>("vault-import").value = "";
     if (file) void importVault(file);
   });
   $("vault-form").addEventListener("submit", (event) => {
@@ -1269,6 +1317,8 @@ function bindUi(): void {
     if (!generatedSecret) generateCreatorSecret();
     $("pass-card").scrollIntoView({ behavior: "smooth", block: "center" });
   });
+  // Phone web views have no print support.
+  $("print-pass-card").classList.toggle("hidden", isCapacitorNativePlatform());
   $("print-pass-card").addEventListener("click", () => {
     if (!generatedSecret) generateCreatorSecret();
     window.print();
@@ -1277,6 +1327,7 @@ function bindUi(): void {
 
 async function init(): Promise<void> {
   preferSongsealWorker(() => new SongsealWorker());
+  void removeOldExports();
   bindUi();
   bindMessengerUi(messengerUiDeps());
   mountFirstRunGuide();

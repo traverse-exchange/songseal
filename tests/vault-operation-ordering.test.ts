@@ -99,6 +99,7 @@ describe("vault operation ordering (restore · save · unlock · lock)", () => {
     });
 
     const restorePromise = restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson,
       fileSizeBytes: 4096,
@@ -148,6 +149,7 @@ describe("vault operation ordering (restore · save · unlock · lock)", () => {
 
     const lifecycle = beginVaultLifecycle();
     await restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson,
       fileSizeBytes: 4096,
@@ -183,6 +185,7 @@ describe("vault operation ordering (restore · save · unlock · lock)", () => {
 
     await expect(
       restoreVaultBackupFromFile({
+        confirmReplace: () => true,
         masterPassphrase: master,
         backupJson: badBackup,
         fileSizeBytes: 512,
@@ -223,6 +226,7 @@ describe("vault operation ordering (restore · save · unlock · lock)", () => {
     __test_setSaveVaultTxCompleteDelayMs(60);
 
     const restorePromise = restoreVaultBackupFromFile({
+      confirmReplace: () => true,
       masterPassphrase: master,
       backupJson,
       fileSizeBytes: 4096,
