@@ -16,3 +16,11 @@ describe("Android backup restrictions", () => {
     expect(xml).toMatch(/android:dataExtractionRules="@xml\/data_extraction_rules"/);
   });
 });
+describe("Android network permission", () => {
+  it("is not requested, and is removed if a library asks for it", () => {
+    const internet = readFileSync(ANDROID_MANIFEST, "utf8").match(/<uses-permission[^>]*INTERNET"[^>]*>/g);
+    expect(internet).toEqual([
+      '<uses-permission android:name="android.permission.INTERNET" tools:node="remove" />',
+    ]);
+  });
+});

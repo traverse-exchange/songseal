@@ -6,7 +6,8 @@ an isolated web renderer, sends anywhere but the device itself. System name look
 sent by a shared service, so they are read from that service's log, which records the
 asking app. Needs a device where adb can become root, such as an AOSP emulator.
 
-The same rules must first catch traffic sent on purpose under the app's own user ID.
+The same kind of rule must first catch traffic sent on purpose under the adb shell's user ID.
+The app has no INTERNET permission, so the same traffic under its own ID must be refused.
 """
 import argparse
 import json
@@ -17,6 +18,8 @@ import time
 from pathlib import Path
 
 ISOLATED = "90000-99999"  # App zygote and isolated service user IDs.
+SHELL = "2000"
+INTERNET_GROUP = "3003"  # Android only lets members of this group ask for name lookups.
 LOG_GROUP = "30"  # The rules copy matching packets here, so the report can say where they went.
 CONTROL_ADDRESSES = {"iptables": "192.0.2.1", "ip6tables": "2001:db8::1"}
 
@@ -25,8 +28,8 @@ def adb(*arguments, check=True):
     return subprocess.run(["adb", *arguments], check=check, capture_output=True, text=True, errors="replace", timeout=90).stdout
 
 
-def parse_counters(listing, count=2):
-    """Packet totals of the first rules in an `iptables -nvxL` listing: the app, then isolated IDs."""
+def parse_counters(listing, count=3):
+    """Packet totals of the first rules in an `iptables -nvxL` listing: shell, app, isolated IDs."""
     rows = [line.split() for line in listing.splitlines()[2:2 + count]]
     if len(rows) != count or not all(row and row[0].isdigit() and "owner" in row for row in rows):
         raise ValueError("Unexpected firewall listing: " + listing[:400])
@@ -51,7 +54,7 @@ class Observer:
         self.uid = found[1]
         adb("shell", "am", "force-stop", package)
         for tool in CONTROL_ADDRESSES:
-            for owner in (ISOLATED, self.uid):
+            for owner in (ISOLATED, self.uid, SHELL):
                 adb("shell", tool, "-w", "-I", "OUTPUT", "1", "!", "-o", "lo", "-m", "owner", "--uid-owner", owner,
                     "-j", "NFLOG", "--nflog-group", LOG_GROUP)
         self.capture = (evidence / "packets.txt").open("w+")
@@ -72,12 +75,15 @@ class Observer:
     def lookups(self, label):
         dump = adb("shell", "dumpsys", "dnsresolver")
         (self.evidence / f"{label}-dnsresolver.txt").write_text(dump)
-        return find_lookups(dump, self.uid)
+        return {uid: find_lookups(dump, uid) for uid in (SHELL, self.uid)}
 
     def control(self):
-        for address in CONTROL_ADDRESSES.values():
-            adb("shell", f"echo x | su {self.uid} toybox nc -u -w 1 {address} 9", check=False)
-        return adb("shell", f"su {self.uid} ping -c 1 -W 1 songseal-observer-control.example.com 2>&1", check=False)
+        output = ""
+        for user in (f"{SHELL},{SHELL},{INTERNET_GROUP}", self.uid):
+            for address in CONTROL_ADDRESSES.values():
+                output += adb("shell", f"echo x | su {user} toybox nc -u -w 1 {address} 9 2>&1", check=False)
+            output += adb("shell", f"su {user} ping -c 1 -W 1 songseal-observer-control.example.com 2>&1", check=False)
+        return output
 
     def packet_log(self):
         time.sleep(2)
@@ -102,15 +108,16 @@ def main():
     observer, problems = Observer(options.package, options.evidence), []
     before = observer.lookups("before")
     control_output = observer.control()
-    control_packets, control_lookups = observer.packets("control"), observer.lookups("control") - before
-    known = before | control_lookups
+    control_packets, control_lookups = observer.packets("control"), observer.lookups("control")
+    known = control_lookups[observer.uid]
+    control_lookups = control_lookups[SHELL] - before[SHELL]
     # The emulator may have no IPv6 route, in which case no IPv6 packet can leave it either.
     if not control_packets["iptables"][0]:
         problems.append("Control not observed: outside packet")
     if not control_lookups:
-        problems.append("Control not observed: name lookup. " + control_output.strip()[:300])
-        log = (options.evidence / "control-dnsresolver.txt").read_text()
-        print("Lookup log excerpt:", *[line for line in log.splitlines() if "uid" in line.lower() or "query log" in line.lower()][-15:], sep="\n")
+        problems.append("Control not observed: name lookup")
+    if any(any(row[1:]) for row in control_packets.values()) or known - before[observer.uid]:
+        problems.append("The system let the app's user ID use the network")
     observer.reset()
     logged = len(observer.packet_log())
 
@@ -121,17 +128,17 @@ def main():
             status = process.wait(timeout=20)
         except subprocess.TimeoutExpired:
             status = None
-        lookups |= observer.lookups("application") - known
+        lookups |= observer.lookups("application")[observer.uid] - known
         if status is not None:
             break
     if status:
         problems.append(f"The command failed with status {status}")
     packets = observer.packets("application")
-    if any(map(any, packets.values())):
+    if any(any(row[1:]) for row in packets.values()):
         problems.append("The app sent packets off the device")
     if lookups:
         problems.append("The app looked up names")
-    report = {"passed": not problems, "user_id": observer.uid, "control_packets": control_packets, "control_lookups": sorted(control_lookups),
+    report = {"passed": not problems, "user_id": observer.uid, "control_packets": control_packets, "control_lookups": sorted(control_lookups), "control_output": control_output[-800:],
               "application_packets": packets,
               "application_packet_log": observer.packet_log()[logged:][:80], "application_lookups": sorted(lookups), "problems": problems}
     (options.evidence / "report.json").write_text(json.dumps(report, indent=2))

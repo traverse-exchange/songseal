@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="false"
@@ -40,8 +41,8 @@
     </application>
 
     <!--
-      INTERNET is declared by the Capacitor WebView host so local https://capacitor assets load.
-      Songseal does not open network sockets or download remote content — all crypto/audio stays on-device.
+      Android refuses network connections to an app without INTERNET. Bundled files are served
+      inside the app and do not need it. "remove" also stops a library from adding it back.
     -->
-    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 </manifest>
