@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 import xml.etree.ElementTree as ET
@@ -102,12 +103,14 @@ class MacObserver:
         self.capture = directory / "pktap.txt"
         self.log = directory / "tcpdump.log"
         self.pid = directory / "tcpdump.pid"
+        # Turning packets into text while recording is too slow for a busy machine and loses some.
+        self.raw = Path(tempfile.mkdtemp()) / "capture.pcapng"
 
     def start(self):
-        self.output, self.errors = self.capture.open("w"), self.log.open("w")
+        self.errors = self.log.open("w")
         self.process = subprocess.Popen(
-            ["sudo", "-n", "sh", "-c", 'echo $$ > "$1"; exec tcpdump -i pktap,all -k -nn -l -B 16384', "sh", str(self.pid)],
-            stdout=self.output, stderr=self.errors)
+            ["sudo", "-n", "sh", "-c", 'echo $$ > "$1"; exec tcpdump -i pktap,all -s 512 -B 16384 -w "$2"', "sh", str(self.pid), str(self.raw)],
+            stderr=self.errors)
         deadline = time.time() + 30
         while "listening on" not in self.log.read_text():
             if self.process.poll() is not None or time.time() > deadline:
@@ -119,7 +122,10 @@ class MacObserver:
         # Signal tcpdump itself: sudo ignores a signal sent from its own process group.
         subprocess.run(["sudo", "-n", "kill", "-INT", self.pid.read_text().strip()], check=True)
         self.process.wait(timeout=30)
-        self.output.close(), self.errors.close()
+        self.errors.close()
+        with self.capture.open("w") as output, (self.capture.parent / "tcpdump-read.log").open("w") as errors:
+            subprocess.run(["sudo", "-n", "tcpdump", "-r", str(self.raw), "-k", "-nn"], check=True, stdout=output, stderr=errors)
+        subprocess.run(["sudo", "-n", "rm", str(self.raw)], check=True)
         problems = []
         log = self.log.read_text()
         dropped = re.search(r"(\d+) packets? dropped by kernel", log)
