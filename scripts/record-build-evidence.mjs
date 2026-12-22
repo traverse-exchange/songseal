@@ -13,7 +13,7 @@ async function artifacts(directory) {
   for (const item of readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, item.name);
     if (item.isDirectory()) rows.push(...await artifacts(file));
-    else if (/\.(exe|dmg|zip|deb|AppImage|apk|aab|asar|blockmap)$/.test(file)) rows.push({file, bytes: statSync(file).size, sha256: await hash(file)});
+    else if (/\.(exe|dmg|zip|deb|apk|aab|asar|blockmap)$/.test(file)) rows.push({file, bytes: statSync(file).size, sha256: await hash(file)});
   }
   return rows;
 }

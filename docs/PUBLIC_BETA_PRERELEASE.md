@@ -24,7 +24,7 @@ Local packaging (current OS):
 ```bash
 npm run icons
 npm run desktop:dist          # current OS
-npm run desktop:dist:linux    # .AppImage + .deb (Linux CI parity)
+npm run desktop:dist:linux    # .deb (Linux CI parity)
 ```
 
 Artifacts land in `release/` (gitignored).

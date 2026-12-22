@@ -89,7 +89,7 @@ async function shareFileViaCapacitor(
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const base64 = uint8ArrayToBase64(bytes);
 
-  let shared = false;
+  let mayBeRead = false;
   try {
     await deps.filesystem.writeFile({
       path: relativePath,
@@ -111,15 +111,17 @@ async function shareFileViaCapacitor(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/cancel|dismiss|abort/i.test(message)) {
+        // Android can also say this when a target opens over the app, so keep the file for it.
+        mayBeRead = true;
         return "cancelled";
       }
       throw error;
     }
 
-    shared = true;
+    mayBeRead = true;
     return "saved";
   } finally {
-    if (!shared) await removeExport(folder, deps);
+    if (!mayBeRead) await removeExport(folder, deps);
   }
 }
 

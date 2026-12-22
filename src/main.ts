@@ -932,7 +932,7 @@ async function exportVault(): Promise<void> {
     try {
       const result = await saveVaultBackupViaCapacitor(file, fileName);
       if (result === "saved") setStatus("vault-status", "Encrypted vault backup shared. It does not include inbox or outbox audio.", "ok");
-      else setStatus("vault-status", "Backup cancelled. Nothing was saved.");
+      else setStatus("vault-status", "Sharing was cancelled, so the backup may not have been saved.");
     } catch {
       setStatus("vault-status", "Could not export the backup.", "error");
     }

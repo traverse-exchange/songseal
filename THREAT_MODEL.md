@@ -58,6 +58,7 @@ What is **enforced in repository config/code** (and covered by automated policy 
 | Layer | Enforcement |
 | --- | --- |
 | Web bundle CSP | `index.html` meta policy: `connect-src 'none'`, no remote script/style hosts |
+| Desktop | Request filter limited to bundled files; browser traffic, including WebRTC, is sent to a proxy that cannot exist; the app only loads its packaged code, with integrity checks on Windows and macOS |
 | Capacitor | `server.allowNavigation: []`, `cleartext: false`, `androidScheme: https` |
 | Android | No `INTERNET` permission, so the system refuses connections from the app's own process (not from system services or other apps it opens); `network_security_config.xml`: no cleartext, system CAs only; `MainActivity` `BridgeWebViewClient` blocks non-local `http://` / `https://` in `shouldInterceptRequest` and navigation |
 | iOS | ATS: no arbitrary loads / no arbitrary web content loads; `OfflineWebViewNavigation` cancels external WKWebView navigations |

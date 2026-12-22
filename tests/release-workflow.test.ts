@@ -43,7 +43,7 @@ describe("release and qualification workflow boundaries", () => {
     const workflow = doc.toJS();
     const upload = workflow.jobs.build.steps.find((step: {name?: string}) => step.name === "Upload installer artifacts");
     const paths = upload.with.path.trim().split(/\s+/);
-    expect(paths.sort()).toEqual(["release/*.AppImage", "release/*.deb", "release/*.dmg", "release/*.exe", "release/*.zip"]);
+    expect(paths.sort()).toEqual(["release/*.deb", "release/*.dmg", "release/*.exe", "release/*.zip"]);
   });
   it("tests the installed app before any release", () => {
     const { jobs } = doc.toJS();

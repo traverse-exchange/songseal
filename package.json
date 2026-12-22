@@ -21,7 +21,7 @@
     "desktop:dist": "npm run desktop:build && electron-builder",
     "desktop:dist:mac": "npm run desktop:build && electron-builder --mac dmg zip --arm64 --x64",
     "desktop:dist:win": "npm run desktop:build && electron-builder --win nsis portable",
-    "desktop:dist:linux": "npm run desktop:build && electron-builder --linux AppImage deb",
+    "desktop:dist:linux": "npm run desktop:build && electron-builder --linux deb",
     "mobile:sync": "npm run build && node scripts/sync-mobile.mjs",
     "mobile:ios": "npm run mobile:sync && npx cap open ios",
     "mobile:android": "npm run mobile:sync && npx cap open android"
@@ -61,6 +61,13 @@
     "productName": "Songseal",
     "copyright": "Copyright © traverse-exchange",
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "resetAdHocDarwinSignature": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -126,7 +133,6 @@
       "category": "AudioVideo",
       "maintainer": "traverse-exchange",
       "target": [
-        "AppImage",
         "deb"
       ]
     },

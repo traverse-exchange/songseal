@@ -8,7 +8,7 @@ Songseal is a prerelease application. Packaging configuration describes intended
 | Windows ARM64 | NSIS and portable | Native ARM64 machine, runtime, signing and complete QA |
 | macOS Apple Silicon | DMG and ZIP | Signed/notarized install, native runtime, OS network observation and full QA |
 | macOS Intel | DMG and ZIP | Intel machine, installation, runtime and full QA |
-| Linux x64 | AppImage and deb | Sandboxed launch, connected/disconnected trace, installation and full QA |
+| Linux x64 | deb. No AppImage: on Ubuntu 24.04 and later it would run without the browser sandbox | Sandboxed launch, connected/disconnected trace, installation and full QA |
 | Linux ARM64 | Not qualified | No public support claim |
 | Android | Debug APK for QA | Physical-device workflow, signed release package and network observation on a real device |
 | iOS | Unsigned simulator build for QA | Simulator assertions, signed iPhone build, physical-device and network QA |

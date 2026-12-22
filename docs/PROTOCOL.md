@@ -8,9 +8,9 @@ Songseal hides an authenticated ciphertext in the least significant bits of 16-b
 | --- | --- |
 | Message encryption | AES-256-GCM |
 | Key derivation | PBKDF2-HMAC-SHA256, 600,000 iterations |
-| Salt | 128-bit random per message (also embedded in LSB stream for v2) |
+| Salt | 128-bit random per message (also embedded in the LSB stream from v2 on) |
 | IV | 96-bit random per message |
-| Stego key | Separate HKDF/PBKDF2-derived key for LSB channel |
+| Stego key | The second half of the 512-bit PBKDF2 output |
 
 Wrong passwords and truncated or tampered payloads fail GCM authentication without leaking plaintext.
 
@@ -18,8 +18,8 @@ Wrong passwords and truncated or tampered payloads fail GCM authentication witho
 
 - **Sample format:** signed 16-bit PCM (`Int16Array`), mono or interleaved multi-channel.
 - **Embedding:** keyed spread-spectrum LSB writes across samples; capacity scales with audio duration.
-- **Format v2 (current):** no plaintext magic header in LSBs. A random salt and length-derived placement precede ciphertext.
-- **Format v1 (legacy):** included a detectable `SS01` marker; still decrypted for older files.
+- **Format v4 (current):** the only format the app writes. The [specification](../SPECIFICATION.md) defines it.
+- **Formats v3, v2 and v1 (legacy):** still decrypted for older files. v1 included a detectable `SS01` marker.
 
 ## File requirements
 

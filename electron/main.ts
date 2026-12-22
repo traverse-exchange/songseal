@@ -11,9 +11,10 @@ import {
 const DEV_SERVER_URL = "http://127.0.0.1:43123";
 const isDev = !app.isPackaged;
 
-// Chromium otherwise looks for a proxy at startup. On Windows that asks the local network
-// for a server called "wpad" before any page loads, which the request filter cannot see.
-app.commandLine.appendSwitch("no-proxy-server");
+// Send anything Chromium tries to fetch to a proxy that cannot exist, because nothing can listen
+// on port 0. This covers what the request filter cannot see, such as WebRTC over TCP. It also
+// stops the search for a real proxy, which on Windows looked up "wpad" at every start.
+app.commandLine.appendSwitch("proxy-server", "socks5://127.0.0.1:0");
 
 let tray: Tray | null = null;
 
@@ -140,6 +141,9 @@ async function createMainWindow(): Promise<BrowserWindow> {
       spellcheck: false,
     },
   });
+
+  // WebRTC may only use UDP through a proxy that supports it, and ours does not exist.
+  win.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
 
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 

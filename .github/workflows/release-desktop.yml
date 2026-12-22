@@ -106,7 +106,6 @@ jobs:
             release/*.dmg
             release/*.zip
             release/*.exe
-            release/*.AppImage
             release/*.deb
           if-no-files-found: error
 
