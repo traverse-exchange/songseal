@@ -15,9 +15,10 @@ OUTBOUND = {"connect", "sendto", "sendmsg", "sendmmsg", "write", "writev",
 READ_ONLY = {"recvfrom", "recvmsg", "recvmmsg", "getsockname", "getpeername",
              "getsockopt", "shutdown", "listen"}
 CALL = re.compile(r"^(?:\d+\.\d+\s+)?(\w+)\((.*)\)\s+=\s+(.*)$")
-# SIGKILL can arrive while a call is stopped at entry. The kernel then skips the
-# call, and strace, unable to read its registers, prints no usable name.
-KILLED_AT_ENTRY = re.compile(r"^(?:\?+|syscall_0xf{12}[0-9a-f]{4})\(.*(?:<unfinished \.\.\.>|\)\s+=\s+\?)$")
+# strace prints this when a thread died before its registers could be read.
+NAMELESS = re.compile(r"^\?+\(.*(?:<unfinished \.\.\.>|\)\s+=\s+\?.*)$")
+# Calls the kernel observer counts on entry; keep in step with observe-uring.bt.
+COUNTED = OUTBOUND | {"bind", "io_uring_enter"}
 SOCKET_KIND = re.compile(r"^(?:TCP|UDP|RAW|UNIX|NETLINK|socket|SCTP|DCCP|PACKET)", re.I)
 
 def ip_category(address):
@@ -121,23 +122,20 @@ def classify_directory(directory):
         return {"passed": False, "errors": ["No trace files"], "events": []}
     saw_exec = False
     uring_setups, uring_submissions, uring_enters = [], 0, []
+    cut_short = []
     for path in files:
         pending = None
         terminal = False
-        nameless = None
+        counted = 0
+        last = None  # (row or None, line, counted) for a call with no result
         for number, original in enumerate(path.read_text(encoding="utf-8", errors="strict").splitlines(), 1):
             line = re.sub(r"^\d+\.\d+\s+", "", original)
             if re.search(r"strace:|detached|ptrace\(.*(?:failed|denied)", line, re.I):
                 errors.append(f"{path.name}:{number}: incomplete instrumentation")
-            if nameless is not None:
-                if line == "+++ killed by SIGKILL +++":
-                    rows.append({"trace": path.name, "line": nameless, "syscall": "unknown",
-                                 "category": "killed-before-call"})
-                else:
-                    errors.append(f"{path.name}:{nameless}: unnamed call without a forced kill")
-                nameless = None
-            if pending is None and KILLED_AT_ENTRY.match(line):
-                nameless = number
+            if pending is None and NAMELESS.match(line):
+                if last is not None:
+                    errors.append(f"{path.name}:{last[1]}: call without a result before other activity")
+                last = (None, number, False)
                 continue
             if "<unfinished ...>" in line:
                 if pending is not None:
@@ -161,10 +159,16 @@ def classify_directory(directory):
                         errors.append(f"{path.name}:{number}: {name} interrupted by termination: {pending[:40]!r}")
                     else:
                         category = classify_call(name, started[2], "?")
+                        row = {"trace": path.name, "line": number, "syscall": name,
+                               "category": category, "interrupted": True}
                         if category:
-                            rows.append({"trace": path.name, "line": number, "syscall": name,
-                                         "category": category, "interrupted": True})
+                            rows.append(row)
+                        last = (row, number, name in COUNTED)
+                        counted += name in COUNTED
                     pending = None
+                if last is not None and (last[0] is None or last[0]["category"] == "unresolved"):
+                    cut_short.append((path.name, last[1], last[0], counted - last[2]))
+                last = None
                 terminal = True
                 continue
             match = CALL.match(line)
@@ -172,6 +176,9 @@ def classify_directory(directory):
                 if line and not line.startswith("--- "):
                     errors.append(f"{path.name}:{number}: unparsed record")
                 continue
+            if pending is not None:
+                errors.append(f"{path.name}:{number}: activity during an unfinished call")
+                pending = None
             name, args, result = match.groups()
             saw_exec |= name in {"execve", "execveat"} and result == "0"
             if name == "io_uring_setup" and re.match(r"\d+", result):
@@ -183,10 +190,14 @@ def classify_directory(directory):
             if name == "io_uring_enter" and re.fullmatch(r"\d+", result):
                 uring_submissions += int(result)
             category = classify_call(name, args, result)
+            row = {"trace": path.name, "line": number, "syscall": name, "category": category}
             if category:
-                rows.append({"trace": path.name, "line": number, "syscall": name, "category": category})
-        if nameless is not None:
-            errors.append(f"{path.name}:{nameless}: unnamed call without a forced kill")
+                rows.append(row)
+            if last is not None:
+                errors.append(f"{path.name}:{last[1]}: call without a result before other activity")
+            counted += name in COUNTED
+            # exit and exit_group never return, so only a dying thread leaves "?".
+            last = (row, number, name in COUNTED) if re.fullmatch(r"\?(?: <unavailable>)?", result) and name not in {"exit", "exit_group"} else None
         if pending is not None:
             errors.append(f"{path.name}: unfinished syscall at EOF: {pending.split('(', 1)[0]}")
         if not terminal:
@@ -195,6 +206,8 @@ def classify_directory(directory):
         errors.append("Initial exec was not captured")
     if not any(row["category"] in {"unix-ipc", "loopback", "kernel-netlink"} for row in rows):
         errors.append("No classified socket activity; capture needs a positive control")
+    if cut_short:
+        errors.extend(account_for_cut_short_calls(directory, cut_short, rows))
     async_proof = None
     if any(row["category"] == "unsupported-async-io" for row in rows):
         async_proof = validate_uring_evidence(directory, uring_setups, uring_submissions, uring_enters)
@@ -212,9 +225,32 @@ def classify_directory(directory):
             "trace_files": len(files), "counts": counts, "errors": errors, "async_evidence": async_proof, "events": rows}
 
 
-def validate_uring_evidence(directory, setups, submitted_count, enters):
-    """Require independent kernel evidence for every accepted async request."""
-    from collections import Counter
+def account_for_cut_short_calls(directory, cut_short, rows):
+    """Accept an undecodable final call only if the kernel shows it never ran.
+
+    When a thread dies while strace holds it at the start of a call, the kernel
+    skips the call and strace may print no name or unusable arguments. The kernel
+    observer counts outbound calls after that point, so matching counts prove
+    that every outbound call that ran is one strace recorded in full.
+    """
+    records, errors = load_observer(directory)
+    if errors:
+        return errors
+    for trace, line, row, completed in cut_short:
+        tid = int(trace.rsplit(".", 1)[1])
+        exits = [x for x in records if x.get("event") == "thread-exit" and x.get("tid") == tid]
+        if len(exits) != 1 or exits[0].get("outbound") != completed:
+            seen = [x.get("outbound") for x in exits]
+            errors.append(f"{trace}:{line}: undecodable final call; strace completed {completed}, kernel counted {seen}")
+        elif row is None:
+            rows.append({"trace": trace, "line": line, "syscall": "unknown", "category": "never-started"})
+        else:
+            row["category"] = "never-started"
+    return errors
+
+
+def load_observer(directory):
+    """Read the kernel observer's records and check that it ran cleanly."""
     root = Path(directory)
     errors = []
     try:
@@ -223,7 +259,7 @@ def validate_uring_evidence(directory, setups, submitted_count, enters):
         stderr = (root / "uring.stderr").read_text()
         records = [json.loads(line) for line in (root / "uring.jsonl").read_text().splitlines() if line.strip()]
     except (OSError, ValueError) as exc:
-        return {"passed": False, "errors": ["Missing or invalid kernel async evidence: " + str(exc)]}
+        return [], ["Missing or invalid kernel evidence: " + str(exc)]
     if ready.get("ready") is not True or ready.get("method") != "systemd-notify":
         errors.append("Kernel observer readiness is unverified")
     if "Result=success" not in service or "ExecMainStatus=0" not in service:
@@ -234,6 +270,18 @@ def validate_uring_evidence(directory, setups, submitted_count, enters):
         errors.append("Incomplete kernel observer lifecycle")
     if not any(x.get("event") == "exec" for x in records):
         errors.append("Kernel observer missed initial exec")
+    known_events = {"observer-start", "observer-complete", "exec", "ring", "enter", "submit", "file", "thread-exit"}
+    if any(x.get("event") not in known_events for x in records):
+        errors.append("Unknown kernel observer record")
+    return records, errors
+
+
+def validate_uring_evidence(directory, setups, submitted_count, enters):
+    """Require independent kernel evidence for every accepted async request."""
+    from collections import Counter
+    records, errors = load_observer(directory)
+    if not records:
+        return {"passed": False, "errors": errors or ["Kernel observer recorded nothing"]}
     rings = [x for x in records if x.get("event") == "ring"]
     if Counter((x.get("tid"), x.get("fd")) for x in rings) != Counter(setups):
         errors.append("Async ring creation does not match syscall evidence")
@@ -276,9 +324,6 @@ def validate_uring_evidence(directory, setups, submitted_count, enters):
                 errors.append("Async read/write lacks verified regular-file identity")
         elif opcode not in path_operations | readiness_operations:
             errors.append("Unqualified async opcode: " + str(opcode))
-    known_events = {"observer-start", "observer-complete", "exec", "ring", "enter", "submit", "file"}
-    if any(x.get("event") not in known_events for x in records):
-        errors.append("Unknown kernel observer record")
     return {"passed": not errors, "rings": len(rings), "submissions": len(submissions),
             "opcodes": dict(operations), "errors": errors}
 

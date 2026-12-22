@@ -121,16 +121,55 @@ class NetworkTraceTests(unittest.TestCase):
                      'io_uring_enter(4, 1, 1, 0, NULL, 0 <unfinished ...>) = ?'):
             self.assertFalse(self.interrupted(call)["passed"], call)
 
-    def test_unnamed_call_passes_only_when_killed_before_it_ran(self):
+    def cut_short(self, call, exits, ending="+++ killed by SIGKILL +++", stderr=""):
+        import json
+        rows = [{"event":"observer-start"}, {"event":"exec","tid":123,"pid":123},
+                *[{"event":"thread-exit","tid":tid,"outbound":count} for tid, count in exits],
+                {"event":"observer-complete"}]
+        with tempfile.TemporaryDirectory(prefix="songseal-cut-short-") as directory:
+            root = Path(directory)
+            (root / "trace.123").write_text(
+                '1.0 execve(""..., 0x1, 0x2) = 0\n1.1 socketpair(AF_UNIX, SOCK_STREAM, 0, [3,4]) = 0\n'
+                '1.2 sendto(3<UNIX-STREAM:[1->2]>, ""..., 1, 0, NULL, 0) = 1\n1.3 ' + call + "\n1.4 " + ending + "\n")
+            (root / "uring-ready.json").write_text(json.dumps({"ready":True,"method":"systemd-notify"}))
+            (root / "uring-service.txt").write_text("Result=success\nExecMainStatus=0\n")
+            (root / "uring.stderr").write_text(stderr)
+            (root / "uring.jsonl").write_text("\n".join(json.dumps(x) for x in rows))
+            return module.classify_directory(directory)
+
+    def test_undecodable_final_call_passes_only_when_kernel_shows_it_never_ran(self):
         for call in ('???( <unfinished ...>', '???()                 = ?',
-                     'syscall_0xfffffffffffffff5(0x1, 0x9, 0, 0, 0, 0x7 <unfinished ...>'):
-            report = self.interrupted(call)
-            self.assertTrue(report["passed"], report)
-            self.assertEqual(report["counts"]["killed-before-call"], 1)
-            for ending in ("", "+++ exited with 0 +++", "+++ killed by SIGTERM +++",
-                           'close(3</tmp/synthetic>) = 0\n+++ killed by SIGKILL +++'):
-                self.assertFalse(self.interrupted(call, ending)["passed"], (call, ending))
-        self.assertFalse(self.interrupted('syscall_0x1f5(0x1 <unfinished ...>')["passed"])
+                     'sendto(15, 0x7f, 4, 0, NULL, 0 <unfinished ...>',
+                     'write(140245, "", 0) = ?', 'sendto(15, 0x7f, 4, 0, NULL, 0) = ? <unavailable>',
+                     'syscall_0xfffffffffffffff5(0x1, 0x9 <unfinished ...>'):
+            for ending in ("+++ killed by SIGKILL +++", "+++ exited with 0 +++"):
+                report = self.cut_short(call, [(123, 1)], ending)
+                self.assertTrue(report["passed"], (call, report["errors"]))
+                self.assertEqual(report["counts"]["never-started"], 1)
+            # The kernel saw one more outbound call than strace decoded.
+            self.assertFalse(self.cut_short(call, [(123, 2)])["passed"], call)
+            # Missing, ambiguous, or unreliable kernel evidence.
+            self.assertFalse(self.cut_short(call, [])["passed"], call)
+            self.assertFalse(self.cut_short(call, [(456, 1)])["passed"], call)
+            self.assertFalse(self.cut_short(call, [(123, 1), (123, 1)])["passed"], call)
+            self.assertFalse(self.cut_short(call, [(123, 1)], stderr="Lost 1 events")["passed"], call)
+            # Not the final call of the thread.
+            self.assertFalse(self.cut_short(call, [(123, 1)], 'close(3</tmp/x>) = 0\n1.5 +++ exited with 0 +++')["passed"], call)
+            self.assertFalse(self.cut_short(call, [(123, 1)], "")["passed"], call)
+
+    def test_kernel_evidence_never_excuses_an_external_or_completed_call(self):
+        external = 'connect(3<TCP:[9]>, {sa_family=AF_INET, sin_port=htons(443), sin_addr=inet_addr("192.0.2.1")}, 16 <unfinished ...>'
+        self.assertFalse(self.cut_short(external, [(123, 1)])["passed"])
+        self.assertFalse(self.cut_short('sendto(15, 0x7f, 4, 0, NULL, 0) = 4', [(123, 1)])["passed"])
+
+    def test_undecodable_final_call_without_an_observer_does_not_pass(self):
+        self.assertFalse(self.interrupted('???( <unfinished ...>')["passed"])
+
+    def test_restarted_call_is_not_mistaken_for_a_final_call(self):
+        report = self.report('1.0 execve(""..., 0x1, 0x2) = 0\n1.1 socketpair(AF_UNIX, SOCK_STREAM, 0, [3,4]) = 0\n'
+                             '1.2 recvmsg(3<UNIX-STREAM:[1->2]>, 0x1, 0) = ? ERESTARTSYS (To be restarted if SA_RESTART is set)\n'
+                             '--- SIGCHLD {si_signo=SIGCHLD} ---\n1.3 close(3</tmp/x>) = 0\n1.4 +++ exited with 0 +++\n')
+        self.assertTrue(report["passed"], report)
 
     def test_unfinished_call_without_termination_does_not_pass(self):
         report = self.interrupted('recvmsg(3<UNIX-STREAM:[1->2]>,  <unfinished ...>', "")

@@ -42,6 +42,22 @@ tracepoint:io_uring:io_uring_submit_req /has_key(@rings, (uint64)args->ctx)/ {
   printf("{\"event\":\"submit\",\"ctx\":\"%llx\",\"request\":\"%llx\",\"generation\":%llu,\"opcode\":%u}\n",
          (uint64)args->ctx, (uint64)args->req, @generation[(uint64)args->req], args->opcode);
 }
+// Count calls that can carry data out, per thread. This tracepoint runs after the
+// tracer's entry stop, so a call skipped because its thread was dying is not
+// counted. x86-64 numbers; keep in step with COUNTED in classify-network-trace.py.
+tracepoint:raw_syscalls:sys_enter /has_key(@watched, pid)/ {
+  $id = args->id;
+  if ($id == 1 || $id == 18 || $id == 20 || $id == 40 || $id == 42 || $id == 44 ||
+      $id == 46 || $id == 49 || $id == 275 || $id == 276 || $id == 278 ||
+      $id == 296 || $id == 307 || $id == 328 || $id == 426) {
+    @outbound[tid] = has_key(@outbound, tid) ? @outbound[tid] + 1 : 1;
+  }
+}
+tracepoint:sched:sched_process_exit /has_key(@watched, pid)/ {
+  $count = has_key(@outbound, tid) ? @outbound[tid] : 0;
+  printf("{\"event\":\"thread-exit\",\"tid\":%d,\"outbound\":%d}\n", tid, $count);
+  if (has_key(@outbound, tid)) { delete(@outbound, tid); }
+}
 kprobe:io_read,kprobe:io_write {
   $request = (struct io_kiocb *)arg0;
   if (has_key(@rings, (uint64)$request->ctx)) {
@@ -58,4 +74,5 @@ END {
   clear(@watched);
   clear(@rings);
   clear(@generation);
+  clear(@outbound);
 }
