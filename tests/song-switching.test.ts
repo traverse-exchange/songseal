@@ -227,6 +227,15 @@ describe("choosing another song while one is being worked on", () => {
       expect(status("inbox-decrypt-message")).toBe("");
     }, 60_000);
 
+    it("refuses an oversized backup without reading it", async () => {
+      const huge = new File(["{}"], "huge.json");
+      Object.defineProperty(huge, "size", { value: 2 ** 31 });
+      const read = vi.spyOn(huge, "text");
+      pick("vault-import", huge);
+      await vi.waitFor(() => expect(status("vault-status")).toMatch(/too large/i));
+      expect(read).not.toHaveBeenCalled();
+    }, 60_000);
+
     it("does not record a song in a vault that was replaced while it was being saved", async () => {
       const backup = new File([JSON.stringify(await loadVaultBlob())], "backup.json");
       type("vault-master", "correct horse battery staple");

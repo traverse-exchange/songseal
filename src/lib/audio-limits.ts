@@ -95,8 +95,11 @@ function webmChannels(bytes: Uint8Array): number | null {
 function mp4Channels(bytes: Uint8Array): number | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let most = 0;
+  let boxes = 0;
   const walk = (start: number, end: number) => {
     for (let at = start; at + 8 <= end; ) {
+      // Real songs have a few hundred. Millions of tiny ones would freeze the window.
+      if (++boxes > 100_000) return;
       let size = view.getUint32(at);
       if (size === 1 && at + 16 <= end) size = Number(view.getBigUint64(at + 8));
       if (size === 0) size = end - at;
@@ -112,5 +115,5 @@ function mp4Channels(bytes: Uint8Array): number | null {
     }
   };
   walk(0, bytes.length);
-  return most || null;
+  return boxes > 100_000 ? null : most || null;
 }

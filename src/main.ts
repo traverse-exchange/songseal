@@ -43,6 +43,7 @@ import {
   commitVaultPayloadToDisk,
   runVaultSessionMutation,
 } from "./lib/vault-session-mutation";
+import { assertVaultBackupImportSize } from "./lib/messenger/limits";
 import {
   bindMessengerUi,
   clearMessengerUiOnLock,
@@ -1058,6 +1059,7 @@ async function importVault(file: File): Promise<void> {
   try {
     const master = $<HTMLInputElement>("vault-master").value;
     const result = await runVaultOperationExclusive(async () => {
+      assertVaultBackupImportSize(file.size);
       const parsed = JSON.parse(await file.text()) as VaultBlob;
       const outcome = await restoreVaultBackupFromFileCore({
         masterPassphrase: master,
