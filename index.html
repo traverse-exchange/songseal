@@ -431,6 +431,24 @@
               <div id="vault-empty" class="empty-state">Unlock the vault to see saved entries.</div>
               <ul id="vault-list" translate="no" class="vault-list"></ul>
             </article>
+
+            <article class="card hidden" id="song-storage">
+              <div class="card-head">
+                <h2>Song storage</h2>
+                <p>Audio kept on this device for your inbox and outbox.</p>
+              </div>
+              <p class="hint" id="song-storage-usage"></p>
+              <div id="song-storage-missing" class="hidden">
+                <p class="notice subtle" id="song-storage-missing-text"></p>
+                <button class="btn ghost" id="song-storage-remove-missing" type="button">Remove entries without audio</button>
+              </div>
+              <div id="song-storage-set-aside" class="hidden">
+                <h3>Set-aside songs</h3>
+                <p class="hint">These songs are not in your inbox or outbox. Songseal keeps them until you put them back or delete them.</p>
+                <ul id="song-storage-list" class="vault-list"></ul>
+              </div>
+              <p class="status" id="song-storage-status" aria-live="polite"></p>
+            </article>
           </div>
         </section>
 

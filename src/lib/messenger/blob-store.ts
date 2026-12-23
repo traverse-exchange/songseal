@@ -1,3 +1,6 @@
+import { bytesToHex } from "../spec-bytes";
+import { openDatabase, readFrom, StorageFullError, transactionDone, writeTransaction } from "../idb";
+
 const DB_NAME = "songseal-messenger-blobs";
 const DB_VERSION = 1;
 const INBOX_STORE = "inbox";
@@ -10,20 +13,7 @@ function storeName(kind: MessengerBlobKind): string {
 }
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(INBOX_STORE)) {
-        db.createObjectStore(INBOX_STORE);
-      }
-      if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
-        db.createObjectStore(OUTBOX_STORE);
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB failed."));
-  });
+  return openDatabase(DB_NAME, DB_VERSION, [INBOX_STORE, OUTBOX_STORE]);
 }
 
 /** @internal Simulated IndexedDB latency for integration tests. */
@@ -43,11 +33,12 @@ export function __test_setPutMessengerBlobDelayMs(ms: number): void {
   }
 }
 
+/** Store new audio and return its SHA-256. Fails if the id is taken, so stored audio is never replaced. */
 export async function putMessengerBlob(
   kind: MessengerBlobKind,
   id: string,
   blob: Blob,
-): Promise<void> {
+): Promise<string> {
   if (putMessengerBlobFailure) {
     const err = putMessengerBlobFailure;
     putMessengerBlobFailure = null;
@@ -57,55 +48,47 @@ export async function putMessengerBlob(
     await new Promise((resolve) => setTimeout(resolve, putMessengerBlobDelayMs));
   }
   const bytes = await blob.arrayBuffer();
+  const sha256 = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
   const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName(kind), "readwrite");
-    tx.objectStore(storeName(kind)).put(bytes, id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => {
-      const err = tx.error;
-      if (err && (err as DOMException).name === "QuotaExceededError") {
-        reject(
-          new Error(
-            "Could not store audio: local attachment storage is full. Delete inbox or outbox WAVs to free space.",
-          ),
-        );
-        return;
-      }
-      reject(err ?? new Error("Could not store audio."));
-    };
-  });
+  try {
+    const tx = writeTransaction(db, storeName(kind));
+    const done = transactionDone(tx, "Could not store audio.");
+    tx.objectStore(storeName(kind)).add(bytes, id);
+    await done;
+  } catch (error) {
+    if (error instanceof StorageFullError) {
+      throw new StorageFullError(
+        "Could not store audio: local attachment storage is full. Delete inbox or outbox WAVs to free space.",
+        { cause: error },
+      );
+    }
+    throw error;
+  } finally {
+    db.close();
+  }
+  return sha256;
 }
 
+/** Reads the keys only, never the audio. */
 export async function listMessengerBlobIds(kind: MessengerBlobKind): Promise<string[]> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName(kind), "readonly");
-    const request = tx.objectStore(storeName(kind)).getAllKeys();
-    request.onsuccess = () => resolve((request.result as IDBValidKey[]).map(String));
-    request.onerror = () => reject(request.error ?? new Error("Could not list audio keys."));
-  });
+  const keys = await readFrom(
+    await openDb(),
+    storeName(kind),
+    (store) => store.getAllKeys(),
+    "Could not list audio keys.",
+  );
+  return keys.map(String);
 }
 
 export async function getMessengerBlob(kind: MessengerBlobKind, id: string): Promise<Blob | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName(kind), "readonly");
-    const request = tx.objectStore(storeName(kind)).get(id);
-    request.onsuccess = () => {
-      const result = request.result;
-      if (result instanceof ArrayBuffer) {
-        resolve(new Blob([result], { type: "audio/wav" }));
-        return;
-      }
-      if (result instanceof Blob) {
-        resolve(result);
-        return;
-      }
-      resolve(null);
-    };
-    request.onerror = () => reject(request.error ?? new Error("Could not read audio."));
-  });
+  const result: unknown = await readFrom(
+    await openDb(),
+    storeName(kind),
+    (store) => store.get(id),
+    "Could not read audio.",
+  );
+  if (result instanceof ArrayBuffer) return new Blob([result], { type: "audio/wav" });
+  return result instanceof Blob ? result : null;
 }
 
 /** @internal Deterministic barrier before delete runs (tests only). */
@@ -120,31 +103,34 @@ export async function deleteMessengerBlob(kind: MessengerBlobKind, id: string): 
     await deleteMessengerBlobAwait;
   }
   const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName(kind), "readwrite");
+  try {
+    const tx = writeTransaction(db, storeName(kind));
+    const done = transactionDone(tx, "Could not delete audio.");
     tx.objectStore(storeName(kind)).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("Could not delete audio."));
-  });
+    await done;
+  } finally {
+    db.close();
+  }
 }
 
 export async function countMessengerBlobs(kind: MessengerBlobKind): Promise<number> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName(kind), "readonly");
-    const request = tx.objectStore(storeName(kind)).count();
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("Could not count audio entries."));
-  });
+  return readFrom(
+    await openDb(),
+    storeName(kind),
+    (store) => store.count(),
+    "Could not count audio entries.",
+  );
 }
 
 export async function wipeMessengerBlobStore(): Promise<void> {
   const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([INBOX_STORE, OUTBOX_STORE], "readwrite");
+  try {
+    const tx = writeTransaction(db, [INBOX_STORE, OUTBOX_STORE]);
+    const done = transactionDone(tx, "Could not clear audio store.");
     tx.objectStore(INBOX_STORE).clear();
     tx.objectStore(OUTBOX_STORE).clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("Could not clear audio store."));
-  });
+    await done;
+  } finally {
+    db.close();
+  }
 }

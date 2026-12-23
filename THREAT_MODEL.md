@@ -123,11 +123,13 @@ Aligned with hardened `main` audio memory policy (`MAX_MEMORY_BITMAP_BYTES`):
 | Max single inbox/outbox WAV attachment | 200 MiB (same ceiling as PCM bitmap processing) |
 | Max inbox or outbox items | 200 each |
 | Max contacts / history entries | 200 / 500 |
-| Max combined inbox + outbox attachment bytes | Product of per-file and per-mailbox caps (`MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES`) |
+| Max combined inbox + outbox attachment bytes | 4 GiB, set-aside songs included (`MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES`). A device can run out sooner |
 | Max encrypted vault **backup JSON** import size | 8 MiB (metadata only; WAV blobs stay in separate IndexedDB) |
-| Vault inner JSON `schemaVersion` | `2` current; absent/`1` = legacy vault array or early messenger payloads |
+| Vault inner JSON `schemaVersion` | `2`, or `3` when the vault has set-aside songs; absent/`1` = legacy vault array or early messenger payloads |
 
-Deleting an inbox/outbox entry removes its IndexedDB audio blob **before** dropping vault metadata. On unlock, **reconciliation** removes orphaned blobs and metadata whose blob is missing after an interrupted transaction.
+Deleting an inbox/outbox entry first saves the vault without the row, with a note that the song was deleted, and then removes its audio. If the app stops in between, the next unlock finishes the deletion.
+
+On unlock, **reconciliation** compares the vault with the stored audio. It removes only audio that the vault records as deleted by the user. Audio the vault does not list, for example after an interrupted import or a restored backup, is kept as a **set-aside song** until the user puts it back or deletes it under Song storage. That means unencrypted carrier audio can stay on the device after an interrupted import. Rows whose audio is missing are kept and marked. A song deleted in an earlier build that failed to remove its audio can appear once as a set-aside song.
 
 **Vault persist:** Plaintext payload is snapshotted before async key derivation; writes to `songseal-vault` IndexedDB are serialized and rejected if the vault lock generation changed (prevents empty vault overwrites during auto-lock).
 

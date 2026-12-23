@@ -23,7 +23,7 @@ export class VaultPersistCommittedButSessionEndedError extends Error {
 
 export class VaultStorageError extends Error {
   constructor(
-    message = "Could not save the encrypted vault to local storage. Check browser storage settings and try again.",
+    message = "Could not save the encrypted vault, so your last saved vault is unchanged. This device may be full. Free some space, restart Songseal and try again.",
     options?: { cause?: unknown },
   ) {
     super(message, options);

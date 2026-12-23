@@ -1,4 +1,5 @@
-import { reconcileMessengerAttachments } from "./messenger/reconcile";
+import { reconcileMessengerAttachments, type MessengerAudioCheck } from "./messenger/reconcile";
+import { setAsideAfterRestore } from "./messenger/set-aside";
 import type { MessengerState } from "./messenger/types";
 import { assertVaultBlobKdfParameters } from "./vault-kdf";
 import {
@@ -52,13 +53,17 @@ export async function createNewVaultOnDevice(
   });
 }
 
-/** What restoring a backup would delete from the open vault, or change back to how it was. */
+/** What restoring a backup would delete from the open vault, set aside (songs), or change back to how it was. */
 export type VaultRestoreLoss = { songs: number; records: number; changed: number };
 
 function sameContents(a: object, b: object): boolean {
-  const ordered = (value: object) => JSON.stringify(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1)));
+  // `audioMissing` describes this device, not the song.
+  const ordered = (value: object) =>
+    JSON.stringify(Object.entries(value).filter(([key]) => key !== "audioMissing").sort(([x], [y]) => (x < y ? -1 : 1)));
   return ordered(a) === ordered(b);
 }
+
+type SongRow = { id: string; audioMissing?: true };
 
 export function vaultRestoreLoss(
   current: VaultMemorySnapshot,
@@ -68,6 +73,8 @@ export function vaultRestoreLoss(
     const kept = new Set(then.map((item) => item.id));
     return now.filter((item) => !kept.has(item.id)).length;
   };
+  const withAudio = (rows: SongRow[]) => rows.filter((row) => !row.audioMissing);
+  const withoutAudio = (rows: SongRow[]) => rows.filter((row) => row.audioMissing);
   const changed = (now: { id: string }[], then: { id: string }[]): number => {
     const before = new Map(then.map((item) => [item.id, item]));
     return now.filter((item) => {
@@ -83,9 +90,11 @@ export function vaultRestoreLoss(
       changed(current.messenger.inbox, backup.messenger.inbox) +
       changed(current.messenger.outbox, backup.messenger.outbox),
     songs:
-      missing(current.messenger.inbox, backup.messenger.inbox) +
-      missing(current.messenger.outbox, backup.messenger.outbox),
+      missing(withAudio(current.messenger.inbox), backup.messenger.inbox) +
+      missing(withAudio(current.messenger.outbox), backup.messenger.outbox),
     records:
+      missing(withoutAudio(current.messenger.inbox), backup.messenger.inbox) +
+      missing(withoutAudio(current.messenger.outbox), backup.messenger.outbox) +
       missing(current.entries, backup.entries) +
       missing(current.messenger.contacts, backup.messenger.contacts) +
       missing(current.messenger.history, backup.messenger.history),
@@ -122,6 +131,10 @@ export async function restoreVaultBackupFromFileCore(
   const generation = currentVaultLockGeneration();
   assertVaultSessionActive(options.lifecycle.vaultSession);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
+  // Saved together with the restored rows, so no crash can separate a song from its name.
+  const setAside = setAsideAfterRestore(options.readMemory().messenger, payload.messenger);
+  if (setAside.length > 0) payload.messenger.setAside = setAside;
+  else delete payload.messenger.setAside;
   await executeVaultSealAndCommit(generation, async () =>
     sealVault(
       options.masterPassphrase,
@@ -136,11 +149,11 @@ export async function restoreVaultBackupFromFileCore(
   };
   options.applyMemory(snapshot);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  const { missingBlobMetaRemoved } = await reconcileMessengerAttachments(
+  const { missingAudio } = await reconcileMessengerAttachments(
     options.readMemory().messenger,
+    () => assertVaultLifecycleMayApplyMemory(options.lifecycle),
   );
-  assertVaultLifecycleMayApplyMemory(options.lifecycle);
-  return { restored: true, songsWithoutAudio: missingBlobMetaRemoved };
+  return { restored: true, songsWithoutAudio: missingAudio };
 }
 
 export async function restoreVaultBackupFromFile(
@@ -153,7 +166,7 @@ export async function unlockExistingVaultFromDisk(
   masterPassphrase: string,
   lifecycle: VaultLifecycleTicket,
   applyMemory: (snapshot: VaultMemorySnapshot) => void,
-): Promise<VaultMemorySnapshot> {
+): Promise<VaultMemorySnapshot & { audioCheck: MessengerAudioCheck }> {
   return runVaultOperationExclusive(async () => {
     const existing = await loadVaultBlob();
     if (!existing) {
@@ -166,10 +179,12 @@ export async function unlockExistingVaultFromDisk(
       entries: payload.entries,
       messenger: payload.messenger,
     };
+    // Before the vault is shown, so the first list already says which songs have no audio.
+    const audioCheck = await reconcileMessengerAttachments(snapshot.messenger, () =>
+      assertVaultLifecycleMayApplyMemory(lifecycle),
+    );
     applyMemory(snapshot);
     assertVaultLifecycleMayApplyMemory(lifecycle);
-    await reconcileMessengerAttachments(snapshot.messenger);
-    assertVaultLifecycleMayApplyMemory(lifecycle);
-    return snapshot;
+    return { ...snapshot, audioCheck };
   });
 }
