@@ -152,7 +152,7 @@ Tagged desktop releases include `SHA256SUMS.txt`, a CycloneDX SBOM (`songseal-sb
 
 ## Third-party notices
 
-Licences for the software, fonts and data bundled into the app are in [`THIRD_PARTY_NOTICES.txt`](./public/THIRD_PARTY_NOTICES.txt), which ships with every build. Run `npm run notices` after changing a bundled package. Native libraries that Gradle and Swift Package Manager add to the mobile apps are not covered yet.
+Licences for the software, fonts and data bundled into the app are in [`THIRD_PARTY_NOTICES.txt`](./public/THIRD_PARTY_NOTICES.txt), which ships with every build. Run `npm run notices` after changing a bundled package. The Android build checks that [`android/shipped-libraries.txt`](./android/shipped-libraries.txt), which the notices use, matches what Gradle puts in the app. The Swift packages in the iPhone app are listed by hand.
 
 ## Word list
 
