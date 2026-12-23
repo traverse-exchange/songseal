@@ -103,11 +103,16 @@ describe("limits on what is read into memory", () => {
   });
 
   it("does not read through a huge file to find the channel count", () => {
-    const started = performance.now();
+    let started = performance.now();
     const zeros = new Uint8Array(400 * 1024 * 1024);
     expect(declaredChannels(zeros)).toBeNull();
     zeros.set([0x1a, 0x45, 0xdf, 0xa3, 0x80]);
     expect(declaredChannels(zeros)).toBeNull();
+    const boxes = new Uint8Array(64 * 1024 * 1024);
+    boxes.set(Buffer.from("\0\0\0\x08ftyp", "latin1"));
+    for (let at = 8; at < boxes.length; at += 8) boxes[at + 3] = 8;
+    started = performance.now();
+    expect(declaredChannels(boxes)).toBeNull();
     expect(performance.now() - started).toBeLessThan(1500);
   });
 
