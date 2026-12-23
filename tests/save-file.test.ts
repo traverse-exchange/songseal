@@ -114,7 +114,7 @@ describe("saving a song on desktop", () => {
     await fs.writeFile(file, old);
     const stat = fs.stat;
     vi.spyOn(fs, "stat").mockImplementation((async (...args: Parameters<typeof stat>) => {
-      if (args[0] === file) throw new Error("not there yet");
+      if (path.basename(String(args[0])) === "song.wav") throw new Error("not there yet");
       return stat(...args);
     }) as typeof stat);
     await expect(saveSong(file, wav)).rejects.toThrow("just appeared");
