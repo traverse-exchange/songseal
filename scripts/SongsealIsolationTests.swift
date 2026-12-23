@@ -6,11 +6,6 @@ import XCTest
 /// The same code runs in unprotected web views first. If it reaches nothing there, the check proves nothing.
 @MainActor
 final class SongsealIsolationTests: XCTestCase {
-    private var outside: Outside!
-
-    override func setUp() async throws { outside = try await Outside() }
-    override func tearDown() async throws { outside.stop() }
-
     func testControlRoutesWorkWithoutProtection() async throws {
         let plain = WKWebView(frame: UIScreen.main.bounds)
         try window().addSubview(plain)
@@ -97,7 +92,9 @@ final class SongsealIsolationTests: XCTestCase {
     private func attempt(_ names: [String], in view: WKWebView) async throws -> [String: Bool] {
         var results: [String: Bool] = [:]
         for route in Self.routes where names.contains(route.name) {
-            let before = outside.arrivals
+            // One listener per route: WebRTC repeats itself for a while, and must not count for the next route.
+            let outside = try await Outside()
+            defer { outside.stop() }
             do {
                 _ = try await view.callAsyncJavaScript(
                     Self.peer + route.script, arguments: ["url": outside.url, "stun": outside.stun], in: nil, contentWorld: .page)
@@ -105,8 +102,9 @@ final class SongsealIsolationTests: XCTestCase {
                 print("SONGSEAL-ISOLATION \(route.name) raised \((error as NSError).userInfo["WKJavaScriptExceptionMessage"] ?? error)")
             }
             try await Task.sleep(nanoseconds: 2_500_000_000)
-            results[route.name] = outside.arrivals > before
-            print("SONGSEAL-ISOLATION \(name) \(route.name): \(outside.arrivals > before ? "reached" : "blocked")")
+            let reached = outside.arrivals > 0
+            results[route.name] = reached
+            print("SONGSEAL-ISOLATION \(name) \(route.name): \(reached ? "reached" : "blocked")")
         }
         return results
     }

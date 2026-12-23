@@ -3,7 +3,7 @@ import UIKit
 import WebKit
 
 /// Rules WebKit applies to every load in the web view. Unlike the page's own policy they also cover
-/// preconnect, name lookup hints, framed files and scripts running in workers.
+/// preconnect and name lookup hints.
 enum OfflineContentRules {
     static let source = """
     [{"trigger": {"url-filter": "^https?:"}, "action": {"type": "block"}},
