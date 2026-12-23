@@ -147,6 +147,20 @@ jobs:
           # Simulator apps run as ordinary Mac processes, so the Mac observer covers them.
           python3 -B scripts/observe-native-network.py --application App --application 'com.apple.WebKit*' --evidence simulator/network -- \
             xcodebuild -project ios/App/App.xcodeproj -scheme SongsealAccessibility -destination "platform=iOS Simulator,id=$device" -resultBundlePath simulator/accessibility.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Hostile page code inside the iOS app
+        run: |
+          ruby scripts/configure-ios-isolation-tests.rb
+          device=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds))')
+          run() {
+            xcodebuild -project ios/App/App.xcodeproj -scheme SongsealIsolation -destination "platform=iOS Simulator,id=$device" CODE_SIGNING_ALLOWED=NO "$@"
+          }
+          export -f run; export device
+          # The controls contact a listener on this machine on purpose, so the network observer only watches the app's own test.
+          run -resultBundlePath simulator/isolation-control.xcresult \
+            -only-testing:SongsealIsolationTests/SongsealIsolationTests/testControlRoutesWorkWithoutProtection \
+            -only-testing:SongsealIsolationTests/SongsealIsolationTests/testControlNativeDownloadWorksWithoutProtection test
+          python3 -B scripts/observe-native-network.py --application App --application 'com.apple.WebKit*' --evidence simulator/isolation-network -- \
+            bash -c 'run -resultBundlePath simulator/isolation.xcresult -only-testing:SongsealIsolationTests/SongsealIsolationTests/testAppReachesNothing -only-testing:SongsealIsolationTests/SongsealIsolationTests/testCustomKeyboardsAreRefused test'
       - name: Archive simulator application
         run: |
           mkdir -p simulator
