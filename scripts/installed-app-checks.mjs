@@ -397,8 +397,11 @@ async function checkEverything() {
       await session.vault("#vault-unlock");
       await session.addEntry(`Killed after ${wait} ms`);
       await new Promise((resolve) => setTimeout(resolve, wait));
-      const closed = session.app.waitForEvent("close");
-      session.app.process().kill("SIGKILL");
+      const app = session.app.process();
+      const closed = new Promise((resolve) => app.once("exit", resolve));
+      // On Windows, killing one process leaves its helpers running.
+      if (process.platform === "win32") spawnSync("taskkill", ["/T", "/F", "/PID", String(app.pid)]);
+      else app.kill("SIGKILL");
       await closed;
       session = await launch("main");
       await session.vault("#vault-unlock");
