@@ -44,6 +44,7 @@ import {
 import {
   bindMessengerUi,
   clearMessengerUiOnLock,
+  forgetInboxMessage,
   renderMessengerPanels,
   type MessengerUiDeps,
 } from "./lib/messenger-ui";
@@ -110,7 +111,6 @@ const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab"));
 
 let originalAudio: PcmAudio | null = null;
 let originalName = "";
-let originalFile: File | null = null;
 /** Goes up each time the user picks a song, so work started for an earlier one can tell. */
 let encryptChoice = 0;
 let decryptChoice = 0;
@@ -340,19 +340,28 @@ async function refreshPlayers(rebuild: "all" | "encoded" | "none" = "all"): Prom
   drawWaveform(originalAudio, encodedAudio);
 }
 
-/** Call when the user picks a song. Stops sealing the one before, unless it is already being saved. */
-function chooseEncryptSong(): number {
+/**
+ * Call when the user picks a song. The one before goes at once, so it cannot be sealed while the
+ * new one loads. Sealing already under way stops, unless the song is being saved.
+ */
+function chooseEncryptSong(label: string): number {
   cancelEncryptPipeline();
-  return ++encryptChoice;
-}
-
-async function loadEncryptAudio(audio: PcmAudio, label: string, file: File | null): Promise<void> {
-  originalAudio = clonePcm(audio);
-  originalName = label;
-  originalFile = file;
+  originalAudio = null;
+  originalName = "";
   encodedAudio = null;
   encodedBlob = null;
   hideIntegrityReport();
+  $("encrypt-file-meta").textContent = label;
+  updateCapacity();
+  $<HTMLButtonElement>("play-toggle").disabled = true;
+  $<HTMLButtonElement>("play-encoded").disabled = true;
+  void refreshPlayers("all");
+  return ++encryptChoice;
+}
+
+async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
+  originalAudio = clonePcm(audio);
+  originalName = label;
   await yieldToUi();
   playingEncoded = false;
   $("play-original").classList.add("is-active");
@@ -365,16 +374,18 @@ async function loadEncryptAudio(audio: PcmAudio, label: string, file: File | nul
 }
 
 async function handleEncryptFile(file: File): Promise<void> {
-  const choice = chooseEncryptSong();
+  const choice = chooseEncryptSong(file.name);
   setStatus("encrypt-status", "Decoding audio on this device…");
   try {
+    await window.songsealDesktop?.protectOriginal?.(file);
     const audio = await decodeAudioFile(file);
     if (choice !== encryptChoice) return;
-    await loadEncryptAudio(audio, file.name, file);
+    await loadEncryptAudio(audio, file.name);
     if (choice !== encryptChoice) return;
     setStatus("encrypt-status", "Song ready. Add a message and password.", "ok");
   } catch (error) {
     if (choice !== encryptChoice) return;
+    $("encrypt-file-meta").textContent = "No song loaded yet.";
     setStatus(
       "encrypt-status",
       error instanceof Error ? error.message : "Could not read that audio file.",
@@ -383,8 +394,8 @@ async function handleEncryptFile(file: File): Promise<void> {
   }
 }
 
-async function saveWavFile(blob: Blob, suggestedName: string, source: File | null): Promise<void> {
-  const result = await saveWavBlob(blob, suggestedName, window.songsealDesktop, source ?? undefined);
+async function saveWavFile(blob: Blob, suggestedName: string): Promise<void> {
+  const result = await saveWavBlob(blob, suggestedName, window.songsealDesktop);
   if (result === "cancelled") {
     throw new DOMException("The user aborted a request.", "AbortError");
   }
@@ -440,7 +451,6 @@ async function encryptAndSave(): Promise<void> {
   const vaultSession = currentVaultLockGeneration();
   // Everything the user chose is read now, so changing it while this runs cannot redirect the song.
   const audio = originalAudio;
-  const source = originalFile;
   const choice = encryptChoice;
   let saving = false;
   const report = (text: string, kind: "ok" | "error" | "" = "") => {
@@ -474,13 +484,13 @@ async function encryptAndSave(): Promise<void> {
     encodedBlob = sealedWav;
     setStatus("encrypt-status", "Writing the encoded WAV…");
     await refreshPlayers("encoded");
-    renderIntegrityReport(result.integrity);
     assertVaultSessionActive(vaultSession);
     throwIfStopped(abort.signal);
+    renderIntegrityReport(result.integrity);
     // From here the song belongs to the save dialog, and picking another one does not stop it.
     saving = true;
     cancelButton.disabled = true;
-    await saveWavFile(sealedWav, suggestedName, source);
+    await saveWavFile(sealedWav, suggestedName);
     let outboxPersistCommitted = true;
     let persistErrorMessage: string | undefined;
     if (trackOutbox) {
@@ -1030,6 +1040,8 @@ async function importVault(file: File): Promise<void> {
         confirmReplace: confirmVaultReplace,
       });
       assertVaultLifecycleUiTransition(lifecycle);
+      // Work begun with the vault before must not be recorded in this one.
+      if (outcome.restored) bumpVaultLockGeneration();
       return outcome;
     });
     if (!result.restored) {
@@ -1037,6 +1049,7 @@ async function importVault(file: File): Promise<void> {
       return;
     }
     vaultExists = true;
+    forgetInboxMessage(messengerUiDeps());
     fillVaultSelects();
     renderVaultList();
     renderMessengerPanels(messengerUiDeps());
@@ -1118,8 +1131,8 @@ function bindUi(): void {
   });
 
   $("generate-demo").addEventListener("click", () => {
-    const choice = chooseEncryptSong();
-    void loadEncryptAudio(synthesizeDemoTrack(), "Demo track", null).then(() => {
+    const choice = chooseEncryptSong("Demo track");
+    void loadEncryptAudio(synthesizeDemoTrack(), "Demo track").then(() => {
       if (choice === encryptChoice) setStatus("encrypt-status", "Demo track generated locally.", "ok");
     });
   });

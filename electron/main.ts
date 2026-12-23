@@ -15,7 +15,7 @@ import {
   isAllowedNavigationUrl,
   isAllowedRequestUrl,
 } from "./net-policy";
-import { parseSaveRequest, SaveError, saveSong } from "./save-file";
+import { parseSaveRequest, protectOriginal, SaveError, saveSong } from "./save-file";
 
 const DEV_SERVER_URL = "http://127.0.0.1:43123";
 const isDev = !app.isPackaged;
@@ -132,11 +132,15 @@ function windowThatAsked(event: IpcMainInvokeEvent): BrowserWindow {
 let saving = false;
 
 function registerIpc(): void {
+  ipcMain.handle("songseal:protect-original", async (event, file: unknown): Promise<void> => {
+    windowThatAsked(event);
+    if (typeof file === "string" && file) await protectOriginal(file);
+  });
   ipcMain.handle(
     "songseal:save-wav",
     async (event, ...args: unknown[]): Promise<{ saved: boolean; error?: string }> => {
       const win = windowThatAsked(event);
-      const { name, bytes, sourcePath } = parseSaveRequest(args[0], args[1], args[2]);
+      const { name, bytes } = parseSaveRequest(args[0], args[1]);
       if (saving) return { saved: false, error: "Another save is still open. Finish it first." };
       saving = true;
       try {
@@ -146,7 +150,7 @@ function registerIpc(): void {
           filters: [{ name: "WAV audio", extensions: ["wav"] }],
         });
         if (canceled || !filePath) return { saved: false };
-        await saveSong(filePath, bytes, sourcePath);
+        await saveSong(filePath, bytes);
         return { saved: true };
       } catch (error) {
         return { saved: false, error: error instanceof SaveError ? error.message : "Could not save the song." };

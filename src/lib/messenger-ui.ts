@@ -1,7 +1,7 @@
 import { isCancelled } from "./worker-client";
 import { MessengerController } from "./messenger/controller";
 import { cloneMessengerState } from "./messenger/memory";
-import { persistMessengerChange } from "./messenger-ui-persist";
+import { formatPersistenceFailure, persistMessengerChange } from "./messenger-ui-persist";
 import {
   MESSENGER_IDENTITY_DISCLAIMER,
   MESSENGER_STORAGE_DISCLAIMER,
@@ -447,7 +447,7 @@ export function clearMessengerUiOnLock(): void {
 }
 
 /** The message shown belongs to one song and one password, so it goes when either changes. */
-function forgetInboxMessage(deps: MessengerUiDeps): void {
+export function forgetInboxMessage(deps: MessengerUiDeps): void {
   deps.cancelInboxDecrypt();
   const body = $("inbox-decrypt-message");
   if (body) body.textContent = "";
@@ -561,6 +561,7 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
       }
       const vaultSession = deps.vaultSessionGeneration();
       const signal = deps.beginInboxDecrypt();
+      const movedOn = () => signal.aborted && vaultSession === currentVaultLockGeneration();
       try {
         let messageBody = "";
         const outcome = await persistMessengerChange({
@@ -579,9 +580,16 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
             messageBody = result.message;
             await deps.commitVaultToDisk();
           },
-          setStatus: (message, kind) => deps.setStatus("inbox-status", message, kind),
+          setStatus: (message, kind) => {
+            if (!movedOn()) deps.setStatus("inbox-status", message, kind);
+          },
           successMessage: "Message recovered on your device.",
           onSuccess: () => {
+            // The vault save takes a moment, and the user can pick another song during it.
+            if (movedOn()) {
+              renderMessengerPanels(deps);
+              return;
+            }
             if (vaultSession !== currentVaultLockGeneration()) {
               $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
               $("inbox-decrypt-result")?.classList.add("hidden");
@@ -593,16 +601,14 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
             renderMessengerPanels(deps);
           },
         });
-        if (!outcome.saved) return;
-      } catch (error) {
-        if (isCancelled(error)) {
-          $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
-          $("inbox-decrypt-result")?.classList.add("hidden");
-          if (vaultSession !== currentVaultLockGeneration()) {
-            deps.setStatus("inbox-status", "Vault locked before decrypt finished.");
-          }
-          return;
+        if (outcome.saved) return;
+        if (!isCancelled(outcome.error)) {
+          // Always say so, even if the user has moved on to another song.
+          deps.setStatus("inbox-status", formatPersistenceFailure(outcome.error), "error");
+        } else if (!movedOn()) {
+          deps.setStatus("inbox-status", "Vault locked or replaced before decrypt finished.");
         }
+      } catch (error) {
         deps.setStatus(
           "inbox-status",
           error instanceof Error ? error.message : "Decrypt failed.",

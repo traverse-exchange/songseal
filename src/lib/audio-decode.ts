@@ -1,4 +1,4 @@
-import { assertAudioFileSize } from "./audio-limits";
+import { assertAudioFileSize, declaredChannels } from "./audio-limits";
 import { assertSampleCountWithinLimits, StegoError } from "./stego";
 import {
   floatToInt16,
@@ -46,7 +46,7 @@ export async function decodeEncodedWav(file: File): Promise<PcmAudio> {
   return parseWav(buffer, assertSampleCountWithinLimits);
 }
 
-/** Reads the length without decoding the song. NaN if the browser cannot tell. */
+/** Reads the length without decoding the song. Not finite if the browser cannot tell. */
 async function readDuration(file: File): Promise<number> {
   const url = URL.createObjectURL(file);
   const player = document.createElement("audio");
@@ -68,8 +68,16 @@ async function decodeWithWebAudio(file: File, buffer: ArrayBuffer): Promise<PcmA
   const context = new AudioContext();
   try {
     // A small compressed file can hold hours of audio, and decoding sets aside memory for all of it.
-    const duration = await readDuration(file);
-    if (Number.isFinite(duration)) assertSampleCountWithinLimits(Math.floor(duration * context.sampleRate));
+    const declared = declaredChannels(new Uint8Array(buffer));
+    let duration = await readDuration(file);
+    if (!Number.isFinite(duration)) {
+      if (declared === null) {
+        throw new StegoError("INVALID", "This file does not say how long it is. Convert it to WAV and try again.");
+      }
+      // Some phones do not say. Assume an ordinary 128 kbit/s song.
+      duration = file.size / 16_000;
+    }
+    assertSampleCountWithinLimits(Math.floor(duration * context.sampleRate) * (declared ?? 8));
     const decoded = await context.decodeAudioData(buffer);
     assertSampleCountWithinLimits(decoded.length * decoded.numberOfChannels);
     const channels = decoded.numberOfChannels;

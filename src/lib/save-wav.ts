@@ -3,8 +3,9 @@ import { isCapacitorNativePlatform, saveWavViaCapacitor } from "./mobile-save";
 export type SaveWavResult = "saved" | "cancelled";
 
 export type SongsealDesktopSave = {
-  /** `source` is the original song, which the desktop app then refuses to overwrite. */
-  saveWavFile(defaultName: string, bytes: ArrayBuffer, source?: File): Promise<boolean>;
+  saveWavFile(defaultName: string, bytes: ArrayBuffer): Promise<boolean>;
+  /** The desktop app then refuses to save over this song. */
+  protectOriginal?(song: File): Promise<void>;
 };
 
 /**
@@ -24,10 +25,9 @@ export async function saveWavBlob(
   blob: Blob,
   suggestedName: string,
   desktop?: SongsealDesktopSave | null,
-  source?: File,
 ): Promise<SaveWavResult> {
   if (desktop?.saveWavFile) {
-    const saved = await desktop.saveWavFile(suggestedName, await blob.arrayBuffer(), source);
+    const saved = await desktop.saveWavFile(suggestedName, await blob.arrayBuffer());
     return saved ? "saved" : "cancelled";
   }
 
