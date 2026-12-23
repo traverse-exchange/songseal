@@ -6,11 +6,12 @@
 //   --before-upgrade  only make a vault, an Outbox song and a saved song there
 //   --after-upgrade   only check that they still open
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { _electron as electron } from "playwright";
 
 assert.ok(process.env.SONGSEAL_PACKAGED_EXECUTABLE, "Set SONGSEAL_PACKAGED_EXECUTABLE");
@@ -29,35 +30,45 @@ const PASSWORD = "QA pässwörd 🔑 2026";
 const MASTER = "QA-only-master-passphrase";
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "songseal-checks-"));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const execFileAsync = promisify(execFile);
 const results = {};
 const errors = [];
 
-/** Types into the real save dialog, as a person would. An empty path presses Escape. */
+/**
+ * Answers the real save dialog. An empty path cancels it. Nothing here may block this script:
+ * Playwright holds each new worker until it has seen it, so the app could not finish sealing.
+ */
 async function useNativeDialog(filePath) {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 1000));
-  const run = (command, args, env = {}) => {
-    const { status, stdout, stderr, error } = spawnSync(command, args, { encoding: "utf8", timeout: 60_000, env: { ...process.env, ...env } });
-    if (status !== 0) throw new Error(`Save dialog: ${error ?? stderr}\n${stdout}`);
+  const run = async (command, args, env = {}) => {
+    try {
+      return (await execFileAsync(command, args, { timeout: 60_000, env: { ...process.env, ...env } })).stdout;
+    } catch (error) {
+      throw new Error(`Save dialog: ${error.message}\n${error.stdout}`);
+    }
   };
+  const search = ["search", "--onlyvisible", "--name", "^Save encoded WAV$"];
   if (process.platform === "linux") {
-    const id = spawnSync("xdotool", ["search", "--sync", "--onlyvisible", "--name", "^Save encoded WAV$"], { encoding: "utf8", timeout: 60_000 }).stdout.trim().split("\n")[0];
+    const id = (await run("xdotool", ["search", "--sync", ...search.slice(1)])).trim().split("\n")[0];
     assert.ok(id, "the save dialog did not open");
     await settle();
-    run("xdotool", ["windowfocus", "--sync", id]);
-    if (!filePath) return run("xdotool", ["key", "Escape"]);
-    run("xdotool", ["key", "ctrl+a"]);
-    run("xdotool", ["type", "--delay", "20", filePath]);
+    await run("xdotool", ["windowfocus", "--sync", id]);
+    if (!filePath) return void (await run("xdotool", ["key", "Escape"]));
+    await run("xdotool", ["key", "ctrl+a"]);
+    await run("xdotool", ["type", "--delay", "20", filePath]);
     await settle();
     // Return needs a window manager, which test machines lack, so click Save in the bottom corner.
     const [, width, height] = /WIDTH=(\d+)\nHEIGHT=(\d+)/.exec(
-      spawnSync("xdotool", ["getwindowgeometry", "--shell", id], { encoding: "utf8" }).stdout);
-    run("xdotool", ["mousemove", "--window", id, String(width - 50), String(height - 24), "click", "1"]);
+      await run("xdotool", ["getwindowgeometry", "--shell", id]));
+    await run("xdotool", ["mousemove", "--window", id, String(width - 50), String(height - 24), "click", "1"]);
     await settle();
-    if (spawnSync("xdotool", ["search", "--onlyvisible", "--name", "^Save encoded WAV$"]).status !== 0) return;
-    throw new Error("the save dialog did not close");
+    // xdotool fails when it finds nothing.
+    const open = await execFileAsync("xdotool", search).then(() => true, () => false);
+    if (open) throw new Error("the save dialog did not close");
+    return;
   }
   // Works the dialog's own box and buttons, because typed keys go to whichever window is in front.
-  run("powershell", ["-NoProfile", "-Command", `
+  await run("powershell", ["-NoProfile", "-Command", `
     $ErrorActionPreference = "Stop"
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     Add-Type -Namespace Win32 -Name Windows -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);'
