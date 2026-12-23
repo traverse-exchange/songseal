@@ -313,6 +313,7 @@ jobs:
           name: songseal-release-evidence
           path: release-evidence/
           if-no-files-found: error
+          overwrite: true # So this job can run again.
       - name: Stop before publishing unless everything passed
         if: inputs.publish_release
         run: |
