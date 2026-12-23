@@ -343,8 +343,15 @@ async function checkEverything() {
     await session.load("tests/fixtures/import/tone.mp3");
     await check("the real save dialog: cancel, then save", async () => {
       const file = path.join(work, "typed-by-hand.wav");
+      // Still the real dialog. This only notes what it answered.
+      await session.app.evaluate(({ dialog }) => {
+        const real = dialog.showSaveDialog.bind(dialog);
+        dialog.showSaveDialog = async (...args) => (globalThis.answer = await real(...args));
+      });
       await session.seal(/^Encryption cancelled/, () => useNativeDialog(""));
       await session.seal(/^Encrypted WAV saved/, () => useNativeDialog(file));
+      const answer = await session.app.evaluate(() => globalThis.answer.filePath);
+      assert.ok(fs.existsSync(file), `the dialog answered ${answer}, not ${file}`);
       await session.open(file, PASSWORD, MESSAGE);
     });
   }

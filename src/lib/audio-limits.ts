@@ -20,7 +20,9 @@ export function declaredChannels(bytes: Uint8Array): number | null {
     const size = 10 + [6, 7, 8, 9].reduce((total, at) => total * 128 + (bytes[at]! & 127), 0);
     return bytes.length > size + 4 ? declaredChannels(bytes.subarray(size)) : null;
   }
-  if (isWebm(bytes)) return webmChannels(bytes);
+  // Both of these are at the start, and reading on through a huge file would freeze the window.
+  const start = bytes.subarray(0, 8 * 1024 * 1024);
+  if (isWebm(bytes)) return webmChannels(start);
   if (text(0, 4) === "fLaC") return ((bytes[20]! >> 1) & 7) + 1;
   if (text(0, 4) === "OggS") {
     const header = text(0, 512);
@@ -40,8 +42,8 @@ export function declaredChannels(bytes: Uint8Array): number | null {
   if (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0) return 2;
   if (bytes[0] === 0) {
     // Some MP3 files start with empty space.
-    const start = bytes.findIndex((byte) => byte !== 0);
-    if (bytes[start] === 0xff || bytes[start] === 0x49) return declaredChannels(bytes.subarray(start));
+    const first = start.findIndex((byte) => byte !== 0);
+    if (bytes[first] === 0xff || bytes[first] === 0x49) return declaredChannels(bytes.subarray(first));
   }
   return null;
 }

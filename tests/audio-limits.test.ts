@@ -102,6 +102,15 @@ describe("limits on what is read into memory", () => {
     expect(declaredChannels(new Uint8Array(titled))).toBe(2);
   });
 
+  it("does not read through a huge file to find the channel count", () => {
+    const started = performance.now();
+    const zeros = new Uint8Array(400 * 1024 * 1024);
+    expect(declaredChannels(zeros)).toBeNull();
+    zeros.set([0x1a, 0x45, 0xdf, 0xa3, 0x80]);
+    expect(declaredChannels(zeros)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
   it("reads the channel count of every format on offer", () => {
     for (const type of ["mp3", "flac", "ogg", "m4a"]) {
       expect(declaredChannels(new Uint8Array(readFileSync(`tests/fixtures/import/tone.${type}`))), type).toBe(2);

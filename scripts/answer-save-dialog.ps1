@@ -15,7 +15,7 @@ public static class Dialogs {
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Visit visit, IntPtr data);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int size);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, string text);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, StringBuilder text);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
 
@@ -31,7 +31,11 @@ public static class Dialogs {
     return IntPtr.Zero;
   }
   public static string Text(IntPtr window) { var text = new StringBuilder(1024); SendMessage(window, 0x000D, (IntPtr)1024, text); return text.ToString(); }
-  public static void SetText(IntPtr window, string text) { SendMessage(window, 0x000C, IntPtr.Zero, text); }
+  // The dialog ignores text that is set, so select what is there and type over it.
+  public static void Type(IntPtr window, string text) {
+    SendMessage(window, 0x00B1, IntPtr.Zero, (IntPtr)(-1));
+    foreach (var letter in text) SendMessage(window, 0x0102, (IntPtr)letter, (IntPtr)1);
+  }
   public static void Click(IntPtr button) { PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
   public static string[] Describe(IntPtr dialog) {
     return Children(dialog).ConvertAll(child => ClassOf(child) + " " + GetDlgCtrlID(child) + " " + Text(child)).ToArray();
@@ -53,7 +57,8 @@ $dialog = Wait-For "the save dialog did not open" { [Dialogs]::Open() }
 Start-Sleep -Seconds 1
 if ($SaveAs) {
   $name = Wait-For "the save dialog has no name box" { [Dialogs]::Control($dialog, "Edit", 1001) }
-  [Dialogs]::SetText($name, $SaveAs)
+  [Dialogs]::Type($name, $SaveAs)
+  Start-Sleep -Seconds 1
   if ([Dialogs]::Text($name) -ne $SaveAs) { throw "the name box says '$([Dialogs]::Text($name))'" }
 }
 $id = if ($SaveAs) { 1 } else { 2 }

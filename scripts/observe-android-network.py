@@ -44,6 +44,7 @@ def groups(status):
 class Observer:
     def __init__(self, package, evidence):
         self.evidence = evidence
+        adb("wait-for-device")  # A new emulator can drop out for a moment.
         adb("root")
         adb("wait-for-device")
         if adb("shell", "id", "-u").strip() != "0":
