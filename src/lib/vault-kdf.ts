@@ -44,7 +44,7 @@ export interface ValidatedVaultCryptoFields {
 
 /** Validate vault envelope and decode crypto fields before PBKDF2 or AES-GCM. */
 export function validateVaultBlobEnvelope(blob: VaultBlob): ValidatedVaultCryptoFields {
-  if (blob.v !== 1 || blob.kdf !== "PBKDF2-SHA256") {
+  if (blob?.v !== 1 || blob.kdf !== "PBKDF2-SHA256") {
     throw new Error("This vault backup uses an unsupported format.");
   }
   assertVaultKdfIterations(blob.iterations);
