@@ -1,6 +1,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("android_observer", Path(__file__).resolve().parents[2] / "scripts/observe-android-network.py")
 module = importlib.util.module_from_spec(spec)
@@ -27,6 +28,25 @@ class AndroidCounterTests(unittest.TestCase):
         status = "Name:\tapp\nGid:\t3003\t1\t1\t1\nGroups:\t9997 20148 50148 \nVmPeak:\t1 kB\n"
         self.assertEqual(module.groups(status), ["9997", "20148", "50148"])
         self.assertEqual(module.groups("Groups:\t\n"), [])
+
+class AndroidControlTests(unittest.TestCase):
+    def control(self, ready_after, patience):
+        """Run the control on a device whose network is ready after some attempts. Returns who sent."""
+        observer, senders = module.Observer.__new__(module.Observer), []
+        observer.uid = "10148"
+        observer.send = lambda user, name: senders.append(name) or name
+        observer.looked_up = lambda name: len(senders) >= ready_after
+        observer.packets = lambda label: {"iptables": [int(len(senders) >= ready_after), 0, 0]}
+        with mock.patch.object(module.time, "monotonic", side_effect=range(1000)):
+            observer.control(patience)
+        return senders
+
+    def test_waits_for_the_network_before_trying_as_the_app(self):
+        self.assertEqual(self.control(1, 60), ["shell", "app"])
+        self.assertEqual(self.control(3, 60), ["shell", "shell", "shell", "app"])
+
+    def test_stops_waiting_when_the_network_never_comes(self):
+        self.assertEqual(self.control(999, 3), ["shell", "shell", "shell", "app"])
 
 if __name__ == "__main__":
     unittest.main()

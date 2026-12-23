@@ -2,11 +2,15 @@
  * @vitest-environment happy-dom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PcmAudio } from "../src/lib/wav";
+import { maxAudioFileBytes } from "../src/lib/audio-limits";
+import { EncryptVerificationError } from "../src/lib/songseal-pipeline";
+import { StegoError } from "../src/lib/stego";
+import { encodeWav, type PcmAudio } from "../src/lib/wav";
 import {
   activeGateCountForTests,
   decryptWithWorkerOrMain,
   encryptWithWorkerOrMain,
+  isCancelled,
   pendingWorkerJobCountForTests,
   preferSongsealWorker,
   terminateActiveCryptoWorker,
@@ -129,4 +133,60 @@ describe("worker cancellation", () => {
       expect(instance.postMessageCalls).toBe(0);
     }
   });
+
+  it("starts nothing for work that was cancelled before it began", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const file = slowFile();
+    const read = vi.spyOn(file, "arrayBuffer");
+    for (const run of [encryptWithWorkerOrMain({ file }, "hello", "password", { signal: controller.signal }), decryptWithWorkerOrMain(file, "password", { signal: controller.signal })]) {
+      await expect(run).rejects.toBeInstanceOf(WorkerCancelledError);
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("refuses an oversized file without reading it", async () => {
+    const file = slowFile();
+    Object.defineProperty(file, "size", { value: maxAudioFileBytes() + 1 });
+    const read = vi.spyOn(file, "arrayBuffer");
+    await expect(decryptWithWorkerOrMain(file, "password")).rejects.toThrow("too large");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("tells stopped work from failed work", () => {
+    expect(isCancelled(new WorkerCancelledError())).toBe(true);
+    expect(isCancelled(new DOMException("stopped", "AbortError"))).toBe(true);
+    expect(isCancelled(new DOMException("full", "QuotaExceededError"))).toBe(false);
+    expect(isCancelled(Object.assign(new Error("other"), { name: "AbortError" }))).toBe(false);
+  });
+
+  it.each([
+    [{ code: "AUTH_FAILED", name: "StegoError" }, StegoError],
+    [{ name: "EncryptVerificationError" }, EncryptVerificationError],
+    [{ name: "TypeError" }, Error],
+  ])("keeps the kind of an error from the worker: %o", async (data, kind) => {
+    const job = encryptWithWorkerOrMain({ pcm }, "hello", "password");
+    const sent = vi.spyOn(SlowMockWorker.prototype, "postMessage");
+    const second = encryptWithWorkerOrMain({ pcm }, "hello", "password");
+    const { id } = sent.mock.calls[0]![0] as { id: string };
+    SlowMockWorker.instances[1]!.onmessage!({ data: { id, type: "error", message: "it failed", ...data } } as MessageEvent);
+    const error = await second.catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(kind);
+    expect(error).toMatchObject({ message: "it failed", ...data });
+    expect(error instanceof StegoError || error instanceof EncryptVerificationError).toBe(kind !== Error);
+    terminateActiveCryptoWorker();
+    await expect(job).rejects.toBeInstanceOf(WorkerCancelledError);
+  });
+
+  it("works without a worker when there is none, or when asked to", async () => {
+    const file = new File([encodeWav(pcm)], "song.wav");
+    const forced = { forceMainThread: true };
+    // No message inside, so each is refused by the real reader.
+    await expect(decryptWithWorkerOrMain(file, "password", forced)).rejects.toBeInstanceOf(StegoError);
+    await expect(encryptWithWorkerOrMain({ pcm }, "", "password", forced)).rejects.toBeInstanceOf(StegoError);
+    vi.stubGlobal("Worker", undefined);
+    await expect(decryptWithWorkerOrMain(file, "password")).rejects.toBeInstanceOf(StegoError);
+    await expect(encryptWithWorkerOrMain({ pcm }, "", "password")).rejects.toBeInstanceOf(StegoError);
+    expect(SlowMockWorker.instances).toHaveLength(0);
+  }, 30_000);
 });

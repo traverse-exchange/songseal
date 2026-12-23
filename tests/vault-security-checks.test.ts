@@ -1,0 +1,213 @@
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { listMessengerBlobIds, putMessengerBlob } from "../src/lib/messenger/blob-store";
+import { defaultMessengerState } from "../src/lib/messenger/defaults";
+import { __test_setOnVaultBlobPut, loadVaultBlob, openVault, saveVaultBlob, sealVault } from "../src/lib/vault";
+import { assertVaultLifecycleMayApplyMemory, assertVaultLifecycleUiTransition, beginVaultLifecycle } from "../src/lib/vault-lifecycle";
+import { executeVaultSealAndCommit, VaultPersistNotCommittedError } from "../src/lib/vault-persist";
+import { parseVaultPayload, sealVaultPayloadShape, VAULT_INNER_SCHEMA_VERSION } from "../src/lib/vault-payload";
+import { assertVaultGenerationUnchanged, assertVaultSessionActive, bumpVaultLockGeneration, currentVaultLockGeneration } from "../src/lib/vault-session";
+import { createNewVaultOnDevice, persistInitialVaultBlob, restoreVaultBackupFromFile, unlockExistingVaultFromDisk } from "../src/lib/vault-unlock-flow";
+
+vi.mock("../src/lib/crypto", async (original) => ({
+  ...(await original<object>()),
+  deriveBitsFromPassword: (await import("./fuzz/fast-kdf")).deriveBitsFromPassword,
+}));
+
+const empty = () => sealVaultPayloadShape([], defaultMessengerState());
+
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+});
+
+describe("vault contents", () => {
+  it("must be a list of passwords or a vault that has one", () => {
+    for (const contents of [null, 1, "text", true, {}, { entries: "none" }, { messenger: {} }]) {
+      expect(() => parseVaultPayload(contents), JSON.stringify(contents)).toThrow("Vault contents are invalid.");
+    }
+    expect(parseVaultPayload([]).entries).toEqual([]);
+    expect(parseVaultPayload([{ label: "Old", password: "pw" }]).entries).toMatchObject([{ label: "Old", password: "pw" }]);
+    expect(parseVaultPayload([null, "x"]).entries).toMatchObject([{ label: "" }, { label: "" }]);
+  });
+
+  it("must not come from a newer version", () => {
+    expect(VAULT_INNER_SCHEMA_VERSION).toBe(3);
+    expect(() => parseVaultPayload({ schemaVersion: 3, entries: [] })).not.toThrow();
+    expect(() => parseVaultPayload({ schemaVersion: 4, entries: [] })).toThrow("newer Songseal version");
+  });
+});
+
+describe("songs set aside", () => {
+  const song = { id: "a", filename: "a.wav", sizeBytes: 5, contactId: null };
+  const inbox = { ...song, importedAt: 1, status: "sealed" };
+  const outbox = { ...song, createdAt: 1, markedSent: true };
+  const read = (setAside: unknown) => parseVaultPayload({ schemaVersion: 3, entries: [], messenger: { setAside } }).messenger.setAside;
+
+  it("come back as they were", () => {
+    const songs = [
+      { kind: "inbox", reason: "deleted", at: 1, item: inbox },
+      { kind: "outbox", reason: "replaced", at: 1, item: outbox },
+      { kind: "inbox", reason: "unlisted", at: 1, item: { ...inbox, id: "b", sha256: "0f".repeat(32) } },
+    ];
+    expect(read(songs)).toEqual(songs);
+  });
+
+  it("keep older versions, which would delete them, from opening the vault", () => {
+    const version = (setAside: unknown) => sealVaultPayloadShape([], parseVaultPayload({ entries: [], messenger: { setAside } }).messenger).schemaVersion;
+    expect(version([])).toBe(2);
+    expect(version([{ kind: "inbox", reason: "deleted", at: 1, item: inbox }])).toBe(2);
+    expect(version([{ kind: "inbox", reason: "replaced", at: 1, item: inbox }])).toBe(3);
+  });
+
+  it("are dropped unless they point at audio, and lose any reason or hash that makes no sense", () => {
+    const good = { kind: "inbox", reason: "deleted", at: 1, item: inbox };
+    for (const bad of [null, 1, "x", {}, { ...good, kind: "other" }, { ...good, item: null }, { ...good, item: { ...inbox, id: "" } }, { ...good, item: { ...inbox, id: 7 } }]) {
+      expect(read([bad]), JSON.stringify(bad)).toBeUndefined();
+    }
+    expect(read([{ ...good, reason: "other" }])).toMatchObject([{ reason: "unlisted" }]);
+    for (const sha256 of ["0f", "0F".repeat(32), ["0f".repeat(32)], 5]) {
+      expect(read([{ ...good, item: { ...inbox, sha256 } }])![0]!.item).not.toHaveProperty("sha256");
+    }
+  });
+});
+
+describe("sealing a vault", () => {
+  it("needs a passphrase and a password step that is neither quick nor endless", async () => {
+    await expect(sealVault("", empty())).rejects.toThrow("master passphrase is required");
+    await expect(sealVault("master", empty(), 99_999)).rejects.toThrow("unsupported KDF");
+    await expect(sealVault("master", empty(), 2_000_001)).rejects.toThrow("unsupported KDF");
+    const blob = await sealVault("master", empty());
+    expect(blob.iterations).toBe(600_000);
+    await expect(openVault("", blob)).rejects.toThrow("master passphrase is required");
+  });
+});
+
+describe("a vault that is locked while it is being saved", () => {
+  it("is not written, whenever the lock comes before the write", async () => {
+    const blob = await sealVault("master", empty());
+    const before = currentVaultLockGeneration();
+    bumpVaultLockGeneration();
+    await expect(saveVaultBlob(blob, { expectedGeneration: before })).rejects.toBeInstanceOf(VaultPersistNotCommittedError);
+
+    const whileOpening = saveVaultBlob(blob, { expectedGeneration: currentVaultLockGeneration() });
+    bumpVaultLockGeneration();
+    await expect(whileOpening).rejects.toBeInstanceOf(VaultPersistNotCommittedError);
+
+    const seal = vi.fn(async () => blob);
+    await expect(executeVaultSealAndCommit(before, seal)).rejects.toBeInstanceOf(VaultPersistNotCommittedError);
+    expect(seal).not.toHaveBeenCalled();
+    expect(await loadVaultBlob()).toBeNull();
+  });
+
+  it("ends the session and any work that began before", () => {
+    const generation = currentVaultLockGeneration();
+    const ticket = beginVaultLifecycle();
+    expect(() => assertVaultLifecycleMayApplyMemory(ticket)).not.toThrow();
+    const newer = beginVaultLifecycle();
+    expect(() => assertVaultLifecycleMayApplyMemory(ticket)).toThrow("superseded");
+    expect(() => assertVaultLifecycleUiTransition(ticket)).toThrow("superseded");
+    bumpVaultLockGeneration();
+    expect(() => assertVaultLifecycleMayApplyMemory(newer)).toThrow("session ended");
+    expect(() => assertVaultSessionActive(generation)).toThrow("session ended");
+    expect(() => assertVaultGenerationUnchanged(generation)).toThrow("session ended");
+    expect(() => assertVaultGenerationUnchanged(currentVaultLockGeneration())).not.toThrow();
+  });
+});
+
+describe("creating and restoring", () => {
+  it("never replaces an existing vault with a new one", async () => {
+    await createNewVaultOnDevice("master", defaultMessengerState());
+    const first = await loadVaultBlob();
+    await expect(createNewVaultOnDevice("other", defaultMessengerState())).rejects.toThrow("already exists");
+    expect(await loadVaultBlob()).toEqual(first);
+  });
+
+  it("does not report a new vault as open if something newer began", async () => {
+    const ticket = beginVaultLifecycle();
+    beginVaultLifecycle();
+    await expect(persistInitialVaultBlob("master", [], defaultMessengerState(), ticket)).rejects.toThrow("superseded");
+  });
+
+  it("leaves the vault alone if it was locked, or something newer began, before the backup was agreed to", async () => {
+    const existing = await sealVault("master", empty());
+    const backupJson = await sealVault("master", empty());
+    for (const interrupt of [bumpVaultLockGeneration, beginVaultLifecycle]) {
+      for (const when of ["opening", "asking"]) {
+        await saveVaultBlob(existing);
+        const applyMemory = vi.fn();
+        const confirmReplace = vi.fn(() => {
+          if (when === "asking") interrupt();
+          return true;
+        });
+        const work = restoreVaultBackupFromFile({
+          masterPassphrase: "master",
+          backupJson,
+          fileSizeBytes: 1,
+          lifecycle: beginVaultLifecycle(),
+          readMemory: () => ({ entries: [], messenger: defaultMessengerState() }),
+          applyMemory,
+          confirmReplace,
+        });
+        if (when === "opening") interrupt();
+        await expect(work).rejects.toThrow(/superseded|session ended/);
+        expect(confirmReplace).toHaveBeenCalledTimes(when === "asking" ? 1 : 0);
+        expect(applyMemory).not.toHaveBeenCalled();
+        expect(await loadVaultBlob()).toEqual(existing);
+      }
+    }
+  });
+
+  it("drops a restored or unlocked vault that something newer has overtaken, and leaves the songs alone", async () => {
+    const blob = await sealVault("master", empty());
+    const memory = { entries: [], messenger: defaultMessengerState() };
+    const song = new Blob([Uint8Array.of(1)]);
+    const soon = () => queueMicrotask(beginVaultLifecycle);
+    for (const action of ["restore", "unlock"]) {
+      for (const moment of ["before applying", "while applying", "after applying"]) {
+        // Unlocking checks the songs first, so applying is the last thing it does.
+        if (action === "unlock" && moment === "after applying") continue;
+        globalThis.indexedDB = new IDBFactory();
+        await saveVaultBlob(blob);
+        await putMessengerBlob("outbox", "a", song);
+        const applyMemory = vi.fn(() => {
+          if (moment === "while applying") beginVaultLifecycle();
+          if (moment === "after applying") soon();
+        });
+        const lifecycle = beginVaultLifecycle();
+        if (moment === "before applying" && action === "restore") __test_setOnVaultBlobPut(beginVaultLifecycle);
+        const work =
+          action === "unlock"
+            ? unlockExistingVaultFromDisk("master", lifecycle, applyMemory)
+            : restoreVaultBackupFromFile({ masterPassphrase: "master", backupJson: blob, fileSizeBytes: 1, lifecycle, readMemory: () => memory, applyMemory, confirmReplace: () => true });
+        if (moment === "before applying" && action === "unlock") beginVaultLifecycle();
+        await expect(work, `${action}, ${moment}`).rejects.toThrow("superseded");
+        __test_setOnVaultBlobPut(null);
+        expect(applyMemory).toHaveBeenCalledTimes(moment === "before applying" ? 0 : 1);
+        if (moment !== "after applying") expect(await listMessengerBlobIds("outbox")).toEqual(["a"]);
+      }
+    }
+  });
+
+  it("says when there is no vault to unlock", async () => {
+    await expect(unlockExistingVaultFromDisk("master", beginVaultLifecycle(), () => {})).rejects.toThrow("No vault found");
+  });
+
+  it("refuses an oversized backup before the password step", async () => {
+    const backupJson = await sealVault("master", empty());
+    const { deriveBitsFromPassword } = await import("./fuzz/fast-kdf");
+    deriveBitsFromPassword.mockClear();
+    await expect(
+      restoreVaultBackupFromFile({
+        masterPassphrase: "master",
+        backupJson,
+        fileSizeBytes: 8 * 1024 * 1024 + 1,
+        lifecycle: beginVaultLifecycle(),
+        readMemory: () => ({ entries: [], messenger: defaultMessengerState() }),
+        applyMemory: () => {},
+        confirmReplace: () => true,
+      }),
+    ).rejects.toThrow("too large");
+    expect(deriveBitsFromPassword).not.toHaveBeenCalled();
+  });
+});
