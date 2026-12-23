@@ -43,7 +43,7 @@ export function contentSecurityPolicy(isDev: boolean): string {
   return [
     "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:", "media-src 'self' blob:", "font-src 'self'",
-    "object-src 'none'", "base-uri 'self'", "form-action 'none'", "frame-ancestors 'none'",
+    "frame-src 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'none'", "frame-ancestors 'none'",
     isDev ? "connect-src 'self' http://127.0.0.1:43123 ws://127.0.0.1:43123" : "connect-src 'none'",
   ].join("; ");
 }

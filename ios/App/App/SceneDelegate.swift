@@ -8,8 +8,7 @@ struct SongsealApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     var body: some Scene {
         WindowGroup {
-            OfflineCapacitorView()
-                .ignoresSafeArea()
+            OfflineAppView()
                 .onOpenURL { SceneDelegateProxy.shared.handle(openURL: $0) }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { SceneDelegateProxy.shared.handle(userActivity: $0) }
         }
@@ -18,11 +17,29 @@ struct SongsealApp: App {
 final class SecuredBridgeController: CAPBridgeViewController {
     private let gate = OfflineNavigationGate()
     private let popupGate = OfflinePopupGate()
+    var rules: WKContentRuleList?
+    override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        let configuration = super.webViewConfiguration(for: instanceConfiguration)
+        if #available(iOS 18.0, *) {
+            // Writing Tools can send the text of a message to Apple's servers.
+            configuration.writingToolsBehavior = .none
+        }
+        return configuration
+    }
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         guard let webView = webView, let original = webView.navigationDelegate else {
             preconditionFailure("Missing Capacitor navigation delegate")
         }
+        guard let rules = rules, let guardScript = OfflineGuardScript.load(),
+              let bridgeHandler = original as? WKScriptMessageHandler else {
+            preconditionFailure("Missing network rules, guard script or Capacitor bridge")
+        }
+        let content = webView.configuration.userContentController
+        content.add(rules)
+        content.addUserScript(guardScript)
+        content.removeScriptMessageHandler(forName: OfflineBridgeGate.handlerName)
+        content.add(OfflineBridgeGate(original: bridgeHandler), name: OfflineBridgeGate.handlerName)
         gate.original = original
         webView.navigationDelegate = gate
         popupGate.original = webView.uiDelegate
@@ -75,8 +92,11 @@ final class OfflineNavigationGate: NSObject, WKNavigationDelegate {
     }
 }
 struct OfflineCapacitorView: UIViewControllerRepresentable {
+    let rules: WKContentRuleList
     func makeUIViewController(context: Context) -> CAPBridgeViewController {
-        SecuredBridgeController()
+        let controller = SecuredBridgeController()
+        controller.rules = rules
+        return controller
     }
     func updateUIViewController(_ controller: CAPBridgeViewController, context: Context) {}
 }

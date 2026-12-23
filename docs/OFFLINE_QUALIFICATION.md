@@ -4,7 +4,7 @@ A test result applies only to the recorded commit, built artifact, operating sys
 
 ## Application boundaries
 
-The desktop only navigates to its bundled entry point, loads file resources within dist, rejects remote file authorities, denies pop-ups, and disables spellchecking before the first window. Android installs a native guard while Capacitor constructs its bridge, before the initial load, and disables WebView network loading. Its resource interceptor serves bundled localhost assets. iOS wraps the original Capacitor delegates before initial loading, restricts navigation to capacitor://localhost, and denies new windows. CSP prohibits outbound renderer connections and uses bundled fonts and scripts.
+The desktop only navigates to its bundled entry point, loads file resources within dist, rejects remote file authorities, denies pop-ups, and disables spellchecking before the first window. Android installs a native guard while Capacitor constructs its bridge, before the initial load, and disables WebView network loading. Its resource interceptor serves bundled localhost assets. iOS wraps the original Capacitor delegates before initial loading, restricts navigation to capacitor://localhost, and denies new windows. It opens the page only after WebKit has loaded rules that block every web address, and passes on only the native calls the app makes. CSP prohibits outbound renderer connections and uses bundled fonts and scripts.
 
 These boundaries do not establish process-wide isolation by themselves. Native frameworks and operating-system services need separate observation. Explicit user exports/sharing cross a documented boundary.
 
@@ -27,13 +27,25 @@ Before the application runs, a control process makes known local and outside con
 
 The first Windows run failed: the application looked up `wpad`, which is Chromium's automatic proxy search, before any page loaded. Proxy search is now turned off, and the lookup did not appear in the next run. Versions up to e059854 make this lookup.
 
-The desktop app sends all browser traffic to a proxy at port 0 of the machine itself, where nothing can listen. This also covers WebRTC, which the page policy and request filter do not. In a local Linux trace, a page script that opened a WebRTC connection sent UDP packets to its STUN server before this change. Afterwards the only attempt was the refused connection to port 0. The app also refuses to resolve any host name, because a `dns-prefetch` link could otherwise send a name chosen by the page to the system's name server. Nothing in Songseal uses WebRTC. iPhone and web builds have no equivalent block.
+The desktop app sends all browser traffic to a proxy at port 0 of the machine itself, where nothing can listen. This also covers WebRTC, which the page policy and request filter do not. In a local Linux trace, a page script that opened a WebRTC connection sent UDP packets to its STUN server before this change. Afterwards the only attempt was the refused connection to port 0. The app also refuses to resolve any host name, because a `dns-prefetch` link could otherwise send a name chosen by the page to the system's name server. Nothing in Songseal uses WebRTC. The iPhone and web builds have no such proxy. The section on hostile page code below says what they have instead.
 
 ## Android observation
 
 The Android app does not request the INTERNET permission, so the system refuses connections from the app's own process. scripts/observe-android-network.py checks this on an emulator. Firewall rules count and log every packet sent off the device by the app's user ID or an isolated renderer. Name lookups go through a shared system service that only members of the `inet` group may ask, so the check confirms that the running app is not a member. The adb shell's user ID provides the positive control. It is repeated for up to a minute, because a new emulator's network is not ready at once, and the check fails if it is never seen. The same traffic sent under the app's own user ID must be refused. System services, such as Google Play services, and other apps that Songseal opens have their own user IDs and are not counted.
 
 The first Android run failed: about two seconds after launch, the app's process opened HTTPS connections to a Google address, although every page request is blocked. Songseal's code does not make this connection, so Android's WebView component is the likely source, but that was not confirmed. Versions up to e059854 request the permission and are affected.
+
+## Hostile page code
+
+These checks run code in the page that tries to get out, and count what reaches a listener on the same machine. An unprotected page runs the same code first, and the check fails if a route does not work there. This control covers all 11 web routes. For iPhone it covers the routes that need no app-specific setup.
+
+**Web build.** `scripts/web-isolation-probe.mjs` tries 11 routes in Chromium. On Chromium 159, the page's own policy leaves six open: preconnect and name lookup links, code inside a worker script, WebRTC from an empty frame, a new window, and leaving the page. With the headers in [web-headers.json](web-headers.json), none is open. The `Connection-Allowlist` header does most of this and needs Chromium 152 or later. Firefox and Safari have no equivalent and were not tested. The headers must come with every response, error pages included. One page on the same site without them is enough for WebRTC to get out through a new window. Without the headers, variants of the six open routes work too, such as submitting a form, a service worker, a refresh tag, or a blank window.
+
+**iPhone app.** `scripts/SongsealIsolationTests.swift` runs inside the app on the simulator, while the network observer records WebKit's processes. It tries 17 routes, three of them through Capacitor's native code. Commit 206e301 passed on the iOS 26.4 simulator with the first 13: nothing arrived, and the observer saw no network use by the app or WebKit. A review then pointed out that a page could save a script and run it from Capacitor's file address, where the page's policy does not apply. That address is now blocked, and the test tries it in three spellings, along with WebTransport.
+
+The same test on the version before (99a981a) got out by preconnect, by WebRTC in three ways, and through Capacitor's HTTP client and file downloader. The observer also recorded a name lookup by WebKit. All other routes tried before WebRTC were already blocked. The results for the proxy path, new windows and leaving the page are not usable for that version, because its repeated WebRTC packets were counted against them. Each route now has its own listener.
+
+Not covered: iOS versions other than the one tested, code inside a worker script on iPhone, and whether Writing Tools stay hidden. A simulator uses the Mac's network stack and does not stand in for a real iPhone. No iPhone build exists to test yet.
 
 ## Required evidence
 

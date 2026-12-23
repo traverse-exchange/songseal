@@ -12,8 +12,9 @@
     />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
     />
+    <script src="./offline-guard.js"></script>
     <title>Songseal — Hide encrypted messages in music</title>
     <meta name="theme-color" content="#121214" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
@@ -23,7 +24,7 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./site.webmanifest" />
   </head>
-  <body>
+  <body spellcheck="false" writingsuggestions="false">
     <div id="boot-splash" class="boot-splash" aria-hidden="true">
       <img class="boot-splash-mark" src="./songseal-mark.svg" width="128" height="128" alt="" />
       <p class="boot-splash-title">Songseal</p>
@@ -236,7 +237,7 @@
                 <h3>Decrypted message</h3>
                 <button class="btn ghost" id="copy-message" type="button" aria-label="Copy decrypted message">Copy</button>
               </div>
-              <pre id="decrypt-message"></pre>
+              <pre id="decrypt-message" translate="no"></pre>
             </div>
           </article>
         </section>
@@ -274,7 +275,7 @@
                 <p>Pick a contact on Encrypt or Decrypt to prefill the shared password. Songseal never auto-decrypts received files.</p>
               </div>
               <div id="contacts-empty" class="empty-state">Unlock the vault to manage contacts.</div>
-              <ul id="contacts-list" class="vault-list"></ul>
+              <ul id="contacts-list" translate="no" class="vault-list"></ul>
             </article>
           </div>
         </section>
@@ -306,7 +307,7 @@
               <p class="status" id="inbox-status" aria-live="polite"></p>
               <div class="result hidden" id="inbox-decrypt-result">
                 <h3>Recovered message</h3>
-                <pre id="inbox-decrypt-message"></pre>
+                <pre id="inbox-decrypt-message" translate="no"></pre>
               </div>
             </article>
             <article class="card">
@@ -315,7 +316,7 @@
                 <p>WAV carrier audio is stored unencrypted in IndexedDB; metadata is vault-encrypted.</p>
               </div>
               <div id="inbox-empty" class="empty-state">Unlock the vault to view the inbox.</div>
-              <ul id="inbox-list" class="vault-list"></ul>
+              <ul id="inbox-list" translate="no" class="vault-list"></ul>
             </article>
           </div>
         </section>
@@ -327,7 +328,7 @@
               <p>Songs you prepare for sharing. Export via your device share sheet or save dialog — no messaging relay.</p>
             </div>
             <div id="outbox-empty" class="empty-state">Unlock the vault to view the outbox.</div>
-            <ul id="outbox-list" class="vault-list"></ul>
+            <ul id="outbox-list" translate="no" class="vault-list"></ul>
             <p class="status" id="outbox-status" aria-live="polite"></p>
           </article>
         </section>
@@ -352,7 +353,7 @@
                 <p>Visible only while the vault is unlocked. Locking clears them from memory.</p>
               </div>
               <div id="history-empty" class="empty-state">Message history is off by default.</div>
-              <ul id="history-list" class="vault-list"></ul>
+              <ul id="history-list" translate="no" class="vault-list"></ul>
             </article>
           </div>
         </section>
@@ -428,7 +429,7 @@
                 <p>Copy a password, fill Encrypt or Decrypt, or print an offline pass card.</p>
               </div>
               <div id="vault-empty" class="empty-state">Unlock the vault to see saved entries.</div>
-              <ul id="vault-list" class="vault-list"></ul>
+              <ul id="vault-list" translate="no" class="vault-list"></ul>
             </article>
 
             <article class="card hidden" id="song-storage">
@@ -519,7 +520,7 @@
                 <p class="eyebrow">Songseal offline pass card</p>
                 <h3>Private password</h3>
                 <canvas id="qr-canvas" width="240" height="240" aria-label="QR code for the password"></canvas>
-                <p class="pass-secret" id="pass-secret">Generate a password to create a card.</p>
+                <p class="pass-secret" id="pass-secret" translate="no">Generate a password to create a card.</p>
                 <p class="hint">Hand this over in person. Do not send it by email, chat, or any network.</p>
               </div>
               <button class="btn primary" id="print-pass-card" type="button">Print pass card</button>
