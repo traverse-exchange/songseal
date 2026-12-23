@@ -47,6 +47,10 @@ const inbox = {
   status: fc.constantFrom("sealed", "opened"),
 };
 const outbox = { id, filename: fc.string(), sizeBytes: inbox.sizeBytes, createdAt: time, contactId: fc.option(id), markedSent: fc.boolean() };
+const setAsideSong = fc.oneof(
+  fc.record({ kind: fc.constant("inbox"), reason: fc.constantFrom("replaced", "deleted"), at: time, item: fc.record(inbox) }),
+  fc.record({ kind: fc.constant("outbox"), reason: fc.constantFrom("replaced", "deleted"), at: time, item: fc.record(outbox) }),
+);
 const history = { id, body: fc.string(), contactId: fc.option(id), sourceFilename: fc.string(), recoveredAt: time, inboxItemId: fc.option(id) };
 const entry = { id, label: fc.string(), password: fc.string(), note: fc.string(), createdAt: time };
 
@@ -68,6 +72,7 @@ const contents = (wrong: boolean): fc.Arbitrary<unknown> => {
         inbox: list(inbox, wrong),
         outbox: list(outbox, wrong),
         history: list(history, wrong),
+        ...(wrong ? { setAside: fc.oneof({ weight: 3, arbitrary: fc.array(fc.oneof({ weight: 6, arbitrary: setAsideSong }, junk), { maxLength: 5 }) }, junk) } : {}),
         settings: maybe(fc.record({ saveMessageHistory: wrong ? fc.oneof(fc.boolean(), junk) : fc.constant(true) })),
       }),
     ),
@@ -145,8 +150,7 @@ describe("fuzzing vault contents", () => {
     expect(read(holding(limit + 1))).toBeNull();
   });
 
-  // Known gap: sizes, dates and ids are not checked yet. When that is fixed this fails, and `.fails` can go.
-  it.fails("gives every record a usable size, date and id of its own", async () => {
+  it("gives every record a usable size, date and id of its own", async () => {
     await fc.assert(
       fc.property(anyContents, (value) => {
         const payload = read(value);
@@ -158,7 +162,14 @@ describe("fuzzing vault contents", () => {
             if (/At$/.test(key)) expect(date).toSatisfy((n) => Number.isFinite(n) && n >= 0);
           }
         }
-        for (const { sizeBytes } of [...payload.messenger.inbox, ...payload.messenger.outbox]) {
+        const aside = payload.messenger.setAside ?? [];
+        expect(new Set(aside.map(({ kind, item }) => `${kind}/${item.id}`)).size).toBe(aside.length);
+        for (const { kind, at, item } of aside) {
+          expect(["inbox", "outbox"]).toContain(kind);
+          expect(at).toSatisfy((n) => Number.isFinite(n) && n >= 0);
+          expect(item.id).not.toBe("");
+        }
+        for (const { sizeBytes } of [...payload.messenger.inbox, ...payload.messenger.outbox, ...aside.map(({ item }) => item)]) {
           expect(sizeBytes).toSatisfy(Number.isSafeInteger);
           expect(sizeBytes).toBeGreaterThanOrEqual(0);
           expect(sizeBytes).toBeLessThanOrEqual(MAX_MESSENGER_ATTACHMENT_BYTES);

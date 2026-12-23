@@ -29,8 +29,8 @@ const TARGETS = {
   "src/lib/vault-lifecycle.ts": VAULT_TESTS,
   "src/lib/vault-session.ts": VAULT_TESTS,
   "src/lib/vault-unlock-flow.ts": VAULT_TESTS,
-  "src/lib/messenger/limits.ts": ["tests/security-checks", "fuzz/vault", "messenger.test"],
-  "src/lib/messenger/normalize.ts": ["fuzz/vault", "vault-security-checks"],
+  "src/lib/messenger/limits.ts": ["tests/security-checks", "fuzz/vault", "messenger.test", "messenger-storage-faults"],
+  "src/lib/messenger/normalize.ts": ["vault-security-checks", "fuzz/vault", "messenger-storage-faults"],
 };
 /** Only tests use these: writers for old formats, builders for the published test vectors, and helpers. */
 const TEST_ONLY = /^(embedMessageV[123]|build\w+WirePayload|payloadPositionsV[23]|embedMessage\w+Legacy|bufferContainsAscii|\w+LooksEncrypted|\w+ForTests|__test_\w+)$/;

@@ -46,13 +46,13 @@
     "src/lib/vault-kdf.ts assertVaultKdfIterations: typeof iterations !== \"number\" || !Number.isFinite(iterations) || !Number.isInteger(iterations) with &&",
     "src/lib/vault-persist.ts executeVaultSealAndCommit: never (expectedGeneration !== currentVaultLockGeneration()) (2)",
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultBlobKdfParameters(options.backupJson);",
+    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultLifecycleMayApplyMemory(options.lifecycle); (4)",
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession);",
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession); (2)",
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession); (3)",
+    "src/lib/vault-unlock-flow.ts unlockExistingVaultFromDisk: without assertVaultLifecycleMayApplyMemory(lifecycle);",
     "src/lib/vault-unlock-flow.ts unlockExistingVaultFromDisk: without assertVaultSessionActive(lifecycle.vaultSession);",
     "src/lib/vault.ts saveVaultBlob: without assertVaultWriteGeneration(generation);",
-    "src/lib/vault.ts saveVaultBlob: without assertVaultWriteGeneration(generation); (2)",
-    "src/lib/vault.ts saveVaultBlob: without assertVaultWriteGeneration(generation); (3)",
     "src/lib/worker-client.ts decryptWithWorkerOrMain: without gate.throwIfCancelled();",
     "src/lib/worker-client.ts decryptWithWorkerOrMain: without gate.throwIfCancelled(); (2)",
     "src/lib/worker-client.ts encryptWithWorkerOrMain: without gate.throwIfCancelled();",
@@ -114,7 +114,9 @@
     "src/lib/audio-limits.ts walk: ++boxes > 100_000 with >=",
     "src/lib/audio-limits.ts walk: at + 16 <= end with <",
     "src/lib/audio-limits.ts walk: at + 26 <= end with <",
+    "src/lib/messenger/normalize.ts normalizeSize: size > 0 with >=",
     "src/lib/vault-unlock-flow.ts ordered: x < y with <=",
+    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: setAside.length > 0 with >=",
     "src/lib/wav.ts parseWav: dataOffset < 0 with <=",
     "src/lib/wav.ts wavBitsPerSample: offset + 8 <= bytes.length with <"
   ],
@@ -133,5 +135,10 @@
     "src/lib/songseal-pipeline.ts report: stage === \"error\" with !==",
     "src/lib/songseal-pipeline.ts report: stage === \"error\" with !== (2)",
     "src/lib/songseal-pipeline.ts report: stage === \"idle\" with !=="
+  ],
+  "Only the wording of a size shown to the user depends on it.": [
+    "src/lib/messenger/limits.ts formatStorage: never (mib >= 1024)",
+    "src/lib/messenger/limits.ts formatStorage: mib >= 1024 with >",
+    "src/lib/messenger/limits.ts formatStorage: mib < 10 with <="
   ]
 }

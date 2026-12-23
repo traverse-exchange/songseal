@@ -32,9 +32,43 @@ describe("vault contents", () => {
   });
 
   it("must not come from a newer version", () => {
-    expect(VAULT_INNER_SCHEMA_VERSION).toBe(2);
-    expect(() => parseVaultPayload({ schemaVersion: 2, entries: [] })).not.toThrow();
-    expect(() => parseVaultPayload({ schemaVersion: 3, entries: [] })).toThrow("newer Songseal version");
+    expect(VAULT_INNER_SCHEMA_VERSION).toBe(3);
+    expect(() => parseVaultPayload({ schemaVersion: 3, entries: [] })).not.toThrow();
+    expect(() => parseVaultPayload({ schemaVersion: 4, entries: [] })).toThrow("newer Songseal version");
+  });
+});
+
+describe("songs set aside", () => {
+  const song = { id: "a", filename: "a.wav", sizeBytes: 5, contactId: null };
+  const inbox = { ...song, importedAt: 1, status: "sealed" };
+  const outbox = { ...song, createdAt: 1, markedSent: true };
+  const read = (setAside: unknown) => parseVaultPayload({ schemaVersion: 3, entries: [], messenger: { setAside } }).messenger.setAside;
+
+  it("come back as they were", () => {
+    const songs = [
+      { kind: "inbox", reason: "deleted", at: 1, item: inbox },
+      { kind: "outbox", reason: "replaced", at: 1, item: outbox },
+      { kind: "inbox", reason: "unlisted", at: 1, item: { ...inbox, id: "b", sha256: "0f".repeat(32) } },
+    ];
+    expect(read(songs)).toEqual(songs);
+  });
+
+  it("keep older versions, which would delete them, from opening the vault", () => {
+    const version = (setAside: unknown) => sealVaultPayloadShape([], parseVaultPayload({ entries: [], messenger: { setAside } }).messenger).schemaVersion;
+    expect(version([])).toBe(2);
+    expect(version([{ kind: "inbox", reason: "deleted", at: 1, item: inbox }])).toBe(2);
+    expect(version([{ kind: "inbox", reason: "replaced", at: 1, item: inbox }])).toBe(3);
+  });
+
+  it("are dropped unless they point at audio, and lose any reason or hash that makes no sense", () => {
+    const good = { kind: "inbox", reason: "deleted", at: 1, item: inbox };
+    for (const bad of [null, 1, "x", {}, { ...good, kind: "other" }, { ...good, item: null }, { ...good, item: { ...inbox, id: "" } }, { ...good, item: { ...inbox, id: 7 } }]) {
+      expect(read([bad]), JSON.stringify(bad)).toBeUndefined();
+    }
+    expect(read([{ ...good, reason: "other" }])).toMatchObject([{ reason: "unlisted" }]);
+    for (const sha256 of ["0f", "0F".repeat(32), ["0f".repeat(32)], 5]) {
+      expect(read([{ ...good, item: { ...inbox, sha256 } }])![0]!.item).not.toHaveProperty("sha256");
+    }
   });
 });
 
@@ -131,6 +165,8 @@ describe("creating and restoring", () => {
     const soon = () => queueMicrotask(beginVaultLifecycle);
     for (const action of ["restore", "unlock"]) {
       for (const moment of ["before applying", "while applying", "after applying"]) {
+        // Unlocking checks the songs first, so applying is the last thing it does.
+        if (action === "unlock" && moment === "after applying") continue;
         globalThis.indexedDB = new IDBFactory();
         await saveVaultBlob(blob);
         await putMessengerBlob("outbox", "a", song);

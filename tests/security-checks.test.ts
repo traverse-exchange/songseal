@@ -69,6 +69,12 @@ describe("limits, exactly at the edge", () => {
   it("refuses an empty attachment and a sample count that is not a number", () => {
     expect(() => assertMessengerAttachmentSize(1)).not.toThrow();
     expect(() => assertMessengerAttachmentSize(0)).toThrow("empty");
+    for (const size of [-1, NaN, Infinity, 1.5, 2 ** 53]) {
+      expect(() => assertMessengerAttachmentSize(size), `${size}`).toThrow();
+      if (size < 0) continue;
+      expect(() => assertMessengerAggregateAttachmentBytes(size, 1), `${size}`).toThrow();
+      expect(() => assertMessengerAggregateAttachmentBytes(1, size), `${size}`).toThrow();
+    }
     for (const count of [-1, NaN, Infinity]) expect(() => stego.assertSampleCountWithinLimits(count)).toThrow("could not be read");
     expect(() => stego.assertSampleCountWithinLimits(0)).not.toThrow();
   });
@@ -89,6 +95,7 @@ describe("security settings", () => {
     expect([MIN_VAULT_PBKDF2_ITERATIONS, MAX_VAULT_PBKDF2_ITERATIONS, MIN_VAULT_CIPHERTEXT_BYTES]).toEqual([100_000, 2_000_000, 16]);
     expect([MAX_MESSENGER_CONTACTS, MAX_MESSENGER_HISTORY_ITEMS, MAX_MESSENGER_ITEMS_PER_MAILBOX]).toEqual([200, 500, 200]);
     expect(MAX_VAULT_BACKUP_IMPORT_BYTES).toBe(8 * 1024 * 1024);
+    expect(MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES).toBe(4 * 1024 ** 3);
   });
 });
 
