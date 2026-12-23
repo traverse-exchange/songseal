@@ -4,11 +4,14 @@ $ErrorActionPreference = "Stop"
 $launcher = Start-Process -FilePath $Portable -PassThru
 $app = $null
 foreach ($attempt in 1..120) {
-  $app = Get-Process -Name Songseal -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "Songseal" } | Select-Object -First 1
+  $app = Get-Process -Name Songseal -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "Songseal*" } | Select-Object -First 1
   if ($app) { break }
   Start-Sleep -Milliseconds 500
 }
-if (-not $app) { throw "The portable app did not open a window" }
+if (-not $app) {
+  Get-Process -Name Songseal* | Format-Table Id, Path, MainWindowTitle -AutoSize | Out-String | Write-Host
+  throw "The portable app did not open a window"
+}
 $unpacked = Split-Path $app.Path
 if (-not $unpacked.StartsWith([IO.Path]::GetTempPath().TrimEnd("\"), [StringComparison]::OrdinalIgnoreCase)) {
   # A short 8.3 path can differ from the full one, so compare the real folders.
