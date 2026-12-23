@@ -14,6 +14,11 @@ const config: CapacitorConfig = {
     /** Block Capacitor from opening external in-app browser URLs. */
     allowNavigation: [],
   },
+  plugins: {
+    /** Built in and on by default: a native HTTP client that ignores the page's own network rules. */
+    CapacitorHttp: { disabled: true },
+    CapacitorCookies: { disabled: true },
+  },
   android: {
     allowMixedContent: false,
   },

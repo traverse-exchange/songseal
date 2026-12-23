@@ -178,6 +178,11 @@ jobs:
           trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
           npx --no-install wait-on http://127.0.0.1:43123
           node scripts/runtime-smoke.mjs | tee qa-evidence/browser-runtime.log
+      - name: Hostile page code in the web build
+        if: always()
+        run: |
+          set -o pipefail
+          node scripts/web-isolation-probe.mjs | tee qa-evidence/web-isolation.json
       - name: Record exact build
         if: always()
         run: node scripts/record-build-evidence.mjs
