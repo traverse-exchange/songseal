@@ -1,0 +1,10 @@
+{
+  "mirror": "http://archive.ubuntu.com/ubuntu/",
+  "note": "Ubuntu 24.04 (noble) packages. Nothing here is redistributed in this repository; each package carries its own licences in usr/share/doc.",
+  "packages": [
+    { "name": "sonic-pi-samples", "path": "pool/universe/s/sonic-pi/sonic-pi-samples_3.2.2~repack-8ubuntu3_all.deb", "sha256": "def9cd2f566837a25a3d7c43a08610aa47ecb0fb4d1a3377b8acb9d40ed28b97" },
+    { "name": "hydrogen-drumkits", "path": "pool/universe/h/hydrogen-drumkits/hydrogen-drumkits_2017.09.19~dfsg-2_all.deb", "sha256": "ebcc86e0f3c8abd310b68fd228e3c6f1221a38dcb23491ed2b2c0d613b86852b" },
+    { "name": "wesnoth-1.16-music", "path": "pool/universe/w/wesnoth-1.16/wesnoth-1.16-music_1.16.11-1build3_all.deb", "sha256": "d4c0092b405550c6ee9d0af0b4342f00702026b91f4be9599f39de64571c7f54" },
+    { "name": "asterisk-core-sounds-en-wav", "path": "pool/universe/a/asterisk-core-sounds/asterisk-core-sounds-en-wav_1.6.1-1_all.deb", "sha256": "8a13c3daa8d0368a7f9730d33661396d9695bcef82b8d9eb15bab867a2745163" }
+  ]
+}

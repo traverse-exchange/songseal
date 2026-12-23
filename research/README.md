@@ -6,6 +6,7 @@ This folder is for **local experiments** — steganalysis probes, capacity bench
 
 | Date | Note |
 |------|------|
+| 2026-12-22 | [Format v4 measurements](./2026-12-22-v4-measurements.md) — fidelity, message integrity, file conversions, interoperability, speed and memory on 1,188 clips, with raw results and scripts. |
 | 2026-12-19 | [Demo round-trip & Gemini audio inspection](./2026-12-19-demo-roundtrip-and-ai-inspection.md) — independent v2 seal on a 12.8 s demo WAV, measured SNR/LSB metrics, and Gemini blind comparison (with explicit steganalysis limits). |
 
 ## Guidelines
@@ -35,5 +36,7 @@ npm test -- tests/roundtrip.test.ts
 `maxMessageBytes(sampleCount)` in `src/lib/stego.ts` defines upper bounds. For a given file, load audio in the UI and watch the capacity meter on the Encrypt tab.
 
 ## Adding scripts
+
+`research/scripts/run_all.sh WORKDIR` repeats the 2026-12-22 measurements; its header lists what it needs. It downloads test audio into `WORKDIR`, never into the repository.
 
 If you add reusable benchmark scripts, place them in `research/scripts/` and document invocations here. Avoid new npm dependencies unless they are dev-only and justified in the PR description.
