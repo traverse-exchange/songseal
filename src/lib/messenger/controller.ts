@@ -5,6 +5,7 @@ import {
   deleteMessengerBlob,
   getMessengerBlob,
   putMessengerBlob,
+  type MessengerBlobKind,
 } from "./blob-store";
 import {
   assertContactCapacity,
@@ -12,8 +13,10 @@ import {
   assertMailboxHasCapacity,
   assertMessengerAggregateAttachmentBytes,
   assertMessengerAttachmentSize,
-  messengerAttachmentBytesUsed,
+  messengerStoredBytes,
 } from "./limits";
+import { askToKeepStorage, assertDeviceHasRoomFor } from "./device-storage";
+import { dropSetAside, recoverableSongs, toSetAside } from "./set-aside";
 import { defaultMessengerState } from "./defaults";
 import { cloneMessengerState } from "./memory";
 import { shareOrSaveWavBlob } from "./share";
@@ -23,6 +26,7 @@ import type {
   MessengerContact,
   MessengerState,
   OutboxItemMeta,
+  SetAsideSong,
 } from "./types";
 import { StegoError } from "../stego";
 import type { SongsealDesktopSave } from "../save-wav";
@@ -101,6 +105,95 @@ export class MessengerController {
     for (const item of this.state.history) {
       if (item.contactId === id) item.contactId = null;
     }
+    for (const { item } of this.state.setAside ?? []) {
+      if (item.contactId === id) item.contactId = null;
+    }
+  }
+
+  /** Check the limits, then store audio under a new id. Removes it again if the vault locks meanwhile. */
+  private async storeAudio(
+    kind: MessengerBlobKind,
+    blob: Blob,
+    vaultSession: VaultSessionToken,
+  ): Promise<{ id: string; sizeBytes: number; sha256: string }> {
+    assertSession(vaultSession);
+    assertMessengerAttachmentSize(blob.size);
+    assertMailboxHasCapacity(this.state[kind].length, kind === "inbox" ? "Inbox" : "Outbox");
+    assertMessengerAggregateAttachmentBytes(messengerStoredBytes(this.state), blob.size);
+    await assertDeviceHasRoomFor(blob.size);
+    void askToKeepStorage();
+    const id = createEntryId();
+    // A write that fails stores nothing, so there is only something to remove after this.
+    const sha256 = await putMessengerBlob(kind, id, blob);
+    try {
+      assertSession(vaultSession);
+    } catch (error) {
+      await deleteMessengerBlob(kind, id).catch(() => {});
+      throw error;
+    }
+    return { id, sizeBytes: blob.size, sha256 };
+  }
+
+  /** Records the deletion in the same vault save that drops the row, so it can be finished later. */
+  private removeMetadata(kind: MessengerBlobKind, id: string): boolean {
+    const removed = toSetAside(this.state, kind, id, "deleted");
+    if (!removed) return false;
+    if (kind === "inbox") this.state.inbox = this.state.inbox.filter((item) => item.id !== id);
+    else this.state.outbox = this.state.outbox.filter((item) => item.id !== id);
+    if (!removed.item.audioMissing) this.state.setAside = [...(this.state.setAside ?? []), removed];
+    return true;
+  }
+
+  private async purgeAudio(
+    kind: MessengerBlobKind,
+    id: string,
+    vaultSession: VaultSessionToken,
+  ): Promise<void> {
+    assertSession(vaultSession);
+    await deleteMessengerBlob(kind, id);
+    assertSession(vaultSession);
+    dropSetAside(this.state, kind, id);
+  }
+
+  /** Audio kept on this device that is in neither mailbox, newest first. */
+  listSetAside(): SetAsideSong[] {
+    return recoverableSongs(this.state).sort((a, b) => b.at - a.at);
+  }
+
+  putBackSetAside(kind: MessengerBlobKind, id: string): void {
+    const song = this.listSetAside().find((entry) => entry.kind === kind && entry.item.id === id);
+    if (!song) throw new Error("This song is no longer set aside.");
+    const contactId = this.getContact(song.item.contactId ?? "") ? song.item.contactId : null;
+    if (song.kind === "inbox") {
+      assertMailboxHasCapacity(this.state.inbox.length, "Inbox");
+      this.state.inbox = [{ ...song.item, contactId }, ...this.state.inbox];
+    } else {
+      assertMailboxHasCapacity(this.state.outbox.length, "Outbox");
+      this.state.outbox = [{ ...song.item, contactId }, ...this.state.outbox];
+    }
+    dropSetAside(this.state, kind, id);
+  }
+
+  /** Mark a set-aside song as deleted (reversible until vault commit succeeds). */
+  removeSetAside(kind: MessengerBlobKind, id: string): boolean {
+    const song = this.listSetAside().find((entry) => entry.kind === kind && entry.item.id === id);
+    if (!song) return false;
+    dropSetAside(this.state, kind, id);
+    this.state.setAside = [...(this.state.setAside ?? []), { ...song, reason: "deleted" }];
+    return true;
+  }
+
+  /** Irreversible: run only after encrypted vault metadata persisted. */
+  async purgeSetAsideBlob(kind: MessengerBlobKind, id: string, vaultSession: VaultSessionToken): Promise<void> {
+    await this.purgeAudio(kind, id, vaultSession);
+  }
+
+  /** Drop the rows whose audio is not on this device. */
+  removeRowsWithoutAudio(): number {
+    const before = this.state.inbox.length + this.state.outbox.length;
+    this.state.inbox = this.state.inbox.filter((item) => !item.audioMissing);
+    this.state.outbox = this.state.outbox.filter((item) => !item.audioMissing);
+    return before - this.state.inbox.length - this.state.outbox.length;
   }
 
   async importInboxFile(
@@ -108,45 +201,26 @@ export class MessengerController {
     contactId: string | null,
     vaultSession: VaultSessionToken,
   ): Promise<InboxItemMeta> {
-    assertSession(vaultSession);
-    assertMessengerAttachmentSize(file.size);
-    assertMailboxHasCapacity(this.state.inbox.length, "Inbox");
-    const used = messengerAttachmentBytesUsed(this.state.inbox, this.state.outbox);
-    assertMessengerAggregateAttachmentBytes(used, file.size);
-    const id = createEntryId();
-    try {
-      await putMessengerBlob("inbox", id, file);
-      assertSession(vaultSession);
-      const meta: InboxItemMeta = {
-        id,
-        filename: file.name,
-        sizeBytes: file.size,
-        importedAt: Date.now(),
-        contactId,
-        status: "sealed",
-      };
-      this.state.inbox = [meta, ...this.state.inbox];
-      return meta;
-    } catch (error) {
-      await deleteMessengerBlob("inbox", id).catch(() => {});
-      throw error;
-    }
+    const stored = await this.storeAudio("inbox", file, vaultSession);
+    const meta: InboxItemMeta = {
+      ...stored,
+      filename: file.name,
+      importedAt: Date.now(),
+      contactId,
+      status: "sealed",
+    };
+    this.state.inbox = [meta, ...this.state.inbox];
+    return meta;
   }
 
   /** Remove inbox metadata only (reversible until vault commit succeeds). */
   removeInboxItemMetadata(id: string): boolean {
-    if (!this.state.inbox.some((item) => item.id === id)) {
-      return false;
-    }
-    this.state.inbox = this.state.inbox.filter((item) => item.id !== id);
-    return true;
+    return this.removeMetadata("inbox", id);
   }
 
   /** Irreversible attachment delete — run only after encrypted vault metadata persisted. */
   async purgeInboxAttachmentBlob(id: string, vaultSession: VaultSessionToken): Promise<void> {
-    assertSession(vaultSession);
-    await deleteMessengerBlob("inbox", id);
-    assertSession(vaultSession);
+    await this.purgeAudio("inbox", id, vaultSession);
   }
 
   async deleteInboxItem(id: string, vaultSession: VaultSessionToken): Promise<void> {
@@ -167,45 +241,26 @@ export class MessengerController {
     contactId: string | null,
     vaultSession: VaultSessionToken,
   ): Promise<OutboxItemMeta> {
-    assertSession(vaultSession);
-    assertMessengerAttachmentSize(blob.size);
-    assertMailboxHasCapacity(this.state.outbox.length, "Outbox");
-    const used = messengerAttachmentBytesUsed(this.state.inbox, this.state.outbox);
-    assertMessengerAggregateAttachmentBytes(used, blob.size);
-    const id = createEntryId();
-    try {
-      await putMessengerBlob("outbox", id, blob);
-      assertSession(vaultSession);
-      const meta: OutboxItemMeta = {
-        id,
-        filename,
-        sizeBytes: blob.size,
-        createdAt: Date.now(),
-        contactId,
-        markedSent: false,
-      };
-      this.state.outbox = [meta, ...this.state.outbox];
-      return meta;
-    } catch (error) {
-      await deleteMessengerBlob("outbox", id).catch(() => {});
-      throw error;
-    }
+    const stored = await this.storeAudio("outbox", blob, vaultSession);
+    const meta: OutboxItemMeta = {
+      ...stored,
+      filename,
+      createdAt: Date.now(),
+      contactId,
+      markedSent: false,
+    };
+    this.state.outbox = [meta, ...this.state.outbox];
+    return meta;
   }
 
   /** Remove outbox metadata only (reversible until vault commit succeeds). */
   removeOutboxItemMetadata(id: string): boolean {
-    if (!this.state.outbox.some((item) => item.id === id)) {
-      return false;
-    }
-    this.state.outbox = this.state.outbox.filter((item) => item.id !== id);
-    return true;
+    return this.removeMetadata("outbox", id);
   }
 
   /** Irreversible attachment delete — run only after encrypted vault metadata persisted. */
   async purgeOutboxAttachmentBlob(id: string, vaultSession: VaultSessionToken): Promise<void> {
-    assertSession(vaultSession);
-    await deleteMessengerBlob("outbox", id);
-    assertSession(vaultSession);
+    await this.purgeAudio("outbox", id, vaultSession);
   }
 
   async deleteOutboxItem(id: string, vaultSession: VaultSessionToken): Promise<void> {

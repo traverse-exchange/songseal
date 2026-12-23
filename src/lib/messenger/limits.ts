@@ -1,4 +1,5 @@
 import { MAX_MEMORY_BITMAP_BYTES } from "../stego";
+import type { MessengerState } from "./types";
 
 /** Per attachment — aligned with hardened `main` PCM/memory ceiling (`MAX_MEMORY_BITMAP_BYTES`). */
 export const MAX_MESSENGER_ATTACHMENT_BYTES = MAX_MEMORY_BITMAP_BYTES;
@@ -10,9 +11,26 @@ export const MAX_MESSENGER_ITEMS_PER_MAILBOX = 200;
 export const MAX_MESSENGER_CONTACTS = 200;
 export const MAX_MESSENGER_HISTORY_ITEMS = 500;
 
-/** Combined raw WAV bytes across inbox and outbox IndexedDB attachments. */
-export const MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES =
-  MAX_MESSENGER_ATTACHMENT_BYTES * MAX_MESSENGER_ITEMS_PER_MAILBOX;
+/**
+ * Combined raw WAV bytes of every stored song, set-aside ones included. A device usually runs out
+ * sooner, which `assertDeviceHasRoomFor` and the failed write itself catch.
+ */
+export const MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES = 4 * 1024 * 1024 * 1024;
+
+export function formatStorage(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+  if (mib >= 1024) return `${Number((mib / 1024).toFixed(1))} GiB`;
+  return `${mib < 10 ? Number(mib.toFixed(1)) : Math.round(mib)} MiB`;
+}
+
+/** Bytes of audio this vault accounts for on this device. */
+export function messengerStoredBytes(state: MessengerState): number {
+  const present = (rows: { sizeBytes: number; audioMissing?: true }[]) => rows.filter((row) => !row.audioMissing);
+  return (
+    messengerAttachmentBytesUsed(present(state.inbox), present(state.outbox)) +
+    messengerAttachmentBytesUsed((state.setAside ?? []).map((song) => song.item), [])
+  );
+}
 
 export function messengerAttachmentBytesUsed(
   inbox: { sizeBytes: number }[],
@@ -29,10 +47,12 @@ export function assertMessengerAggregateAttachmentBytes(
   addBytes: number,
 ): void {
   const next = currentBytes + addBytes;
+  if (!Number.isSafeInteger(currentBytes) || !Number.isSafeInteger(addBytes)) {
+    throw new Error("The size of the stored songs is not known, so this song was not added.");
+  }
   if (next > MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES) {
-    const capMiB = Math.round(MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES / (1024 * 1024));
     throw new Error(
-      `Messenger attachment storage is full (aggregate limit ${capMiB} MiB across inbox and outbox). Delete WAVs to free space.`,
+      `Messenger attachment storage is full (aggregate limit ${formatStorage(MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES)} across inbox, outbox and set-aside songs). Delete WAVs to free space.`,
     );
   }
 }
@@ -67,7 +87,10 @@ export function assertMessengerStateWithinLimits(state: {
 }
 
 export function assertMessengerAttachmentSize(sizeBytes: number): void {
-  if (sizeBytes <= 0) {
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) {
+    throw new Error("The size of this audio file is not valid.");
+  }
+  if (sizeBytes === 0) {
     throw new Error("The audio file is empty.");
   }
   if (sizeBytes > MAX_MESSENGER_ATTACHMENT_BYTES) {
@@ -81,7 +104,7 @@ export function assertMessengerAttachmentSize(sizeBytes: number): void {
 export function assertMailboxHasCapacity(itemCount: number, label: "Inbox" | "Outbox"): void {
   if (itemCount >= MAX_MESSENGER_ITEMS_PER_MAILBOX) {
     throw new Error(
-      `${label} is full (maximum ${MAX_MESSENGER_ITEMS_PER_MAILBOX} items). Delete an entry before adding another.`,
+      `${label} is full (maximum ${MAX_MESSENGER_ITEMS_PER_MAILBOX} items). Delete an entry before adding another. Entries without audio can be removed under Song storage on the Password Vault tab.`,
     );
   }
 }

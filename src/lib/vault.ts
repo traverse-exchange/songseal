@@ -17,6 +17,7 @@ import {
   VaultPersistCommittedButSessionEndedError,
   VaultPersistNotCommittedError,
 } from "./vault-persist-errors";
+import { openDatabase, readFrom, transactionDone, writeTransaction } from "./idb";
 import { currentVaultLockGeneration } from "./vault-session";
 import { assertVaultKdfIterations, validateVaultBlobEnvelope } from "./vault-kdf";
 import {
@@ -145,35 +146,21 @@ function assertVaultWriteGeneration(expectedGeneration: number): void {
   }
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const open = () => {
-      const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
-      }
-    };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("IndexedDB failed."));
-    };
-    if (openVaultDbDelayMs > 0) {
-      setTimeout(open, openVaultDbDelayMs);
-      return;
-    }
-    open();
-  });
+async function openDb(): Promise<IDBDatabase> {
+  if (openVaultDbDelayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, openVaultDbDelayMs));
+  }
+  return openDatabase(DB_NAME, 1, [STORE_NAME]);
 }
 
 export async function loadVaultBlob(): Promise<VaultBlob | null> {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly");
-    const request = tx.objectStore(STORE_NAME).get(RECORD_KEY);
-    request.onsuccess = () => resolve((request.result as VaultBlob | undefined) ?? null);
-    request.onerror = () => reject(request.error ?? new Error("Could not read the vault."));
-  });
+  const blob: VaultBlob | undefined = await readFrom(
+    await openDb(),
+    STORE_NAME,
+    (store) => store.get(RECORD_KEY),
+    "Could not read the vault.",
+  );
+  return blob ?? null;
 }
 
 export async function saveVaultBlob(
@@ -185,54 +172,36 @@ export async function saveVaultBlob(
     assertVaultWriteGeneration(generation);
   }
   const db = await openDb();
-  if (generation !== undefined) {
-    assertVaultWriteGeneration(generation);
-  }
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    try {
-      if (generation !== undefined) {
-        assertVaultWriteGeneration(generation);
-      }
-      tx.objectStore(STORE_NAME).put(blob, RECORD_KEY);
-      onVaultBlobPut?.();
-    } catch (error) {
-      try {
-        tx.abort();
-      } catch {
-        /* ignore */
-      }
-      reject(error);
-      return;
+  try {
+    if (generation !== undefined) {
+      assertVaultWriteGeneration(generation);
     }
-    tx.oncomplete = () => {
-      const finish = (): void => {
-        if (generation !== undefined) {
-          if (generation !== currentVaultLockGeneration()) {
-            reject(new VaultPersistCommittedButSessionEndedError());
-            return;
-          }
-        }
-        resolve();
-      };
-      if (saveVaultTxCompleteDelayMs > 0) {
-        setTimeout(finish, saveVaultTxCompleteDelayMs);
-        return;
-      }
-      finish();
-    };
-    tx.onerror = () => reject(tx.error ?? new Error("Could not save the vault."));
-  });
+    const tx = writeTransaction(db, STORE_NAME);
+    const done = transactionDone(tx, "Could not save the vault.");
+    tx.objectStore(STORE_NAME).put(blob, RECORD_KEY);
+    onVaultBlobPut?.();
+    await done;
+  } finally {
+    db.close();
+  }
+  if (saveVaultTxCompleteDelayMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, saveVaultTxCompleteDelayMs));
+  }
+  if (generation !== undefined && generation !== currentVaultLockGeneration()) {
+    throw new VaultPersistCommittedButSessionEndedError();
+  }
 }
 
 export async function clearVaultBlob(): Promise<void> {
   const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
+  try {
+    const tx = writeTransaction(db, STORE_NAME);
+    const done = transactionDone(tx, "Could not clear the vault.");
     tx.objectStore(STORE_NAME).delete(RECORD_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error("Could not clear the vault."));
-  });
+    await done;
+  } finally {
+    db.close();
+  }
 }
 
 /** Drop decrypted vault entries from memory (strings are cleared by removing references). */

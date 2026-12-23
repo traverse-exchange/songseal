@@ -1,5 +1,5 @@
 import { defaultMessengerState } from "./defaults";
-import type { MessengerContact, MessengerState } from "./types";
+import type { MessengerContact, MessengerState, SetAsideSong } from "./types";
 
 function wipeContact(contact: MessengerContact): void {
   contact.displayName = "";
@@ -19,6 +19,7 @@ export function clearMessengerMemory(state: MessengerState): void {
   state.inbox.length = 0;
   state.outbox.length = 0;
   state.history.length = 0;
+  delete state.setAside;
   state.settings = defaultMessengerState().settings;
 }
 
@@ -29,5 +30,8 @@ export function cloneMessengerState(state: MessengerState): MessengerState {
     outbox: state.outbox.map((o) => ({ ...o })),
     history: state.history.map((h) => ({ ...h })),
     settings: { ...state.settings },
+    ...(state.setAside?.length
+      ? { setAside: state.setAside.map((song) => ({ ...song, item: { ...song.item } }) as SetAsideSong) }
+      : {}),
   };
 }

@@ -64,10 +64,13 @@ describe("restoring a backup over an open vault", () => {
     expect(vaultRestoreLoss(current, current)).toEqual({ songs: 0, records: 0, changed: 0 });
   });
 
-  it("replaces the vault once confirmed", async () => {
+  it("replaces the vault once confirmed, and sets aside songs the backup does not list", async () => {
     const { restore, memory } = await setup();
     expect(await restore(() => true)).toEqual({ restored: true, songsWithoutAudio: 0 });
-    expect(await listMessengerBlobIds("outbox")).toHaveLength(1);
+    expect(await listMessengerBlobIds("outbox")).toHaveLength(2);
+    expect(memory().messenger.setAside).toMatchObject([
+      { kind: "outbox", reason: "replaced", item: { filename: "second.wav" } },
+    ]);
     expect(memory().entries.map((item) => item.id)).toEqual(["old"]);
   }, 60_000);
 
