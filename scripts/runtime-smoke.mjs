@@ -64,28 +64,32 @@ try {
     await page.locator('#encrypt-message').fill(message);
     await page.locator('#encrypt-password').fill(password);
     await page.locator('#encrypt-track-outbox').uncheck();
-    let wav;
-    if (desktop) {
-      temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'songseal-qa-'));
-      wav = path.join(temp,'qualification.wav');
-      await app.evaluate(({dialog}, filePath) => { dialog.showSaveDialog = async () => ({canceled:false,filePath}); }, wav);
-      await page.locator('#encrypt-save').click();
-      const deadline = Date.now()+120000;
-      while (!fs.existsSync(wav) || fs.statSync(wav).size < 44) {
-        assert.ok(Date.now()<deadline,'WAV save timed out');
-        await new Promise(r=>setTimeout(r,250));
+    if (desktop) temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'songseal-qa-'));
+    const sealAndSave = async name => {
+      if (desktop) {
+        const wav = path.join(temp,name);
+        await app.evaluate(({dialog}, filePath) => { dialog.showSaveDialog = async () => ({canceled:false,filePath}); }, wav);
+        await page.locator('#encrypt-save').click();
+        const deadline = Date.now()+120000;
+        while (!fs.existsSync(wav) || fs.statSync(wav).size < 44) {
+          assert.ok(Date.now()<deadline,'WAV save timed out');
+          await new Promise(r=>setTimeout(r,250));
+        }
+        await page.waitForFunction(()=>!document.querySelector('#encrypt-save').disabled,undefined,{timeout:120000});
+        return wav;
       }
-      await page.waitForFunction(()=>!document.querySelector('#encrypt-save').disabled,undefined,{timeout:120000});
-    } else {
       const downloadPromise = page.waitForEvent('download', {timeout:120000});
       await page.locator('#encrypt-save').click();
       try {
-        wav = await (await downloadPromise).path();
+        const wav = await (await downloadPromise).path();
+        await page.waitForFunction(()=>!document.querySelector('#encrypt-save').disabled,undefined,{timeout:120000});
+        return wav;
       } catch (error) {
         console.error(JSON.stringify({encryptStatus:await page.locator('#encrypt-status').textContent(),pageErrors:errors}));
         throw error;
       }
-    }
+    };
+    const wav = await sealAndSave('qualification.wav');
     assert.ok(wav);
     await page.locator('#tab-decrypt').click();
     await page.locator('#decrypt-file').setInputFiles({name:'qualification.wav',mimeType:'audio/wav',buffer:require('node:fs').readFileSync(wav)});
@@ -101,6 +105,18 @@ try {
       console.error(JSON.stringify({vaultStatus:await page.locator('#vault-status').textContent()}));
       throw error;
     }
+    await page.locator('#tab-encrypt').click();
+    await page.locator('#encrypt-track-outbox').check();
+    const tracked = fs.readFileSync(await sealAndSave('outbox.wav'));
+    const outbox = await page.evaluate(async () => {
+      const done = request => new Promise((resolve,reject) => { request.onsuccess=()=>resolve(request.result); request.onerror=()=>reject(request.error); });
+      const db = await done(indexedDB.open('songseal-messenger-blobs'));
+      const songs = await done(db.transaction('outbox').objectStore('outbox').getAll());
+      db.close();
+      return Promise.all(songs.map(async song => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',song)), b => b.toString(16).padStart(2,'0')).join('')));
+    });
+    assert.deepEqual(outbox,[require('node:crypto').createHash('sha256').update(tracked).digest('hex')],'The Outbox song must match the saved file byte for byte');
+    await page.locator('#tab-vault').click();
     await page.locator('#vault-label').fill('Synthetic QA entry');
     await page.locator('#vault-password').fill(password);
     await page.locator('#vault-form button[type=submit]').click();
@@ -113,7 +129,7 @@ try {
     await page.locator('#vault-list').getByText('Synthetic QA entry',{exact:true}).waitFor({timeout:60000});
     await page.locator('#vault-lock').click();
     if (!desktop) await context.unroute('**/*');
-    console.log(JSON.stringify({desktop,roundtrip:true,browserExternalNetworkBlocked:!desktop,vaultLockUnlock:true}));
+    console.log(JSON.stringify({desktop,roundtrip:true,outboxMatchesSavedFile:true,browserExternalNetworkBlocked:!desktop,vaultLockUnlock:true}));
   }
   const blocked = await page.evaluate(async () => {
     const violation = new Promise(resolve => document.addEventListener('securitypolicyviolation', e => resolve(e.violatedDirective), {once:true}));

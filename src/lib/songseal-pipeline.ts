@@ -22,7 +22,8 @@ export interface PipelineProgress {
 export interface EncryptPipelineResult {
   original: PcmAudio;
   encoded: PcmAudio;
-  encodedWav: Uint8Array;
+  /** The exact bytes that passed verification. Save and store these, not a WAV rebuilt from `encoded`. */
+  encodedWav: Uint8Array<ArrayBuffer>;
   integrity: AudioIntegrityReport;
 }
 
