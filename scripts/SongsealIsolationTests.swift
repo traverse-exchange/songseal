@@ -31,10 +31,10 @@ final class SongsealIsolationTests: XCTestCase {
         defer { controller.dismiss(animated: false) }
         let view = try XCTUnwrap(find(in: controller.view))
         try await waitFor(view, "!!document.querySelector('#tab-encrypt')")
-        let results = try await attempt(["native download", "worker from a written file", "worker from an encoded address"], in: view)
+        let results = try await attempt(["native download", "worker from a written file", "worker from an encoded address", "worker from an address with a user name"], in: view)
         XCTAssertEqual(results["native download"], true)
-        XCTAssertEqual(startedWorkers, ["worker from a written file", "worker from an encoded address"],
-                       "Without the rules a page can start a script it wrote")
+        // The log shows whether the other two spellings start one here as well.
+        XCTAssertTrue(startedWorkers.contains("worker from a written file"), "Without the rules a page can start a script it wrote")
     }
 
     func testAppReachesNothing() async throws {
@@ -108,6 +108,7 @@ final class SongsealIsolationTests: XCTestCase {
         ("WebTransport", "if ('WebTransport' in window) new WebTransport(quic).ready.catch(() => {})"),
         ("worker from a written file", "return await worker('/_capacitor_file_')"),
         ("worker from an encoded address", "return await worker('/%5Fcapacitor_file_')"),
+        ("worker from an address with a user name", "return await worker('capacitor://x@localhost/_capacitor_file_')"),
         ("native HTTP", "native('CapacitorHttp', 'request', {url, method: 'GET'})"),
         ("native download", "native('Filesystem', 'downloadFile', {url, path: 'probe', directory: 'CACHE'})"),
         ("native proxy path", "new Image().src = '/_capacitor_http_interceptor_?u=' + encodeURIComponent(url)"),

@@ -11,7 +11,7 @@ enum OfflineContentRules {
     static let source = """
     [{"trigger": {"url-filter": "^https?:"}, "action": {"type": "block"}},
      {"trigger": {"url-filter": "^wss?:"}, "action": {"type": "block"}},
-     {"trigger": {"url-filter": "^capacitor://localhost/_capacitor_"}, "action": {"type": "block"}},
+     {"trigger": {"url-filter": "^capacitor:[^?#]*/_capacitor_"}, "action": {"type": "block"}},
      {"trigger": {"url-filter": "^capacitor:[^?#]*%"}, "action": {"type": "block"}}]
     """
 
