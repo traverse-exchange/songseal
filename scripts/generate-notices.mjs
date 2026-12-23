@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { LIBRARIES_FILE } from "./android-libraries.mjs";
 
 export const NOTICES_FILE = "public/THIRD_PARTY_NOTICES.txt";
 
@@ -40,6 +41,40 @@ const WITHOUT_LICENCE_FILE = {
   "qrcode-generator": `Copyright (c) 2009 Kazuhiko Arase\n\n${MIT}`,
 };
 
+// Every Android library group that uses the Apache License 2.0.
+const APACHE_GROUPS = [/^androidx\./, /^com\.google\.guava$/, /^org\.apache\.cordova$/, /^org\.jetbrains(\.kotlinx?)?$/, /^org\.jspecify$/];
+
+function mobileSection() {
+  const apache = [];
+  for (const library of readFileSync(LIBRARIES_FILE, "utf8").trim().split(/\r?\n/)) {
+    const [group] = library.split(":");
+    if (APACHE_GROUPS.some(pattern => pattern.test(group))) apache.push(library);
+    else if (group !== "io.ionic.libs") throw new Error(`No licence recorded for ${library}`);
+  }
+  const text = name => readFileSync(join("vendor/licences", name), "utf8").replace(/\r\n/g, "\n").trim();
+  return `The phone apps also include Capacitor for Android and iOS, under the same
+licence as @capacitor/core above, and the libraries below.
+
+Ionic filesystem libraries for Android and iOS (MIT)
+
+${text("ionic-filesystem-MIT.txt")}
+
+Apache Cordova, in both phone apps (Apache License 2.0)
+
+Apache Cordova
+Copyright 2015-2020 The Apache Software Foundation (Android)
+Copyright 2012 The Apache Software Foundation (iOS)
+
+This product includes software developed at
+The Apache Software Foundation (http://www.apache.org/).
+
+Libraries in the Android app (Apache License 2.0)
+
+${apache.join("\n")}
+
+${text("Apache-2.0.txt")}`;
+}
+
 function licenceText(name, directory) {
   const file = ["LICENSE", "LICENSE.md", "LICENSE.txt"].map(f => join(directory, f)).find(existsSync);
   if (file) return readFileSync(file, "utf8").replace(/\r\n/g, "\n").trim();
@@ -58,6 +93,7 @@ export function renderNotices() {
 Joseph Bonneau / Electronic Frontier Foundation
 https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases
 https://creativecommons.org/licenses/by/3.0/us/`);
+  sections.push(`${rule}\nPhone apps\n${rule}\n\n${mobileSection()}`);
   return `Songseal includes the third-party software, fonts and data listed below.
 The desktop app also includes Electron and Chromium, whose notices are in
 LICENSE.electron.txt and LICENSES.chromium.html where the installer provides them.
