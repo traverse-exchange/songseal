@@ -58,7 +58,7 @@ The plaintext inside the vault ciphertext is JSON (`VaultPayload`):
 | `schemaVersion` | Meaning |
 |-----------------|--------|
 | *(absent)* or **1** | Legacy: array-only vault entries, or early messenger objects without an explicit version field. |
-| **3** | As 2, plus set-aside songs. Written only when there are any, because builds that know only version 2 would delete their audio. Those builds ask for an update instead. |
+| **3** | As 2, plus set-aside songs. Written only when there are any, because builds that know only version 2 would delete their audio. Those builds ask for an update instead. Exported backups follow the same rule. |
 | **2** | Current: `{ schemaVersion, entries, messenger }` written on every seal. |
 
 **Upgrade:** Opening an older vault parses legacy shapes via `parseVaultPayload` and re-seals with `schemaVersion: 2` or `3` on the next persist.

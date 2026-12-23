@@ -104,7 +104,7 @@ export function assertMessengerAttachmentSize(sizeBytes: number): void {
 export function assertMailboxHasCapacity(itemCount: number, label: "Inbox" | "Outbox"): void {
   if (itemCount >= MAX_MESSENGER_ITEMS_PER_MAILBOX) {
     throw new Error(
-      `${label} is full (maximum ${MAX_MESSENGER_ITEMS_PER_MAILBOX} items). Delete an entry before adding another.`,
+      `${label} is full (maximum ${MAX_MESSENGER_ITEMS_PER_MAILBOX} items). Delete an entry before adding another. Entries without audio can be removed under Song storage on the Password Vault tab.`,
     );
   }
 }

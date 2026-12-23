@@ -118,7 +118,7 @@ Aligned with hardened `main` audio memory policy (`MAX_MEMORY_BITMAP_BYTES`):
 
 Deleting an inbox/outbox entry first saves the vault without the row, with a note that the song was deleted, and then removes its audio. If the app stops in between, the next unlock finishes the deletion.
 
-On unlock, **reconciliation** compares the vault with the stored audio. It removes only audio that the vault records as deleted by the user. Audio the vault does not list, for example after an interrupted import or a restored backup, is kept as a **set-aside song** until the user puts it back or deletes it under Song storage. That means unencrypted carrier audio can stay on the device after an interrupted import. Rows whose audio is missing are kept and marked.
+On unlock, **reconciliation** compares the vault with the stored audio. It removes only audio that the vault records as deleted by the user. Audio the vault does not list, for example after an interrupted import or a restored backup, is kept as a **set-aside song** until the user puts it back or deletes it under Song storage. That means unencrypted carrier audio can stay on the device after an interrupted import. Rows whose audio is missing are kept and marked. A song deleted in an earlier build that failed to remove its audio can appear once as a set-aside song.
 
 **Vault persist:** Plaintext payload is snapshotted before async key derivation; writes to `songseal-vault` IndexedDB are serialized and rejected if the vault lock generation changed (prevents empty vault overwrites during auto-lock).
 
