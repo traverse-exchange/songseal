@@ -21,5 +21,6 @@ ios/DerivedData/
 
 # Local qualification evidence (CI archives exact-commit records)
 qa-evidence/
+release-evidence/
 network-evidence/
 __pycache__/
