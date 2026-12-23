@@ -342,13 +342,13 @@ describe("vault contents", () => {
       { id: "", sizeBytes: 1e999, importedAt: -1 },
       { id: "huge", sizeBytes: 2 ** 40, importedAt: 5 },
     ];
-    const first = parseVaultPayload({ entries: [{ id: "" }, { id: "" }], messenger: { inbox: rows } });
+    const first = parseVaultPayload({ entries: [{ id: "" }, { id: [] }], messenger: { inbox: rows } });
     const { inbox } = first.messenger;
     expect(inbox.map((row) => row.sizeBytes)).toEqual([0, 0, 0, 0]);
     expect(inbox.every((row) => Number.isFinite(row.importedAt) && row.importedAt >= 0)).toBe(true);
     expect(new Set(inbox.map((row) => row.id)).size).toBe(4);
     expect(inbox.every((row) => row.id !== "")).toBe(true);
-    expect(new Set(first.entries.map((entry) => entry.id)).size).toBe(2);
+    expect(new Set(first.entries.map((entry) => entry.id).filter(Boolean)).size).toBe(2);
     expect(parseVaultPayload(JSON.parse(JSON.stringify(first)))).toEqual(first);
   });
 });

@@ -12,7 +12,11 @@ import type {
 } from "./types";
 
 export function normalizeId(raw: unknown): string {
-  return raw == null || raw === "" ? createEntryId() : String(raw);
+  return String(raw ?? "") || createEntryId();
+}
+
+function normalizeLink(raw: unknown): string | null {
+  return String(raw ?? "") || null;
 }
 
 export function normalizeTime(raw: unknown, fallback = Date.now()): number {
@@ -70,7 +74,7 @@ function normalizeInbox(raw: unknown): InboxItemMeta {
     sizeBytes: normalizeSize(obj.sizeBytes),
     ...normalizeSha256(obj.sha256),
     importedAt: normalizeTime(obj.importedAt),
-    contactId: obj.contactId == null || obj.contactId === "" ? null : String(obj.contactId),
+    contactId: normalizeLink(obj.contactId),
     status,
   };
 }
@@ -83,7 +87,7 @@ function normalizeOutbox(raw: unknown): OutboxItemMeta {
     sizeBytes: normalizeSize(obj.sizeBytes),
     ...normalizeSha256(obj.sha256),
     createdAt: normalizeTime(obj.createdAt),
-    contactId: obj.contactId == null || obj.contactId === "" ? null : String(obj.contactId),
+    contactId: normalizeLink(obj.contactId),
     markedSent: Boolean(obj.markedSent),
   };
 }
@@ -93,10 +97,10 @@ function normalizeHistory(raw: unknown): MessageHistoryItem {
   return {
     id: normalizeId(obj.id),
     body: String(obj.body ?? ""),
-    contactId: obj.contactId == null || obj.contactId === "" ? null : String(obj.contactId),
+    contactId: normalizeLink(obj.contactId),
     sourceFilename: String(obj.sourceFilename ?? ""),
     recoveredAt: normalizeTime(obj.recoveredAt),
-    inboxItemId: obj.inboxItemId == null || obj.inboxItemId === "" ? null : String(obj.inboxItemId),
+    inboxItemId: normalizeLink(obj.inboxItemId),
   };
 }
 
