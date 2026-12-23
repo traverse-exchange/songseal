@@ -279,12 +279,47 @@ jobs:
           SONGSEAL_SYSTEM: ${{ matrix.os }}
         run: scripts/test-installed-app.sh installers --exchange-only exchange
 
+  evidence:
+    # Also runs after a failure, so the record shows it.
+    if: ${{ !cancelled() }}
+    name: evidence record
+    needs: [gate, build, supply-chain, installed-app, exchange]
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.21.0"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: needs.supply-chain.result == 'success'
+        with:
+          name: songseal-release-supply-chain
+          path: installers
+      # Run this job again once the other workflows finish, if they take longer than this one.
+      - name: Record what is known about this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release-evidence.mjs "$GITHUB_SHA" installers release-evidence
+          cat release-evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: songseal-release-evidence
+          path: release-evidence/
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'workflow_dispatch' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')
     environment: public-beta
     permissions:
       contents: write
-    needs: [supply-chain, installed-app, exchange]
+    needs: [supply-chain, installed-app, exchange, evidence]
     runs-on: ubuntu-latest
     steps:
       - name: Download supply-chain bundle

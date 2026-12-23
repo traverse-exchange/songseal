@@ -17,6 +17,7 @@ Reference workflow: [`.github/workflows/release-desktop.yml`](../.github/workflo
 - [ ] **gate** job: test + build on clean runner
 - [ ] **build** matrix: macOS (arm64 + x64), Windows, Linux artifacts
 - [ ] **supply-chain** job: `SHA256SUMS.txt`, CycloneDX SBOM (`songseal-sbom.cdx.json`), Sigstore/GitHub attestations
+- [ ] **evidence record** job: `songseal-release-evidence` lists every check, earlier failure and file hash for the exact commit. Re-run it if another workflow was still going. It is not an approval to publish
 - [ ] Maintainer verification per [SECURITY.md](../SECURITY.md) (`sha256sum -c`, optional `gh attestation verify`)
 
 Local packaging (current OS):
