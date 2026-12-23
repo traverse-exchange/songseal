@@ -36,7 +36,7 @@ export type InboxDecryptFn = (
 ) => Promise<string>;
 
 function defaultInboxDecrypt(file: File, password: string, signal?: AbortSignal): Promise<string> {
-  return decryptWithWorkerOrMain(file, password, { signal, forceMainThread: true });
+  return decryptWithWorkerOrMain(file, password, { signal });
 }
 
 function assertSession(token: VaultSessionToken): void {

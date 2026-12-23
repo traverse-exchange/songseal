@@ -1,12 +1,21 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, session, Tray } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeImage,
+  session,
+  Tray,
+  type IpcMainInvokeEvent,
+} from "electron";
 import { existsSync } from "node:fs";
-import fs from "node:fs/promises";
 import path from "node:path";
 import {
   contentSecurityPolicy,
   isAllowedNavigationUrl,
   isAllowedRequestUrl,
 } from "./net-policy";
+import { parseSaveRequest, protectOriginal, SaveError, saveSong } from "./save-file";
 
 const DEV_SERVER_URL = "http://127.0.0.1:43123";
 const isDev = !app.isPackaged;
@@ -105,21 +114,49 @@ function enforceOfflineSession(): void {
   });
 }
 
+/** Only the app's own page, in the main frame of one of its windows, may ask for anything. */
+function windowThatAsked(event: IpcMainInvokeEvent): BrowserWindow {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const frame = event.senderFrame;
+  if (
+    !win ||
+    !frame ||
+    frame !== event.sender.mainFrame ||
+    !isAllowedNavigationUrl(frame.url, isDev, path.dirname(resolveIndexHtml()))
+  ) {
+    throw new Error("Refused a request from an unknown page.");
+  }
+  return win;
+}
+
+let saving = false;
+
 function registerIpc(): void {
+  ipcMain.handle("songseal:protect-original", async (event, file: unknown): Promise<void> => {
+    windowThatAsked(event);
+    if (typeof file === "string" && file) await protectOriginal(file);
+  });
   ipcMain.handle(
     "songseal:save-wav",
-    async (_event, defaultName: string, bytes: Uint8Array): Promise<boolean> => {
-      const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
-      const { canceled, filePath } = await dialog.showSaveDialog(parent ?? undefined, {
-        title: "Save encoded WAV",
-        defaultPath: defaultName,
-        filters: [{ name: "WAV audio", extensions: ["wav"] }],
-      });
-      if (canceled || !filePath) {
-        return false;
+    async (event, ...args: unknown[]): Promise<{ saved: boolean; error?: string }> => {
+      const win = windowThatAsked(event);
+      const { name, bytes } = parseSaveRequest(args[0], args[1]);
+      if (saving) return { saved: false, error: "Another save is still open. Finish it first." };
+      saving = true;
+      try {
+        const { canceled, filePath } = await dialog.showSaveDialog(win, {
+          title: "Save encoded WAV",
+          defaultPath: name,
+          filters: [{ name: "WAV audio", extensions: ["wav"] }],
+        });
+        if (canceled || !filePath) return { saved: false };
+        await saveSong(filePath, bytes);
+        return { saved: true };
+      } catch (error) {
+        return { saved: false, error: error instanceof SaveError ? error.message : "Could not save the song." };
+      } finally {
+        saving = false;
       }
-      await fs.writeFile(filePath, Buffer.from(bytes));
-      return true;
     },
   );
 }

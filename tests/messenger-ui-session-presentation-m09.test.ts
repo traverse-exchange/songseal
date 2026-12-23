@@ -259,6 +259,7 @@ describe("SS-M09-06 post-commit presentation guards", () => {
       vaultSessionGeneration: currentVaultLockGeneration,
       assertVaultSessionActive: (g) => assertVaultSessionActive(g),
       beginInboxDecrypt: () => new AbortController().signal,
+      cancelInboxDecrypt: () => {},
     });
 
     bindMessengerUi(deps());

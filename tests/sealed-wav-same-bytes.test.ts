@@ -119,7 +119,7 @@ describe("sealed WAV bytes", () => {
       $<HTMLInputElement>("encrypt-track-outbox").checked = false;
       await loadDemo();
     };
-    await seal();
+    await seal(/^Previous song, Demo track\.wav: Encrypted WAV saved/);
     expect($("encrypt-status").textContent).not.toContain("could not be saved");
     expect(outbox).toHaveLength(1);
     expect(outbox[0]!.contactId).toBe("ana");

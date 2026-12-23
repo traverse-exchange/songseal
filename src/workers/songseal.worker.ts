@@ -4,6 +4,7 @@ import {
   runEncryptPipeline,
   type PipelineProgress,
 } from "../lib/songseal-pipeline";
+import { StegoError } from "../lib/stego";
 
 export type WorkerRequest =
   | {
@@ -36,7 +37,7 @@ export type WorkerResponse =
       integrity: import("../lib/audio-integrity").AudioIntegrityReport;
     }
   | { id: string; type: "decrypt-result"; message: string }
-  | { id: string; type: "error"; message: string; name?: string }
+  | { id: string; type: "error"; message: string; name?: string; code?: StegoError["code"] }
   | { id: string; type: "aborted" };
 
 const controllers = new Map<string, AbortController>();
@@ -141,6 +142,7 @@ self.addEventListener("message", (event: MessageEvent<WorkerRequest | { type: "c
           type: "error",
           message: error instanceof Error ? error.message : "Operation failed.",
           name: error instanceof Error ? error.name : undefined,
+          code: error instanceof StegoError ? error.code : undefined,
         };
         self.postMessage(response);
       }
