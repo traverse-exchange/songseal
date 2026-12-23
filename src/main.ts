@@ -192,10 +192,7 @@ function revokeUrl(url: string | null): void {
 }
 
 function pcmToWavBlob(audio: PcmAudio): Blob {
-  const bytes = encodeWav(audio);
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return new Blob([copy.buffer], { type: "audio/wav" });
+  return new Blob([encodeWav(audio)], { type: "audio/wav" });
 }
 
 function drawWaveform(original: PcmAudio | null, encoded: PcmAudio | null): void {
@@ -324,7 +321,6 @@ async function refreshPlayers(rebuild: "all" | "encoded" | "none" = "all"): Prom
   }
   if (rebuild === "all" || rebuild === "encoded") {
     revokeUrl(encodedUrl);
-    encodedBlob = encodedAudio ? pcmToWavBlob(encodedAudio) : null;
     encodedUrl = encodedBlob ? URL.createObjectURL(encodedBlob) : null;
     await yieldToUi();
   }
@@ -419,10 +415,14 @@ async function encryptAndSave(): Promise<void> {
   setEncryptProgress({ stage: "derive", percent: 0 });
   setStatus("encrypt-status", "");
   const vaultSession = currentVaultLockGeneration();
-  const sourceName = originalName;
+  // Everything the user chose is read now, so changing it while this runs cannot redirect the song.
+  const audio = originalAudio;
+  const suggestedName = suggestSealedName(originalName);
+  const contactId = $<HTMLSelectElement>("encrypt-contact-fill").value || null;
+  const trackOutbox = vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked;
   try {
     const result = await encryptWithWorkerOrMain(
-      { pcm: originalAudio },
+      { pcm: audio },
       message,
       password,
       {
@@ -432,32 +432,26 @@ async function encryptAndSave(): Promise<void> {
     );
     assertVaultSessionActive(vaultSession);
     if (result.integrity.payloadAuthenticated !== "pass") {
-      encodedAudio = null;
-      await refreshPlayers("encoded");
       throw new EncryptVerificationError(
         "Post-encode verification failed. The output was discarded and cannot be saved.",
       );
     }
+    // The verified bytes themselves are saved, played and kept in the Outbox, never a rebuilt copy.
+    const sealedWav = new Blob([result.encodedWav], { type: "audio/wav" });
     encodedAudio = clonePcm(result.encoded);
+    encodedBlob = sealedWav;
     setStatus("encrypt-status", "Writing the encoded WAV…");
     await refreshPlayers("encoded");
     renderIntegrityReport(result.integrity);
     assertVaultSessionActive(vaultSession);
-    if (!encodedBlob) {
-      throw new Error("Could not write the encoded WAV.");
-    }
-    const suggestedName = suggestSealedName(sourceName);
-    await saveWavFile(encodedBlob, suggestedName);
-    const trackOutbox = vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked;
+    await saveWavFile(sealedWav, suggestedName);
     let outboxPersistCommitted = true;
     let persistErrorMessage: string | undefined;
     if (trackOutbox) {
-      const contactId = $<HTMLSelectElement>("encrypt-contact-fill").value || null;
-      const outboxBlob = encodedBlob;
       try {
         await runVaultSessionMutation(vaultSession, async () => {
           await messengerController.addOutboxBlob(
-            outboxBlob,
+            sealedWav,
             suggestedName,
             contactId,
             vaultSession,

@@ -52,7 +52,7 @@ export function durationSeconds(audio: PcmAudio): number {
   return audio.samples.length / audio.channels / audio.sampleRate;
 }
 
-export function encodeWav(audio: PcmAudio): Uint8Array {
+export function encodeWav(audio: PcmAudio): Uint8Array<ArrayBuffer> {
   const { sampleRate, channels, samples } = audio;
   if (channels < 1 || channels > MAX_CHANNELS) {
     throw new WavError("Unsupported channel count.");
