@@ -84,13 +84,24 @@ class Observer:
         pid = adb("shell", "pidof", package, check=False).split()
         return groups(adb("shell", "cat", f"/proc/{pid[0]}/status")) if pid else None
 
-    def control(self):
+    def send(self, user, name):
         output = ""
-        for user, name in ((f"{SHELL},{SHELL},{INTERNET_GROUP}", "shell"), (self.uid, "app")):
-            for address in CONTROL_ADDRESSES.values():
-                output += adb("shell", f"echo x | timeout 5 su {user} toybox nc -u -w 1 {address} 9 2>&1", check=False)
-            output += adb("shell", f"timeout 10 su {user} ping -c 1 -W 1 songseal-{name}-control.example.com 2>&1", check=False)
-        return output
+        for address in CONTROL_ADDRESSES.values():
+            output += adb("shell", f"echo x | timeout 5 su {user} toybox nc -u -w 1 {address} 9 2>&1", check=False)
+        return output + adb("shell", f"timeout 10 su {user} ping -c 1 -W 1 songseal-{name}-control.example.com 2>&1", check=False)
+
+    def control(self, patience=60):
+        """Send the shell's traffic until the rules and the capture both see it, then the app's once.
+
+        Android reports that it has booted a few seconds before its network is ready, and until then
+        nothing can leave the device. If the traffic is never seen, main() fails the run.
+        """
+        deadline = time.monotonic() + patience
+        while True:
+            output = self.send(f"{SHELL},{SHELL},{INTERNET_GROUP}", "shell")
+            seen = self.looked_up("songseal-shell-control") and self.packets("control")["iptables"][0]
+            if seen or time.monotonic() >= deadline:
+                return output + self.send(self.uid, "app")
 
     def packet_log(self):
         time.sleep(2)

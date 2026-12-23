@@ -20,6 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run test:budgets
       - run: python3 -B -m unittest discover -s tests/python -v
       - run: npm run desktop:build
       - run: git diff --exit-code -- package.json package-lock.json

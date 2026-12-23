@@ -141,9 +141,14 @@ function decodePcmSamples(
     throw new WavError("Unsupported channel count.");
   }
 
-  const bytesPerSample = Math.ceil(bitsPerSample / 8);
+  if (!(audioFormat === 1 && [8, 16, 24, 32].includes(bitsPerSample)) && !(audioFormat === 3 && bitsPerSample === 32)) {
+    throw new WavError("This WAV encoding is not supported. Use a PCM or IEEE-float WAV file.");
+  }
+
+  const bytesPerSample = bitsPerSample / 8;
   const frameSize = blockAlign || bytesPerSample * channels;
-  if (frameSize <= 0) {
+  // A block too small for its own samples would claim more of them than the file holds.
+  if (frameSize < bytesPerSample * channels) {
     throw new WavError("The WAV file has an invalid block alignment.");
   }
 
@@ -155,14 +160,11 @@ function decodePcmSamples(
     LITTLE_ENDIAN &&
     audioFormat === 1 &&
     bitsPerSample === 16 &&
-    dataOffset % 2 === 0
+    frameSize === channels * 2 &&
+    (bytes.byteOffset + dataOffset) % 2 === 0
   ) {
-    const available = Math.min(samples.length, Math.floor(dataSize / 2));
-    const byteOffset = bytes.byteOffset + dataOffset;
-    if (byteOffset + available * 2 <= bytes.buffer.byteLength) {
-      samples.set(new Int16Array(bytes.buffer, byteOffset, available));
-      return samples;
-    }
+    samples.set(new Int16Array(bytes.buffer, bytes.byteOffset + dataOffset, samples.length));
+    return samples;
   }
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -172,25 +174,21 @@ function decodePcmSamples(
     for (let channel = 0; channel < channels; channel++) {
       const sampleOffset = frameOffset + channel * bytesPerSample;
       let value = 0;
-      if (audioFormat === 1 && bitsPerSample === 8) {
+      if (audioFormat === 3) {
+        value = floatToInt16(view.getFloat32(sampleOffset, true));
+      } else if (bitsPerSample === 8) {
         value = (bytes[sampleOffset]! - 128) << 8;
-      } else if (audioFormat === 1 && bitsPerSample === 16) {
+      } else if (bitsPerSample === 16) {
         value = view.getInt16(sampleOffset, true);
-      } else if (audioFormat === 1 && bitsPerSample === 24) {
+      } else if (bitsPerSample === 24) {
         const b0 = bytes[sampleOffset]!;
         const b1 = bytes[sampleOffset + 1]!;
         const b2 = bytes[sampleOffset + 2]!;
         let packed = b0 | (b1 << 8) | (b2 << 16);
         if (packed & 0x800000) packed |= ~0xffffff;
         value = packed >> 8;
-      } else if (audioFormat === 1 && bitsPerSample === 32) {
-        value = view.getInt32(sampleOffset, true) >> 16;
-      } else if (audioFormat === 3 && bitsPerSample === 32) {
-        value = floatToInt16(view.getFloat32(sampleOffset, true));
       } else {
-        throw new WavError(
-          "This WAV encoding is not supported. Use a PCM or IEEE-float WAV file.",
-        );
+        value = view.getInt32(sampleOffset, true) >> 16;
       }
       samples[frame * channels + channel] = clampInt16(value);
     }
