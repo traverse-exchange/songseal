@@ -48,7 +48,7 @@ everything() {
   local app=$1
   shift
   smoke "$app"
-  rm -f "$full"/*
+  rm -f "$full/song.wav" "$full/filler"
   echo "song" > "$full/song.wav"
   # Leave room for less than one song.
   head -c "$(($(df -Pk "$full" | awk 'END { print $4 }') * 1024 - 65536))" /dev/zero > "$full/filler"
