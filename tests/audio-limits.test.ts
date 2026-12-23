@@ -56,17 +56,35 @@ describe("limits on what is read into memory", () => {
     const eightChannels = new Uint8Array(64);
     eightChannels.set([0x66, 0x4c, 0x61, 0x43]);
     eightChannels[20] = 7 << 1;
+    // Eight minutes. Its tracks say two channels.
+    const webm = new Uint8Array([
+      0x1a, 0x45, 0xdf, 0xa3, 0x80, 0x18, 0x53, 0x80, 0x67, 0xff,
+      0x16, 0x54, 0xae, 0x6b, 0x87, 0xae, 0x85, 0xe1, 0x83, 0x9f, 0x81, 0x02,
+    ]);
+    const unknown = new File([new Uint8Array(64)], "song.xyz");
     // Fifty minutes is too long with eight channels, and an unknown length could be anything.
     for (const [song, length, reason] of [
       [file, 36_000, "too long"],
       [new File([eightChannels], "song.flac"), 3_000, "too long"],
-      [new File([new Uint8Array(64)], "song.webm"), Infinity, "does not say how long"],
-      [new File([new Uint8Array(64)], "song.webm"), NaN, "does not say how long"],
+      [new File([webm], "song.webm"), Infinity, "does not say how long"],
+      [unknown, NaN, "does not say how long"],
+      [unknown, 480, "how many channels"],
     ] as const) {
       duration = length;
       await expect(decodeAudioFile(song)).rejects.toThrow(reason);
     }
     expect(decodeAudioData).not.toHaveBeenCalled();
+    decodeAudioData.mockResolvedValue({ length: 1, numberOfChannels: 2, sampleRate: 48_000, getChannelData: () => [0] });
+    duration = 480;
+    const padded = new File([new Uint8Array(300), file], "padded.mp3");
+    const oggFlac = new Uint8Array(100);
+    oggFlac.set(Buffer.from("OggS"));
+    oggFlac.set(Buffer.from("\x7fFLAC\x01\0\0\x01fLaC", "latin1"), 28);
+    oggFlac[28 + 29] = 1 << 1;
+    for (const song of [new File([webm], "song.webm"), padded, new File([oggFlac], "song.oga")]) {
+      expect((await decodeAudioFile(song)).channels, song.name).toBe(2);
+    }
+    decodeAudioData.mockClear();
     duration = NaN;
     decodeAudioData.mockResolvedValue({ length: MAX_SAMPLE_COUNT, numberOfChannels: 2 });
     await expect(decodeAudioFile(file)).rejects.toThrow("too long");

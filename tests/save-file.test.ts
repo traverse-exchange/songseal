@@ -92,6 +92,36 @@ describe("saving a song on desktop", () => {
     expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
   });
 
+  it("lets the user replace their own song under the name of an original that is gone", async () => {
+    const file = path.join(dir, "song.wav");
+    await fs.writeFile(file, old);
+    await protectOriginal(file);
+    await fs.rm(file);
+    await saveSong(file, old);
+    await saveSong(file, wav);
+    expect((await fs.readFile(file)).equals(wav)).toBe(true);
+    expect(await fs.readdir(dir)).toEqual(["song.wav"]);
+  });
+
+  it("saves on drives that cannot link", async () => {
+    vi.spyOn(fs, "link").mockRejectedValue(Object.assign(new Error("no"), { code: "EPERM" }));
+    await saveSong(path.join(dir, "song.wav"), wav);
+    expect(await fs.readdir(dir)).toEqual(["song.wav"]);
+  });
+
+  it("does not replace a file that appears in the last moment", async () => {
+    const file = path.join(dir, "song.wav");
+    await fs.writeFile(file, old);
+    const stat = fs.stat;
+    vi.spyOn(fs, "stat").mockImplementation((async (...args: Parameters<typeof stat>) => {
+      if (args[0] === file) throw new Error("not there yet");
+      return stat(...args);
+    }) as typeof stat);
+    await expect(saveSong(file, wav)).rejects.toThrow("just appeared");
+    vi.restoreAllMocks();
+    await expectUntouched(file);
+  });
+
   it("does not replace a file that appears during the write", async () => {
     const file = path.join(dir, "song.wav");
     const probe = await fs.open(path.join(dir, "probe"), "w");

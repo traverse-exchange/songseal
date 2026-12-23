@@ -40,9 +40,9 @@ const errors = [];
  */
 async function useNativeDialog(filePath) {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 1000));
-  const run = async (command, args, env = {}) => {
+  const run = async (command, args) => {
     try {
-      return (await execFileAsync(command, args, { timeout: 60_000, env: { ...process.env, ...env } })).stdout;
+      return (await execFileAsync(command, args, { timeout: 90_000 })).stdout;
     } catch (error) {
       throw new Error(`Save dialog: ${error.message}\n${error.stdout}`);
     }
@@ -67,34 +67,10 @@ async function useNativeDialog(filePath) {
     if (open) throw new Error("the save dialog did not close");
     return;
   }
-  // Works the dialog's own box and buttons, because typed keys go to whichever window is in front.
-  await run("powershell", ["-NoProfile", "-Command", `
-    $ErrorActionPreference = "Stop"
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    Add-Type -Namespace Win32 -Name Windows -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);'
-    function Find-Dialog { [Win32.Windows]::FindWindow("#32770", "Save encoded WAV") }
-    function Wait-For($what, $test) {
-      foreach ($attempt in 1..60) { $found = & $test; if ($found) { return $found }; Start-Sleep -Milliseconds 500 }
-      throw $what
-    }
-    $handle = Wait-For "the save dialog did not open" { $window = Find-Dialog; if ($window -ne [IntPtr]::Zero) { $window } }
-    Start-Sleep -Seconds 1
-    $dialog = [Windows.Automation.AutomationElement]::FromHandle($handle)
-    function Find-Control($id, $type) {
-      $byId = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
-      $byType = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, $type)
-      Wait-For "the save dialog has no control $id" { $dialog.FindFirst("Descendants", (New-Object Windows.Automation.AndCondition($byId, $byType))) }
-    }
-    if ($env:SAVE_AS) {
-      $name = Find-Control "1001" ([Windows.Automation.ControlType]::Edit)
-      $name.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($env:SAVE_AS)
-    }
-    $button = Find-Control $(if ($env:SAVE_AS) { "1" } else { "2" }) ([Windows.Automation.ControlType]::Button)
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    foreach ($attempt in 1..20) { if ((Find-Dialog) -eq [IntPtr]::Zero) { exit 0 }; Start-Sleep -Milliseconds 500 }
-    $dialog.FindAll("Descendants", [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -Unique
-    throw "the save dialog did not close"
-  `], { SAVE_AS: filePath });
+  await run("powershell", [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts/answer-save-dialog.ps1",
+    ...(filePath ? ["-SaveAs", filePath] : []),
+  ]);
 }
 
 async function launch(profile) {

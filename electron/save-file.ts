@@ -93,6 +93,24 @@ async function renameOver(from: string, to: string): Promise<void> {
   }
 }
 
+/** Gives a new file its name, and fails if another file has taken that name in the meantime. */
+async function nameNewFile(from: string, to: string): Promise<void> {
+  const appeared = new SaveError(
+    "Another file with that name has just appeared there. Save again to choose what to do.",
+  );
+  if (await fs.stat(to).catch(() => null)) throw appeared;
+  try {
+    await fs.link(from, to);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw appeared;
+    // Memory sticks and some network drives cannot link.
+    await renameOver(from, to);
+    return;
+  }
+  // The song is saved by now, so a leftover copy must not be reported as a failure.
+  await fs.rm(from, { force: true }).catch(() => {});
+}
+
 /**
  * Writes the whole song beside the destination, then swaps it in. A full disk, a refused write or
  * a crash part-way leaves any file already there as it was. A file in a folder that refuses new
@@ -125,10 +143,10 @@ export async function saveSong(chosenPath: string, bytes: Uint8Array): Promise<v
       await file.close();
     }
     if (existing) await fs.chmod(temporary, existing.mode & 0o777);
-    if (!existing && (await fs.stat(target).catch(() => null))) {
-      throw new SaveError("Another file with that name has just appeared there. Save again to choose what to do.");
-    }
-    await renameOver(temporary, target);
+    if (existing) await renameOver(temporary, target);
+    else await nameNewFile(temporary, target);
+    // An original that used to have this name is gone, and this is the user's own sealed song.
+    originals.delete(`path ${await fs.realpath(target).catch(() => target)}`);
   } catch (error) {
     if (temporary) await fs.rm(temporary, { force: true }).catch(() => {});
     if (error instanceof SaveError) throw error;

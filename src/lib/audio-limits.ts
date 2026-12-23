@@ -20,11 +20,14 @@ export function declaredChannels(bytes: Uint8Array): number | null {
     const size = 10 + [6, 7, 8, 9].reduce((total, at) => total * 128 + (bytes[at]! & 127), 0);
     return bytes.length > size + 4 ? declaredChannels(bytes.subarray(size)) : null;
   }
+  if (isWebm(bytes)) return webmChannels(bytes);
   if (text(0, 4) === "fLaC") return ((bytes[20]! >> 1) & 7) + 1;
   if (text(0, 4) === "OggS") {
     const header = text(0, 512);
     const vorbis = header.indexOf("\x01vorbis");
     const opus = header.indexOf("OpusHead");
+    const flac = header.indexOf("\x7fFLAC");
+    if (flac > 0) return ((bytes[flac + 29]! >> 1) & 7) + 1;
     return (vorbis > 0 && bytes[vorbis + 11]) || (opus > 0 && bytes[opus + 9]) || null;
   }
   if (text(4, 8) === "ftyp") return mp4Channels(bytes);
@@ -35,7 +38,55 @@ export function declaredChannels(bytes: Uint8Array): number | null {
   }
   // MP3 never has more than two.
   if (bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0) return 2;
+  if (bytes[0] === 0) {
+    // Some MP3 files start with empty space.
+    const start = bytes.findIndex((byte) => byte !== 0);
+    if (bytes[start] === 0xff || bytes[start] === 0x49) return declaredChannels(bytes.subarray(start));
+  }
   return null;
+}
+
+export function isWebm(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+}
+
+/** The most channels of any track. A track that gives no number has one. */
+function webmChannels(bytes: Uint8Array): number | null {
+  const SEGMENT = 0x18538067;
+  const TRACKS = 0x1654ae6b;
+  const TRACK = 0xae;
+  const AUDIO = 0xe1;
+  const CHANNELS = 0x9f;
+  let most = 0;
+  // Numbers start with as many zero bits as they have further bytes.
+  const read = (at: number, keepMarker: boolean) => {
+    const length = Math.clz32(bytes[at] ?? 0) - 23;
+    let value = keepMarker ? bytes[at]! : bytes[at]! & (0xff >> length);
+    let unknown = value === 0xff >> length;
+    for (let i = 1; i < length; i++) {
+      value = value * 256 + (bytes[at + i] ?? 0);
+      unknown &&= bytes[at + i] === 0xff;
+    }
+    return { value: unknown && !keepMarker ? Infinity : value, next: at + length };
+  };
+  const walk = (start: number, end: number) => {
+    for (let at = start; at < end; ) {
+      const id = read(at, true);
+      const size = read(id.next, false);
+      const boxEnd = Math.min(size.next + size.value, end);
+      if (id.value === AUDIO) most = Math.max(most, 1);
+      if (id.value === CHANNELS) {
+        const channels = bytes.subarray(size.next, boxEnd).reduce((total, byte) => total * 256 + byte, 0);
+        most = Math.max(most, channels);
+      }
+      if ([SEGMENT, TRACKS, TRACK, AUDIO].includes(id.value)) walk(size.next, boxEnd);
+      // The sound itself follows the tracks, so there is no need to go through it.
+      if (id.value === TRACKS) return;
+      at = boxEnd;
+    }
+  };
+  walk(0, bytes.length);
+  return most || null;
 }
 
 /** Looks only inside the sound track's own description, so a title such as "Opus 27" is not read as one. */
