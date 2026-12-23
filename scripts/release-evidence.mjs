@@ -7,9 +7,33 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const WORKFLOWS = ["CI", "Release qualification", "Build mobile", "Release desktop"];
-/** Left out because they are this record itself, or only run when publishing. */
-const NOT_CHECKS = new Set(["evidence record", "release"]);
+const each = (name, values) => values.map((value) => `${name} (${value})`);
+/** Every job that must have run. A test keeps this in step with the workflow files. */
+export const EXPECTED = {
+  CI: ["test"],
+  "Release qualification": [
+    "dependency-audit",
+    "offline-linux",
+    ...each("desktop", [
+      "windows-latest, desktop:dist:win", "macos-latest, desktop:dist:mac", "ubuntu-24.04, desktop:dist:linux",
+    ]),
+  ],
+  "Build mobile": ["android", "ios"],
+  "Release desktop": [
+    "gate",
+    ...each("build", [
+      "macos-latest, desktop:dist:mac, songseal-macos",
+      "windows-latest, desktop:dist:win, songseal-windows",
+      "ubuntu-latest, desktop:dist:linux, songseal-linux",
+    ]),
+    "supply-chain",
+    ...each("installed app", ["windows-latest", "macos-latest", "macos-15-intel", "ubuntu-24.04", "ubuntu-latest"]),
+    ...each("songs from other systems", ["windows-latest", "ubuntu-24.04", "ubuntu-latest"]),
+  ],
+};
+export const WORKFLOWS = Object.keys(EXPECTED);
+/** In Release desktop, this record itself and the job that publishes. */
+export const NOT_CHECKS = ["evidence record", "release"];
 export const NOT_COVERED = [
   "Physical Windows, Linux, Mac, iPhone and Android devices",
   "Independent security review by a person",
@@ -17,32 +41,46 @@ export const NOT_COVERED = [
   "The owner's approval to publish",
 ];
 
-/**
- * Newest run of each workflow, with every job of its latest attempt, and any earlier attempt that
- * did not pass. `ownRun` is the run making this record, which cannot have finished yet.
- */
-export function summarizeWorkflows(runs, jobsOf, ownRun = 0) {
-  return WORKFLOWS.map((name) => {
-    const run = runs.filter((item) => item.name === name).sort((a, b) => b.id - a.id)[0];
-    if (!run) return { name, state: "missing", jobs: [], earlierFailures: [] };
-    const every = jobsOf(run.id).filter((job) => !NOT_CHECKS.has(job.name)).map((job) => ({
+const bad = (job) => !["success", "skipped", "unfinished"].includes(job.result);
+
+function summarizeRun(name, run, jobs, own) {
+  const every = jobs
+    .filter((job) => name !== "Release desktop" || !NOT_CHECKS.includes(job.name))
+    .map((job) => ({
       name: job.name,
       attempt: job.run_attempt,
       result: job.status === "completed" ? job.conclusion : "unfinished",
       url: job.html_url,
     }));
-    // A new attempt lists every job again.
-    const latest = Math.max(...every.map((job) => job.attempt));
-    const jobs = every.filter((job) => job.attempt === latest);
-    const bad = (job) => !["success", "skipped", "unfinished"].includes(job.result);
-    let state = "incomplete";
-    if (jobs.some(bad)) state = "failed";
-    else if (jobs.length > 0 && jobs.every((job) => job.result === "success") &&
-      (run.status === "completed" || run.id === ownRun)) state = "passed";
-    return {
-      name, state, url: run.html_url, runId: run.id, jobs,
-      earlierFailures: every.filter((job) => job.attempt < latest && bad(job)),
-    };
+  // A new attempt lists every job again.
+  const latest = Math.max(...every.map((job) => job.attempt));
+  const newest = every.filter((job) => job.attempt === latest);
+  const absent = EXPECTED[name].filter((expected) => !newest.some((job) => job.name === expected));
+  const finished = own || run.status === "completed";
+  let state = "incomplete";
+  if (newest.some(bad) || (!own && finished && run.conclusion !== "success")) state = "failed";
+  else if (finished && absent.length === 0 && newest.every((job) => job.result === "success")) state = "passed";
+  return {
+    state, finished, url: run.html_url, runId: run.id, absent,
+    jobs: newest,
+    earlierFailures: every.filter((job) => job.attempt < latest && bad(job)),
+  };
+}
+
+/**
+ * One run of each workflow, and what became of every other run of the same commit. `ownRun` is the
+ * run making this record: the files come from it, so its results are the ones that count, and it
+ * cannot have finished yet. Without it, the newest run counts.
+ */
+export function summarizeWorkflows(runs, jobsOf, ownRun = 0) {
+  return WORKFLOWS.map((name) => {
+    const [first, ...others] = runs
+      .filter((run) => run.name === name)
+      .sort((a, b) => Number(b.id === ownRun) - Number(a.id === ownRun) || b.id - a.id)
+      .map((run) => summarizeRun(name, run, jobsOf(run.id), run.id === ownRun));
+    if (!first) return { name, state: "missing", jobs: [], absent: EXPECTED[name], earlierFailures: [], otherRuns: [] };
+    const waiting = first.state === "passed" && others.some((run) => !run.finished);
+    return { name, ...first, state: waiting ? "incomplete" : first.state, otherRuns: others };
   });
 }
 
@@ -85,11 +123,21 @@ export function toMarkdown(record) {
   for (const item of record.workflows) {
     if (item.state !== "passed") lines.push(`| ${item.name} | **whole workflow** | **${item.state}** |`);
     for (const job of item.jobs) lines.push(`| ${item.name} | [${job.name}](${job.url}) | ${job.result} |`);
+    for (const name of item.absent) lines.push(`| ${item.name} | ${name} | never appeared |`);
   }
   const failures = record.workflows.flatMap((item) => item.earlierFailures.map((job) => ({ ...job, workflow: item.name })));
   if (failures.length > 0) {
     lines.push("", "## Earlier attempts that did not pass", "");
     for (const job of failures) lines.push(`- ${job.workflow}, [${job.name}](${job.url}), attempt ${job.attempt}: ${job.result}`);
+  }
+  const others = record.workflows.flatMap((item) => item.otherRuns.map((run) => ({ ...run, workflow: item.name })));
+  if (others.length > 0) {
+    lines.push("", "## Other runs of this commit", "", "The files below do not come from these.", "");
+    for (const run of others) {
+      const failures = [...run.jobs.filter(bad), ...run.earlierFailures].map((job) => `${job.name}, attempt ${job.attempt}: ${job.result}`);
+      const state = run.finished ? run.state : "still running";
+      lines.push(`- ${run.workflow}, [run ${run.runId}](${run.url}): ${state}${failures.length > 0 ? `. ${failures.join("; ")}` : ""}`);
+    }
   }
   lines.push("", "## Files", "");
   if (record.installers) {
