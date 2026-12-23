@@ -47,8 +47,8 @@ describe("release and qualification workflow boundaries", () => {
   });
   it("tests the installed app before any release", () => {
     const { jobs } = doc.toJS();
-    expect(jobs.release.needs).toEqual(["supply-chain", "installed-app"]);
-    expect(jobs["installed-app"].permissions).toEqual({contents:"read", attestations:"read"});
+    expect(jobs.release.needs).toEqual(["supply-chain", "installed-app", "exchange"]);
+    expect(jobs["installed-app"].permissions).toEqual({contents:"read", attestations:"read", actions:"read"});
     const steps = jobs["installed-app"].steps as {name?: string; run?: string; if?: string}[];
     expect(steps.some(step => step.run?.includes("SHA256SUMS.txt"))).toBe(true);
     expect(steps.some(step => step.run?.includes("scripts/test-installed-app.sh"))).toBe(true);

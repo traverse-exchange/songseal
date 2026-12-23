@@ -75,6 +75,16 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: python3 -B scripts/observe-native-network.py --application 'Songseal*' --evidence qa-evidence/network -- node scripts/run-packaged-smoke.mjs
+      - name: Audio formats, older songs, vault, crashes and restarts
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          set -o pipefail
+          case "$RUNNER_OS" in
+            Windows) app=release/win-unpacked/Songseal.exe ;;
+            macOS) app=release/mac-arm64/Songseal.app/Contents/MacOS/Songseal ;;
+          esac
+          SONGSEAL_PACKAGED_EXECUTABLE="$app" node scripts/installed-app-checks.mjs 2>&1 | tee qa-evidence/app-checks.log
       - name: Record exact build
         if: always()
         run: node scripts/record-build-evidence.mjs
@@ -106,7 +116,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx --no-install playwright install --with-deps chromium
-      - run: sudo apt-get update && sudo apt-get install -y strace xvfb liburing-dev
+      - run: sudo apt-get update && sudo apt-get install -y strace xvfb xdotool liburing-dev
       - name: Install the pinned kernel observer
         env:
           BPFTRACE_VERSION: v0.24.1
@@ -167,7 +177,7 @@ jobs:
             ip link set lo up
             test -z "$(ip route show default)"
             test "$(ip -o link show | wc -l)" -eq 1
-            exec runuser -u "$1" -- env HOME="$2" PATH="$3" NODE_ENV=production SONGSEAL_PACKAGED_EXECUTABLE="$4" xvfb-run -a node scripts/run-packaged-smoke.mjs
+            exec runuser -u "$1" -- env HOME="$2" PATH="$3" NODE_ENV=production SONGSEAL_PACKAGED_EXECUTABLE="$4" xvfb-run -a -s "-screen 0 1400x1000x24" sh -c "node scripts/run-packaged-smoke.mjs && node scripts/installed-app-checks.mjs"
           ' _ "$(id -un)" "$HOME" "$PATH" "$PWD/release/linux-unpacked/songseal" 2>&1 | tee qa-evidence/disconnected-runtime.log
       - name: Browser functional runtime with only local assets available
         if: always()

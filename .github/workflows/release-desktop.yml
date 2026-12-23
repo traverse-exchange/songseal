@@ -170,7 +170,13 @@ jobs:
     permissions:
       contents: read
       attestations: read
-    timeout-minutes: 30
+      actions: read
+    timeout-minutes: 45
+    env:
+      # The candidate that testers already have, to check that upgrading keeps their vault. Its
+      # files expire on 2027-03-23, so point these at a later candidate before then.
+      OLDER_RUN: "51205047701"
+      OLDER_COMMIT: b0a30ca5c9d16253db9d5fa9e5e88c5c8aae89f3
     strategy:
       fail-fast: false
       matrix:
@@ -205,15 +211,80 @@ jobs:
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-desktop.yml"
           done
+      - name: Download the older candidate
+        if: runner.os != 'macOS'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ runner.os == 'Windows' && 'songseal-windows' || 'songseal-linux' }}
+          path: older
+          run-id: ${{ env.OLDER_RUN }}
+          github-token: ${{ github.token }}
+      - name: Verify the older candidate
+        if: runner.os != 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for file in older/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$OLDER_COMMIT" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-desktop.yml"
+          done
       - name: Install, run and uninstall
-        run: scripts/test-installed-app.sh installers
+        env:
+          SONGSEAL_SYSTEM: ${{ matrix.os }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            scripts/test-installed-app.sh installers
+          else
+            scripts/test-installed-app.sh installers --upgrade-from older --exchange exchange
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: runner.os != 'macOS'
+        with:
+          name: exchange-${{ matrix.os }}
+          path: exchange/
+          if-no-files-found: error
+
+  exchange:
+    name: songs from other systems (${{ matrix.os }})
+    needs: installed-app
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.21.0"
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: songseal-release-supply-chain
+          path: installers
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: exchange-*
+          path: exchange
+          merge-multiple: true
+      - name: Open the songs that the other systems sealed
+        env:
+          SONGSEAL_SYSTEM: ${{ matrix.os }}
+        run: scripts/test-installed-app.sh installers --exchange-only exchange
 
   release:
     if: github.event_name == 'workflow_dispatch' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')
     environment: public-beta
     permissions:
       contents: write
-    needs: [supply-chain, installed-app]
+    needs: [supply-chain, installed-app, exchange]
     runs-on: ubuntu-latest
     steps:
       - name: Download supply-chain bundle
