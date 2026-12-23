@@ -16,7 +16,9 @@ import { isCapacitorNativePlatform, removeOldExports, saveVaultBackupViaCapacito
 import { saveWavBlob, suggestSealedName } from "./lib/save-wav";
 import { maxMessageBytes, StegoError } from "./lib/stego";
 import { MessengerController } from "./lib/messenger/controller";
-import { clearMessengerMemory } from "./lib/messenger/memory";
+import { deleteMessengerBlob } from "./lib/messenger/blob-store";
+import { clearMessengerMemory, cloneMessengerState } from "./lib/messenger/memory";
+import type { MessengerAudioCheck } from "./lib/messenger/reconcile";
 import { defaultMessengerState } from "./lib/messenger/defaults";
 import { encryptSaveStatusAfterOutboxPersist } from "./lib/encrypt-save-status";
 import { formatPersistenceFailure } from "./lib/messenger-ui-persist";
@@ -496,13 +498,23 @@ async function encryptAndSave(): Promise<void> {
     if (trackOutbox) {
       try {
         await runVaultSessionMutation(vaultSession, async () => {
-          await messengerController.addOutboxBlob(
+          const before = cloneMessengerState(messengerController.state);
+          const meta = await messengerController.addOutboxBlob(
             sealedWav,
             suggestedName,
             contactId,
             vaultSession,
           );
-          await commitUnlockedVaultToDisk();
+          try {
+            await commitUnlockedVaultToDisk();
+          } catch (error) {
+            // Otherwise the Outbox would show a song that the saved vault does not have.
+            if (shouldRevertMemoryAfterMutationFailure(error)) {
+              runRollbackIfVaultSessionMatches(vaultSession, () => messengerController.replaceState(before));
+              await deleteMessengerBlob("outbox", meta.id).catch(() => {});
+            }
+            throw error;
+          }
         });
         renderMessengerPanels(messengerUiDeps());
       } catch (persistError) {
@@ -842,6 +854,22 @@ async function commitUnlockedVaultToDisk(): Promise<void> {
   await commitVaultPayloadToDisk(vaultCommitPayload());
 }
 
+function unlockedStatus(check?: MessengerAudioCheck): string {
+  const notes = ["Vault unlocked. Entries stay encrypted on disk."];
+  if (check && !check.checked) {
+    notes.push("The audio of your inbox and outbox songs could not be checked. Nothing was changed.");
+  }
+  if (check && check.newlySetAside > 0) {
+    notes.push(
+      `${check.newlySetAside} song(s) on this device were not listed in your vault. They are kept under Song storage.`,
+    );
+  }
+  if (check && check.missingAudio > 0) {
+    notes.push(`${check.missingAudio} inbox or outbox song(s) have no audio on this device.`);
+  }
+  return notes.join(" ");
+}
+
 async function unlockOrCreate(create: boolean): Promise<void> {
   const master = $<HTMLInputElement>("vault-master").value;
   if (!master) {
@@ -851,6 +879,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
   setStatus("vault-status", create ? "Creating encrypted vault…" : "Unlocking vault…");
   const lifecycle = beginVaultLifecycle();
   const claim = nextVaultClaim();
+  let audioCheck: MessengerAudioCheck | undefined;
   try {
     await claimVaultForThisWindow();
     if (create) {
@@ -859,10 +888,10 @@ async function unlockOrCreate(create: boolean): Promise<void> {
       await createNewVaultOnDevice(master, messengerController.state, lifecycle);
       vaultExists = true;
     } else {
-      await unlockExistingVaultFromDisk(master, lifecycle, (snapshot) => {
+      ({ audioCheck } = await unlockExistingVaultFromDisk(master, lifecycle, (snapshot) => {
         vaultEntries = snapshot.entries;
         messengerController.replaceState(snapshot.messenger);
-      });
+      }));
       vaultExists = true;
     }
     assertVaultLifecycleUiTransition(lifecycle);
@@ -873,7 +902,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
     renderVaultList();
     renderMessengerPanels(messengerUiDeps());
     startVaultLockWatch();
-    setStatus("vault-status", "Vault unlocked. Entries stay encrypted on disk.", "ok");
+    setStatus("vault-status", unlockedStatus(audioCheck), "ok");
   } catch (error) {
     setStatus(
       "vault-status",
@@ -1005,11 +1034,17 @@ async function exportVault(): Promise<void> {
 
 function confirmVaultReplace(loss: VaultRestoreLoss): boolean {
   if (loss.songs === 0 && loss.records === 0 && loss.changed === 0) return true;
-  const parts = [];
-  if (loss.records > 0) parts.push(`${loss.records} saved password, contact or history item(s)`);
-  if (loss.songs > 0) parts.push(`${loss.songs} inbox or outbox song(s), including the audio`);
   const warnings = ["This backup replaces your current vault."];
-  if (parts.length > 0) warnings.push(`It is missing ${parts.join(" and ")}. Those will be permanently deleted.`);
+  if (loss.records > 0) {
+    warnings.push(
+      `It is missing ${loss.records} saved password, contact, history or mailbox item(s). Those will be permanently deleted.`,
+    );
+  }
+  if (loss.songs > 0) {
+    warnings.push(
+      `It does not list ${loss.songs} of your inbox or outbox song(s). Their audio is kept, and you can put them back under Song storage.`,
+    );
+  }
   if (loss.changed > 0) {
     warnings.push(
       `${loss.changed} item(s) are different in the backup, such as a changed contact password. Your current versions will be lost.`,
@@ -1057,7 +1092,7 @@ async function importVault(file: File): Promise<void> {
     setStatus(
       "vault-status",
       missing > 0
-        ? `Encrypted backup imported. ${missing} inbox or outbox song(s) were left out because backups do not include audio.`
+        ? `Encrypted backup imported. ${missing} inbox or outbox song(s) have no audio on this device, because backups do not include it.`
         : "Encrypted backup imported and unlocked.",
       "ok",
     );

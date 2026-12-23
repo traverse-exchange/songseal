@@ -7,6 +7,7 @@ import {
   VaultPersistNotCommittedError,
   VaultStorageError,
 } from "./vault-persist-errors";
+import { StorageFullError } from "./idb";
 import { currentVaultLockGeneration } from "./vault-session";
 import { saveVaultBlob, type VaultBlob } from "./vault";
 
@@ -44,7 +45,12 @@ export async function executeVaultSealAndCommit(
     ) {
       throw cause;
     }
-    throw new VaultStorageError(undefined, { cause });
+    throw new VaultStorageError(
+      cause instanceof StorageFullError
+        ? "Could not save the encrypted vault: this device's storage is full. Your last saved vault is unchanged. Free some space and try again."
+        : undefined,
+      { cause },
+    );
   }
 }
 

@@ -29,14 +29,27 @@ See [THREAT_MODEL.md](../THREAT_MODEL.md) (Messenger section) for the full table
 | Resource | Limit |
 |----------|--------|
 | Single inbox/outbox WAV | 200 MiB (`MAX_MEMORY_BITMAP_BYTES`) |
-| Combined inbox + outbox attachment bytes | `200 × 200 MiB` aggregate cap (`MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES`) |
+| Combined inbox + outbox attachment bytes | 4 GiB, set-aside songs included (`MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES`) |
 | Inbox / outbox item count | 200 each |
 | Contacts | 200 |
 | Opt-in history entries | 500 |
 | Vault backup JSON import | 8 MiB |
-| Vault inner JSON `schemaVersion` | `2` (see below) |
+| Free space kept for the vault | 16 MiB, when the browser reports free space |
+| Vault inner JSON `schemaVersion` | `2` or `3` (see below) |
 
-Deleting an inbox/outbox row removes the IndexedDB blob **before** vault metadata is dropped. On **vault unlock**, Messenger runs **attachment reconciliation**: orphaned IndexedDB WAV blobs (no metadata) are deleted, and metadata rows whose blob is missing after a crash are dropped.
+### Storage and recovery
+
+Songs and the vault are in separate databases, so the single vault save is the commit point:
+
+- **Import:** the audio is stored first, under a new id that can never replace stored audio, and then the vault is saved. A crash in between leaves audio the vault does not list.
+- **Delete:** the vault is saved without the row and with a `deleted` note, and then the audio is removed. A crash in between is finished at the next unlock.
+- **Restore:** the same save that replaces the rows records every current song the backup does not list. No audio is removed. `deleted` notes in the backup are ignored.
+
+On **vault unlock**, reconciliation removes only audio with a `deleted` note. Audio nobody listed is set aside, and rows without audio are kept and marked. It reads keys, not audio, except to measure a song of unknown size. If the audio cannot be listed, nothing is changed and the vault still opens.
+
+`messenger.setAside` holds the notes: `{ kind, reason, at, item }`, where `reason` is `deleted`, `replaced` or `unlisted` and `item` is the original row. The user can put songs back or delete them under **Song storage** on the Password Vault tab. New rows also store the `sha256` of the exact WAV bytes.
+
+Browser storage estimates are only a hint. Chromium can report far more free space than there is, and reports a full disk by aborting the transaction **without** an `error` event, so `src/lib/idb.ts` waits for `abort`. Writes ask for `strict` durability.
 
 ### Vault inner payload versioning
 
@@ -45,9 +58,10 @@ The plaintext inside the vault ciphertext is JSON (`VaultPayload`):
 | `schemaVersion` | Meaning |
 |-----------------|--------|
 | *(absent)* or **1** | Legacy: array-only vault entries, or early messenger objects without an explicit version field. |
+| **3** | As 2, plus set-aside songs. Written only when there are any, because builds that know only version 2 would delete their audio. Those builds ask for an update instead. |
 | **2** | Current: `{ schemaVersion, entries, messenger }` written on every seal. |
 
-**Upgrade:** Opening an older vault parses legacy shapes via `parseVaultPayload` and re-seals with `schemaVersion: 2` on the next persist.
+**Upgrade:** Opening an older vault parses legacy shapes via `parseVaultPayload` and re-seals with `schemaVersion: 2` or `3` on the next persist.
 
 **Rollback:** Restore a pre–Phase 1 encrypted vault backup export, or abandon PR #9 without merging (see Rollback below). Newer `schemaVersion` values from a future app release require an app update.
 
