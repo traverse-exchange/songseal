@@ -13,7 +13,7 @@ Songseal is a prerelease application. Packaging configuration describes intended
 | Android | Debug APK for QA | Physical-device workflow, signed release package and network observation on a real device |
 | iOS | Unsigned simulator build for QA | Simulator assertions, signed iPhone build, physical-device and network QA |
 | iPadOS | Not qualified | Layout, sharing, lifecycle, device/network QA |
-| Web | Local static application. The host must send the headers in [web-headers.json](web-headers.json); `npm run preview` does | Named browser/version matrix and offline hosting workflow |
+| Web | Local static application. The host must send the headers in [web-headers.json](web-headers.json) with every response, error pages included; `npm run preview` does | Named browser/version matrix and offline hosting workflow |
 
 ## Build environment
 

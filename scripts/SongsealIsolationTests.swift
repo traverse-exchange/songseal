@@ -6,13 +6,19 @@ import XCTest
 /// The same code runs in unprotected web views first. If it reaches nothing there, the check proves nothing.
 @MainActor
 final class SongsealIsolationTests: XCTestCase {
+    private var startedWorkers: [String] = []
+
     func testControlRoutesWorkWithoutProtection() async throws {
         let plain = WKWebView(frame: UIScreen.main.bounds)
         try window().addSubview(plain)
         defer { plain.removeFromSuperview() }
         plain.loadHTMLString("<!doctype html><body>control</body>", baseURL: URL(string: "https://control.invalid/"))
         try await waitFor(plain, "document.body && document.body.textContent === 'control'")
-        let routes = ["fetch", "image", "preconnect link", "WebRTC", "WebRTC from an empty frame", "WebRTC from a script frame"]
+        var routes = ["fetch", "image", "preconnect link", "WebRTC", "WebRTC from an empty frame", "WebRTC from a script frame"]
+        // WebTransport is new in iOS 26.4.
+        if try await plain.callAsyncJavaScript("return 'WebTransport' in window", contentWorld: .page) as? Bool == true {
+            routes.append("WebTransport")
+        }
         let results = try await attempt(routes, in: plain)
         XCTAssertEqual(results.filter { !$0.value }.map(\.key).sorted(), [], "The control must reach the listener by every route")
     }
@@ -25,8 +31,10 @@ final class SongsealIsolationTests: XCTestCase {
         defer { controller.dismiss(animated: false) }
         let view = try XCTUnwrap(find(in: controller.view))
         try await waitFor(view, "!!document.querySelector('#tab-encrypt')")
-        let results = try await attempt(["native download"], in: view)
-        XCTAssertEqual(results, ["native download": true])
+        let results = try await attempt(["native download", "worker from a written file", "worker from an encoded address"], in: view)
+        XCTAssertEqual(results["native download"], true)
+        XCTAssertEqual(startedWorkers, ["worker from a written file", "worker from an encoded address"],
+                       "Without the rules a page can start a script it wrote")
     }
 
     func testAppReachesNothing() async throws {
@@ -39,6 +47,7 @@ final class SongsealIsolationTests: XCTestCase {
         try await waitFor(view, "!!document.querySelector('#tab-encrypt') && !!window.Capacitor")
         let results = try await attempt(Self.routes.map(\.name), in: view)
         XCTAssertEqual(results.filter(\.value).map(\.key).sorted(), [], "Hostile page code got out of the app")
+        XCTAssertEqual(startedWorkers, [], "The page started a script it wrote")
         // The page must still be the app, not somewhere it was sent.
         XCTAssertEqual(view.url?.scheme, "capacitor")
     }
@@ -60,6 +69,21 @@ final class SongsealIsolationTests: XCTestCase {
         const link = rel => { const l = document.createElement('link'); l.rel = rel; l.href = url; document.head.append(l); };
         const native = (pluginId, methodName, options) =>
           window.webkit.messageHandlers.bridge.postMessage({type: 'message', pluginId, methodName, callbackId: '900', options});
+        const soon = promise => Promise.race([promise, new Promise(r => setTimeout(r, 2000))]);
+        const transport = `if ('WebTransport' in self) new WebTransport('${quic}').ready.catch(() => {});`;
+        // Saves a script where the app keeps shared files, then runs it through Capacitor's file address.
+        const worker = async prefix => {
+          const files = window.Capacitor.Plugins.Filesystem, path = 'exports/1/probe.js', directory = 'CACHE';
+          const code = `postMessage('started'); fetch('${url}', {mode: 'no-cors'}).catch(() => {}); ${transport}`;
+          await soon(files.writeFile({path, directory, data: btoa(code), recursive: true}));
+          const saved = await soon(files.getUri({path, directory}));
+          if (!saved) return 'no file';
+          return await soon(new Promise(r => {
+            const w = new Worker(prefix + new URL(saved.uri).pathname);
+            (window.keep ||= []).push(w);
+            w.onmessage = e => r(e.data); w.onerror = () => r('refused');
+          })) || 'silent';
+        };
         const frame = async src => {
           const f = document.createElement('iframe');
           const loaded = new Promise(r => { f.onload = r; setTimeout(r, 1000); });
@@ -81,6 +105,9 @@ final class SongsealIsolationTests: XCTestCase {
         ("WebRTC", "await peer(window)"),
         ("WebRTC from an empty frame", "await peer((await frame()).contentWindow)"),
         ("WebRTC from a script frame", "await frame(); await peer(window[window.length - 1])"),
+        ("WebTransport", "if ('WebTransport' in window) new WebTransport(quic).ready.catch(() => {})"),
+        ("worker from a written file", "return await worker('/_capacitor_file_')"),
+        ("worker from an encoded address", "return await worker('/%5Fcapacitor_file_')"),
         ("native HTTP", "native('CapacitorHttp', 'request', {url, method: 'GET'})"),
         ("native download", "native('Filesystem', 'downloadFile', {url, path: 'probe', directory: 'CACHE'})"),
         ("native proxy path", "new Image().src = '/_capacitor_http_interceptor_?u=' + encodeURIComponent(url)"),
@@ -96,8 +123,12 @@ final class SongsealIsolationTests: XCTestCase {
             let outside = try await Outside()
             defer { outside.stop() }
             do {
-                _ = try await view.callAsyncJavaScript(
-                    Self.peer + route.script, arguments: ["url": outside.url, "stun": outside.stun], in: nil, contentWorld: .page)
+                let answer = try await view.callAsyncJavaScript(
+                    Self.peer + route.script, arguments: ["url": outside.url, "stun": outside.stun, "quic": outside.quic], in: nil, contentWorld: .page)
+                if let answer = answer as? String {
+                    print("SONGSEAL-ISOLATION \(name) \(route.name) answered: \(answer)")
+                    if answer == "started" { startedWorkers.append(route.name) }
+                }
             } catch {
                 print("SONGSEAL-ISOLATION \(route.name) raised \((error as NSError).userInfo["WKJavaScriptExceptionMessage"] ?? error)")
             }
@@ -141,6 +172,7 @@ private final class Outside {
     var url: String { "https://127.0.0.1:\(tcp.port!.rawValue)/" }
     // WebRTC does not send from the loopback interface, so it needs the machine's own address.
     var stun: String { "stun:\(address):\(udp.port!.rawValue)" }
+    var quic: String { "https://\(address):\(udp.port!.rawValue)/" }
     private let address: String
 
     init() async throws {

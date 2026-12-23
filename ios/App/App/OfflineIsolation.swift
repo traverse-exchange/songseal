@@ -4,10 +4,15 @@ import WebKit
 
 /// Rules WebKit applies to every load in the web view. Unlike the page's own policy they also cover
 /// preconnect and name lookup hints.
+/// The last two rules close the addresses where Capacitor serves any file the app can read. A script
+/// there would run as a worker without the page's policy. Bundled files need no encoded characters,
+/// so an encoded address can only be an attempt to slip past the rule before it.
 enum OfflineContentRules {
     static let source = """
     [{"trigger": {"url-filter": "^https?:"}, "action": {"type": "block"}},
-     {"trigger": {"url-filter": "^wss?:"}, "action": {"type": "block"}}]
+     {"trigger": {"url-filter": "^wss?:"}, "action": {"type": "block"}},
+     {"trigger": {"url-filter": "^capacitor://localhost/_capacitor_"}, "action": {"type": "block"}},
+     {"trigger": {"url-filter": "^capacitor:[^?#]*%"}, "action": {"type": "block"}}]
     """
 
     @MainActor
@@ -36,11 +41,27 @@ final class OfflineBridgeGate: NSObject, WKScriptMessageHandler {
         if type == "js.error" { return true }
         guard type == "message", let plugin = message["pluginId"] as? String, let method = message["methodName"] as? String,
               allowed[plugin]?.contains(method) == true else { return false }
-        guard plugin == "Share" else { return true }
-        // The share sheet fetches a preview of a web address, so only a saved file may be shared.
         let options = message["options"] as? [String: Any] ?? [:]
-        guard options["files"] == nil, let raw = options["url"] as? String else { return false }
-        return URL(string: raw)?.isFileURL == true
+        switch plugin {
+        case "Filesystem": return isExport(options)
+        case "Share": return isFileShare(options)
+        default: return true
+        }
+    }
+
+    /// The app only keeps files here while they are being shared.
+    private static func isExport(_ options: [String: Any]) -> Bool {
+        guard options["directory"] as? String == "CACHE", let path = options["path"] as? String else { return false }
+        let parts = path.components(separatedBy: "/")
+        return parts.first == "exports" && !parts.contains("..")
+    }
+
+    /// The share sheet can fetch a preview of a web address, so only a file goes out, with no link beside it.
+    private static func isFileShare(_ options: [String: Any]) -> Bool {
+        guard options["files"] == nil, let raw = options["url"] as? String, URL(string: raw)?.isFileURL == true else { return false }
+        guard let text = options["text"] as? String else { return options["text"] == nil }
+        guard let links = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return false }
+        return links.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
