@@ -415,10 +415,14 @@ async function encryptAndSave(): Promise<void> {
   setEncryptProgress({ stage: "derive", percent: 0 });
   setStatus("encrypt-status", "");
   const vaultSession = currentVaultLockGeneration();
-  const sourceName = originalName;
+  // Everything the user chose is read now, so changing it while this runs cannot redirect the song.
+  const audio = originalAudio;
+  const suggestedName = suggestSealedName(originalName);
+  const contactId = $<HTMLSelectElement>("encrypt-contact-fill").value || null;
+  const trackOutbox = vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked;
   try {
     const result = await encryptWithWorkerOrMain(
-      { pcm: originalAudio },
+      { pcm: audio },
       message,
       password,
       {
@@ -440,13 +444,10 @@ async function encryptAndSave(): Promise<void> {
     await refreshPlayers("encoded");
     renderIntegrityReport(result.integrity);
     assertVaultSessionActive(vaultSession);
-    const suggestedName = suggestSealedName(sourceName);
     await saveWavFile(sealedWav, suggestedName);
-    const trackOutbox = vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked;
     let outboxPersistCommitted = true;
     let persistErrorMessage: string | undefined;
     if (trackOutbox) {
-      const contactId = $<HTMLSelectElement>("encrypt-contact-fill").value || null;
       try {
         await runVaultSessionMutation(vaultSession, async () => {
           await messengerController.addOutboxBlob(
