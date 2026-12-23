@@ -37,11 +37,11 @@ The first Android run failed: about two seconds after launch, the app's process 
 
 ## Hostile page code
 
-These checks run code in the page that tries to get out, and count what reaches a listener on the same machine. An unprotected page runs the same code first. If any route fails there, the check fails.
+These checks run code in the page that tries to get out, and count what reaches a listener on the same machine. An unprotected page runs the same code first, and the check fails if a route does not work there. This control covers all 11 web routes and seven of the 13 iPhone routes.
 
 **Web build.** `scripts/web-isolation-probe.mjs` tries 11 routes in Chromium. On Chromium 159, the page's own policy leaves six open: preconnect and name lookup links, code inside a worker script, WebRTC from an empty frame, a new window, and leaving the page. With the headers in [web-headers.json](web-headers.json), none is open. The `Connection-Allowlist` header does most of this and needs Chromium 152 or later. Firefox and Safari have no equivalent and were not tested. The headers only help if the host sends them.
 
-**iPhone app.** `scripts/SongsealIsolationTests.swift` runs inside the app on the simulator, while the network observer records WebKit's processes. It tries 13 routes, three of them through Capacitor's native code. Commit 202c999 passed on the iOS 26.4 simulator: nothing arrived, and the observer saw no network use by the app or WebKit.
+**iPhone app.** `scripts/SongsealIsolationTests.swift` runs inside the app on the simulator, while the network observer records WebKit's processes. It tries 13 routes, three of them through Capacitor's native code. Commit 206e301 passed on the iOS 26.4 simulator: nothing arrived, and the observer saw no network use by the app or WebKit.
 
 The same test on the version before (99a981a) got out by preconnect, by WebRTC in three ways, and through Capacitor's HTTP client and file downloader. The observer also recorded a name lookup by WebKit. All other routes tried before WebRTC were already blocked. The results for the proxy path, new windows and leaving the page are not usable for that version, because its repeated WebRTC packets were counted against them. Each route now has its own listener.
 
