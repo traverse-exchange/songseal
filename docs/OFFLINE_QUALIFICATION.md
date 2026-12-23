@@ -4,7 +4,7 @@ A test result applies only to the recorded commit, built artifact, operating sys
 
 ## Application boundaries
 
-The desktop only navigates to its bundled entry point, loads file resources within dist, rejects remote file authorities, denies pop-ups, and disables spellchecking before the first window. Android installs a native guard while Capacitor constructs its bridge, before the initial load, and disables WebView network loading. Its resource interceptor serves bundled localhost assets. iOS wraps the original Capacitor delegates before initial loading, restricts navigation to capacitor://localhost, and denies new windows. CSP prohibits outbound renderer connections and uses bundled fonts and scripts.
+The desktop only navigates to its bundled entry point, loads file resources within dist, rejects remote file authorities, denies pop-ups, and disables spellchecking before the first window. Android installs a native guard while Capacitor constructs its bridge, before the initial load, and disables WebView network loading. Its resource interceptor serves bundled localhost assets. iOS wraps the original Capacitor delegates before initial loading, restricts navigation to capacitor://localhost, and denies new windows. It opens the page only after WebKit has loaded rules that block every web address, and passes on only the native calls the app makes. CSP prohibits outbound renderer connections and uses bundled fonts and scripts.
 
 These boundaries do not establish process-wide isolation by themselves. Native frameworks and operating-system services need separate observation. Explicit user exports/sharing cross a documented boundary.
 
@@ -27,13 +27,21 @@ Before the application runs, a control process makes known local and outside con
 
 The first Windows run failed: the application looked up `wpad`, which is Chromium's automatic proxy search, before any page loaded. Proxy search is now turned off, and the lookup did not appear in the next run. Versions up to e059854 make this lookup.
 
-The desktop app sends all browser traffic to a proxy at port 0 of the machine itself, where nothing can listen. This also covers WebRTC, which the page policy and request filter do not. In a local Linux trace, a page script that opened a WebRTC connection sent UDP packets to its STUN server before this change. Afterwards the only attempt was the refused connection to port 0. The app also refuses to resolve any host name, because a `dns-prefetch` link could otherwise send a name chosen by the page to the system's name server. Nothing in Songseal uses WebRTC. iPhone and web builds have no equivalent block.
+The desktop app sends all browser traffic to a proxy at port 0 of the machine itself, where nothing can listen. This also covers WebRTC, which the page policy and request filter do not. In a local Linux trace, a page script that opened a WebRTC connection sent UDP packets to its STUN server before this change. Afterwards the only attempt was the refused connection to port 0. The app also refuses to resolve any host name, because a `dns-prefetch` link could otherwise send a name chosen by the page to the system's name server. Nothing in Songseal uses WebRTC. The iPhone and web builds have no such proxy. The section on hostile page code below says what they have instead.
 
 ## Android observation
 
 The Android app does not request the INTERNET permission, so the system refuses connections from the app's own process. scripts/observe-android-network.py checks this on an emulator. Firewall rules count and log every packet sent off the device by the app's user ID or an isolated renderer. Name lookups go through a shared system service that only members of the `inet` group may ask, so the check confirms that the running app is not a member. The adb shell's user ID provides the positive control. The same traffic sent under the app's own user ID must be refused. System services, such as Google Play services, and other apps that Songseal opens have their own user IDs and are not counted.
 
 The first Android run failed: about two seconds after launch, the app's process opened HTTPS connections to a Google address, although every page request is blocked. Songseal's code does not make this connection, so Android's WebView component is the likely source, but that was not confirmed. Versions up to e059854 request the permission and are affected.
+
+## Hostile page code
+
+These checks run code in the page that tries to get out, and count what reaches a listener on the same machine. An unprotected page runs the same code first. If any route fails there, the check fails.
+
+**Web build.** `scripts/web-isolation-probe.mjs` tries 11 routes in Chromium. On Chromium 159, the page's own policy leaves six open: preconnect and name lookup links, code inside a worker script, WebRTC from an empty frame, a new window, and leaving the page. With the headers in [web-headers.json](web-headers.json), none is open. The `Connection-Allowlist` header does most of this and needs Chromium 152 or later. Firefox and Safari have no equivalent and were not tested. The headers only help if the host sends them.
+
+**iPhone app.** `scripts/SongsealIsolationTests.swift` runs inside the app on the simulator, while the network observer records WebKit's processes. No passing result is recorded yet. A simulator result does not stand in for a real iPhone, and no iPhone build exists to test.
 
 ## Required evidence
 
