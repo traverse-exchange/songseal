@@ -5,3 +5,7 @@
 *.ico -text
 *.icns -text
 *.jar -text
+*.mp3 -text
+*.flac -text
+*.ogg -text
+*.m4a -text

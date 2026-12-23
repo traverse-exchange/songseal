@@ -1,15 +1,30 @@
+import { assertAudioFileSize } from "./audio-limits";
 import {
+  EncryptVerificationError,
   runDecryptPipeline,
   runEncryptPipeline,
   type EncryptPipelineResult,
   type PipelineProgress,
 } from "./songseal-pipeline";
+import { StegoError } from "./stego";
 import type { PcmAudio } from "./wav";
 import { WorkerCancelledError } from "./worker-errors";
 
 export interface EncryptJobResult extends EncryptPipelineResult {}
 
 let workerFactory: (() => Worker) | null = null;
+
+/** Errors lose their class on the way out of a worker, and the interface decides what to say by class. */
+function errorFromWorker(data: { message: string; name?: string; code?: StegoError["code"] }): Error {
+  if (data.code) return new StegoError(data.code, data.message);
+  if (data.name === "EncryptVerificationError") return new EncryptVerificationError(data.message);
+  return Object.assign(new Error(data.message), { name: data.name ?? "Error" });
+}
+
+/** True for a stopped operation, whether it ran in a worker or not. */
+export function isCancelled(error: unknown): boolean {
+  return error instanceof WorkerCancelledError || (error instanceof DOMException && error.name === "AbortError");
+}
 
 interface PendingWorkerJob {
   worker: Worker;
@@ -186,7 +201,7 @@ export async function encryptWithWorkerOrMain(
           if (data.type === "error") {
             pendingJobs.delete(id);
             detach();
-            reject(Object.assign(new Error(data.message), { name: data.name ?? "Error" }));
+            reject(errorFromWorker(data));
             worker.terminate();
             return;
           }
@@ -271,6 +286,7 @@ export async function decryptWithWorkerOrMain(
     forceMainThread?: boolean;
   },
 ): Promise<string> {
+  assertAudioFileSize(file.size);
   const signal = options?.signal;
   if (signal?.aborted) {
     throw new WorkerCancelledError();
@@ -316,7 +332,7 @@ export async function decryptWithWorkerOrMain(
           if (data.type === "error") {
             pendingJobs.delete(id);
             detach();
-            reject(new Error(data.message));
+            reject(errorFromWorker(data));
             worker.terminate();
             return;
           }

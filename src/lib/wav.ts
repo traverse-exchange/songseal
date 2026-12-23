@@ -130,6 +130,7 @@ function decodePcmSamples(
   dataOffset: number,
   dataSize: number,
   fmt: FmtInfo,
+  checkSize: (sampleCount: number) => void,
 ): Int16Array {
   const { audioFormat, bitsPerSample, blockAlign, channels } = fmt;
   if (channels < 1) {
@@ -147,6 +148,7 @@ function decodePcmSamples(
   }
 
   const frameCount = Math.floor(dataSize / frameSize);
+  checkSize(frameCount * channels);
   const samples = new Int16Array(frameCount * channels);
 
   if (
@@ -196,7 +198,11 @@ function decodePcmSamples(
   return samples;
 }
 
-export function parseWav(buffer: ArrayBuffer | Uint8Array): PcmAudio {
+/** `checkSize` runs before memory is set aside for the samples, and throws to refuse them. */
+export function parseWav(
+  buffer: ArrayBuffer | Uint8Array,
+  checkSize: (sampleCount: number) => void = () => {},
+): PcmAudio {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   if (bytes.length < 44) {
     throw new WavError("This file is too small to be a WAV recording.");
@@ -245,7 +251,7 @@ export function parseWav(buffer: ArrayBuffer | Uint8Array): PcmAudio {
   return {
     sampleRate: fmt.sampleRate,
     channels: fmt.channels,
-    samples: decodePcmSamples(bytes, dataOffset, dataSize, fmt),
+    samples: decodePcmSamples(bytes, dataOffset, dataSize, fmt, checkSize),
   };
 }
 

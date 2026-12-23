@@ -4,6 +4,8 @@ export type SaveWavResult = "saved" | "cancelled";
 
 export type SongsealDesktopSave = {
   saveWavFile(defaultName: string, bytes: ArrayBuffer): Promise<boolean>;
+  /** The desktop app then refuses to save over this song. */
+  protectOriginal?(song: File): Promise<void>;
 };
 
 /**
