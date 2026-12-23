@@ -336,7 +336,7 @@ describe("messenger vault-session guards (real controller + delayed IDB)", () =>
     expect(lockedController.listHistory()).toHaveLength(0);
   });
 
-  it("reconciles orphan blobs and missing metadata on unlock", async () => {
+  it("keeps unlisted audio and rows without audio on unlock", async () => {
     const controller = new MessengerController();
     const session = currentVaultLockGeneration();
     const meta = await controller.importInboxFile(
@@ -357,11 +357,10 @@ describe("messenger vault-session guards (real controller + delayed IDB)", () =>
     controller.state.inbox.push(missingMeta);
 
     const result = await reconcileMessengerAttachments(controller.state);
-    expect(result.orphanedBlobsRemoved).toBe(2);
-    expect(result.missingBlobMetaRemoved).toBe(1);
-    expect(controller.state.inbox).toHaveLength(0);
-    expect(await countMessengerBlobs("inbox")).toBe(0);
-    expect(await getMessengerBlob("inbox", meta.id)).toBeNull();
+    expect(result).toEqual({ checked: true, missingAudio: 1, newlySetAside: 2 });
+    expect(controller.state.inbox).toEqual([{ ...missingMeta, audioMissing: true }]);
+    expect(controller.listSetAside().map((song) => song.item.id).sort()).toEqual([meta.id, "orphan-id"].sort());
+    expect(await countMessengerBlobs("inbox")).toBe(2);
   });
 
   it("does not apply stale imports to a later vault session", async () => {

@@ -1,11 +1,18 @@
 import { isCancelled } from "./worker-client";
 import { MessengerController } from "./messenger/controller";
+import { estimatedFreeBytes } from "./messenger/device-storage";
+import {
+  formatStorage,
+  MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES,
+  messengerStoredBytes,
+} from "./messenger/limits";
 import { cloneMessengerState } from "./messenger/memory";
-import { formatPersistenceFailure, persistMessengerChange } from "./messenger-ui-persist";
+import { formatPersistenceFailure, persistMessengerChange, type MessengerMutateContext } from "./messenger-ui-persist";
 import {
   MESSENGER_IDENTITY_DISCLAIMER,
   MESSENGER_STORAGE_DISCLAIMER,
   type MessengerContact,
+  type SetAsideSong,
 } from "./messenger/types";
 import type { SongsealDesktopSave } from "./save-wav";
 import type { TabId } from "./ui-a11y";
@@ -36,6 +43,11 @@ function contactLabel(contact: MessengerContact): string {
   return contact.displayName || "Unnamed contact";
 }
 
+function audioLabel(deps: MessengerUiDeps, song: { sizeBytes: number; audioMissing?: true }): string {
+  if (song.audioMissing) return "Audio not on this device";
+  return song.sizeBytes > 0 ? deps.formatBytes(song.sizeBytes) : "Size unknown";
+}
+
 function renderContactOptions(
   select: HTMLSelectElement,
   contacts: MessengerContact[],
@@ -57,7 +69,114 @@ function renderContactOptions(
   }
 }
 
+const SET_ASIDE_REASONS: Record<SetAsideSong["reason"], string> = {
+  deleted: "Deleted",
+  replaced: "Not in the backup you restored",
+  unlisted: "Found without a vault entry",
+};
+
+/** One vault change, saved or undone as a whole. */
+async function changeStoredSongs(
+  deps: MessengerUiDeps,
+  change: (ctx: MessengerMutateContext, vaultSession: number) => void,
+  successMessage: string,
+): Promise<void> {
+  const vaultSession = deps.vaultSessionGeneration();
+  await persistMessengerChange({
+    vaultSession,
+    mutateAndCommit: async (ctx) => {
+      const snapshot = cloneMessengerState(deps.controller.state);
+      ctx.registerMemoryRollback(() => deps.controller.replaceState(snapshot));
+      change(ctx, vaultSession);
+      await deps.commitVaultToDisk();
+    },
+    setStatus: (message, kind) => deps.setStatus("song-storage-status", message, kind),
+    successMessage,
+    onSuccess: () => renderMessengerPanels(deps),
+  });
+}
+
+function setAsideItem(deps: MessengerUiDeps, song: SetAsideSong): HTMLLIElement {
+  const { kind, item } = song;
+  const li = document.createElement("li");
+  li.className = "vault-item";
+  const title = document.createElement("h3");
+  title.textContent = item.filename;
+  const meta = document.createElement("p");
+  meta.textContent = `${kind === "inbox" ? "Inbox" : "Outbox"} · ${audioLabel(deps, item)} · ${SET_ASIDE_REASONS[song.reason]}`;
+  const actions = document.createElement("div");
+  actions.className = "row-actions wrap";
+  const button = (className: string, label: string, onClick: () => Promise<void>) => {
+    const element = document.createElement("button");
+    element.className = className;
+    element.type = "button";
+    element.textContent = label;
+    element.setAttribute("aria-label", `${label}: ${item.filename}`);
+    element.addEventListener("click", () => void onClick());
+    actions.append(element);
+  };
+  button("btn primary", "Put back", () =>
+    changeStoredSongs(
+      deps,
+      () => deps.controller.putBackSetAside(kind, item.id),
+      `Put back in your ${kind}.`,
+    ),
+  );
+  button("btn ghost", "Delete", () =>
+    changeStoredSongs(
+      deps,
+      (ctx, vaultSession) => {
+        if (!deps.controller.removeSetAside(kind, item.id)) {
+          throw new VaultPersistNotCommittedError("This song is no longer set aside.");
+        }
+        ctx.schedulePostCommitAttachmentPurge(() =>
+          deps.controller.purgeSetAsideBlob(kind, item.id, vaultSession),
+        );
+      },
+      "Song and audio removed.",
+    ),
+  );
+  li.append(title, meta, actions);
+  return li;
+}
+
+function renderSongStorage(deps: MessengerUiDeps): void {
+  const card = $("song-storage");
+  if (!card) return;
+  const unlocked = deps.isVaultUnlocked();
+  card.classList.toggle("hidden", !unlocked);
+  const list = $("song-storage-list");
+  list?.replaceChildren();
+  const usage = $("song-storage-usage");
+  if (usage) usage.textContent = "";
+  if (!unlocked) {
+    const status = $("song-storage-status");
+    if (status) status.textContent = "";
+    return;
+  }
+  const { state } = deps.controller;
+  const songs = deps.controller.listSetAside();
+  list?.append(...songs.map((song) => setAsideItem(deps, song)));
+  $("song-storage-set-aside")?.classList.toggle("hidden", songs.length === 0);
+  const missing = [...state.inbox, ...state.outbox].filter((row) => row.audioMissing).length;
+  $("song-storage-missing")?.classList.toggle("hidden", missing === 0);
+  const missingText = $("song-storage-missing-text");
+  if (missingText) {
+    missingText.textContent = `${missing} inbox or outbox song(s) have no audio on this device. Backups do not include audio.`;
+  }
+  const used = `Songs use ${formatStorage(messengerStoredBytes(state))} of the ${formatStorage(MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES)} Songseal allows.`;
+  if (!usage) return;
+  usage.textContent = used;
+  void estimatedFreeBytes().then((free) => {
+    // Chromium can report free space that is not there, so mention it only when it is the tighter limit.
+    const left = MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES - messengerStoredBytes(deps.controller.state);
+    if (free === null || free >= left || usage.textContent !== used) return;
+    usage.textContent = `${used} This device has about ${formatStorage(free)} left.`;
+  });
+}
+
 export function renderMessengerPanels(deps: MessengerUiDeps): void {
+  renderSongStorage(deps);
   const unlocked = deps.isVaultUnlocked();
   const contacts = unlocked ? deps.controller.listContacts() : [];
 
@@ -183,7 +302,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         const meta = document.createElement("p");
         const contactName =
           item.contactId && deps.controller.getContact(item.contactId)?.displayName;
-        meta.textContent = `${item.status === "sealed" ? "Sealed" : "Opened"} · ${deps.formatBytes(item.sizeBytes)} · ${contactName ?? "No contact"}`;
+        meta.textContent = `${item.status === "sealed" ? "Sealed" : "Opened"} · ${audioLabel(deps, item)} · ${contactName ?? "No contact"}`;
         const actions = document.createElement("div");
         actions.className = "row-actions wrap";
 
@@ -191,6 +310,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         openBtn.className = "btn primary";
         openBtn.type = "button";
         openBtn.textContent = "Decrypt message";
+        openBtn.disabled = Boolean(item.audioMissing);
         openBtn.addEventListener("click", () => {
           const pass = $<HTMLInputElement>("inbox-decrypt-password");
           forgetInboxMessage(deps);
@@ -264,7 +384,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         const meta = document.createElement("p");
         const contactName =
           item.contactId && deps.controller.getContact(item.contactId)?.displayName;
-        meta.textContent = `${item.markedSent ? "Marked sent" : "Prepared"} · ${deps.formatBytes(item.sizeBytes)} · ${contactName ?? "No contact"}`;
+        meta.textContent = `${item.markedSent ? "Marked sent" : "Prepared"} · ${audioLabel(deps, item)} · ${contactName ?? "No contact"}`;
         const actions = document.createElement("div");
         actions.className = "row-actions wrap";
 
@@ -272,6 +392,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         share.className = "btn primary";
         share.type = "button";
         share.textContent = "Share / export";
+        share.disabled = Boolean(item.audioMissing);
         share.addEventListener("click", () => {
           void (async () => {
             try {
@@ -456,6 +577,13 @@ export function forgetInboxMessage(deps: MessengerUiDeps): void {
 
 export function bindMessengerUi(deps: MessengerUiDeps): void {
   $("inbox-decrypt-password")?.addEventListener("input", () => forgetInboxMessage(deps));
+  $("song-storage-remove-missing")?.addEventListener("click", () => {
+    void changeStoredSongs(
+      deps,
+      () => void deps.controller.removeRowsWithoutAudio(),
+      "Entries without audio removed.",
+    );
+  });
   $("contact-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!deps.isVaultUnlocked()) {
