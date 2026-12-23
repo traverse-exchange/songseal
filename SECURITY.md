@@ -31,7 +31,7 @@ Every tagged release (`v*`) produced by `.github/workflows/release-desktop.yml` 
 
 | Artifact | Purpose |
 | --- | --- |
-| Platform installers | `.dmg`, `.zip`, `.exe`, `.AppImage`, `.deb` (per OS) |
+| Platform installers | `.dmg`, `.zip`, `.exe`, `.deb` (per OS) |
 | `SHA256SUMS.txt` | Checksums of all installer files |
 | `songseal-sbom.cdx.json` | CycloneDX SBOM for npm dependencies |
 | Build provenance attestations | Sigstore/GitHub attestations for installers and `SHA256SUMS.txt` |

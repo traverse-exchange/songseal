@@ -78,7 +78,7 @@ npm run icons
 npm run desktop:dist          # current OS
 npm run desktop:dist:mac      # .dmg + .zip (arm64 & x64)
 npm run desktop:dist:win      # NSIS .exe + portable .exe
-npm run desktop:dist:linux    # .AppImage + .deb
+npm run desktop:dist:linux    # .deb
 ```
 
 Artifacts land in `release/`. `dist-electron/` holds compiled main/preload sources and is gitignored.
@@ -91,7 +91,7 @@ Push a version tag (for example `v1.0.1`) or run the **Release desktop** workflo
 | --- | --- |
 | macOS | `.dmg`, `.zip` (Apple Silicon + Intel) |
 | Windows | NSIS installer (`.exe`), portable `.exe` |
-| Linux | `.AppImage`, `.deb` |
+| Linux | `.deb` |
 
 ## Mobile app (iOS & Android)
 

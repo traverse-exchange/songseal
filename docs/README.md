@@ -9,7 +9,7 @@
 | [CRYPTO_ROADMAP.md](./CRYPTO_ROADMAP.md) | Planned future cryptography (random keys, Argon2id) — not shipped yet |
 | [PHASE1_MESSENGER.md](./PHASE1_MESSENGER.md) | Phase 1 local Messenger layer (draft) |
 | [PUBLIC_BETA_PRERELEASE.md](./PUBLIC_BETA_PRERELEASE.md) | Beta tag/release preparation checklist (no tag yet) |
-| [PROTOCOL.md](./PROTOCOL.md) | Crypto and stego embedding protocol (v2) |
+| [PROTOCOL.md](./PROTOCOL.md) | Summary of the crypto and embedding protocol |
 | [SPECIFICATION.md](../SPECIFICATION.md) | Normative Songseal Audio Privacy Protocol and algorithms |
 | [spec/test-vectors.json](../spec/test-vectors.json) | Golden compatibility test vectors |
 

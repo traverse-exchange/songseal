@@ -72,6 +72,12 @@ describe("saveWavViaCapacitor", () => {
     const blob = new Blob([new Uint8Array([1])], { type: "audio/wav" });
     const result = await saveWavViaCapacitor(blob, "out.wav", deps);
     expect(result).toBe("cancelled");
+    expect(deps.filesystem.rmdir).not.toHaveBeenCalled();
+  });
+
+  it("removes the copy when sharing fails outright", async () => {
+    const deps = mockDeps({ share: { share: vi.fn().mockRejectedValue(new Error("No app available")) } });
+    await expect(saveWavViaCapacitor(new Blob(["x"]), "out.wav", deps)).rejects.toThrow("No app available");
     expect(deps.filesystem.rmdir).toHaveBeenCalledOnce();
   });
 

@@ -29,6 +29,7 @@ Songseal is an offline desktop, phone and web app that hides password-protected 
 | Lossy re-compression or format conversion | Destroys LSB payload. |
 | Long-term secrecy if the password is recorded or leaked | Cryptography cannot fix credential compromise. |
 | Memory remanence on the device | See **Honesty caveats** below; vault auto-lock clears references and zeros `Uint8Array` buffers where used. |
+| Copied passwords and messages | They stay on the system clipboard after the vault locks, where other apps, clipboard history or clipboard sync can read them. Songseal does not clear it. |
 | Specialized steganalysis | See **Honesty caveats** below; formats v2 and later remove trivial magic-byte detection only. |
 
 ## Honesty caveats
@@ -58,6 +59,7 @@ What is **enforced in repository config/code** (and covered by automated policy 
 | Layer | Enforcement |
 | --- | --- |
 | Web bundle CSP | `index.html` meta policy: `connect-src 'none'`, no remote script/style hosts |
+| Desktop | Request filter limited to bundled files; browser traffic, including WebRTC, is sent to a proxy that cannot exist; the app only loads its packaged code, with integrity checks on Windows and macOS |
 | Capacitor | `server.allowNavigation: []`, `cleartext: false`, `androidScheme: https` |
 | Android | No `INTERNET` permission, so the system refuses connections from the app's own process (not from system services or other apps it opens); `network_security_config.xml`: no cleartext, system CAs only; `MainActivity` `BridgeWebViewClient` blocks non-local `http://` / `https://` in `shouldInterceptRequest` and navigation |
 | iOS | ATS: no arbitrary loads / no arbitrary web content loads; `OfflineWebViewNavigation` cancels external WKWebView navigations |

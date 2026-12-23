@@ -27,6 +27,8 @@ Before the application runs, a control process makes known local and outside con
 
 The first Windows run failed: the application looked up `wpad`, which is Chromium's automatic proxy search, before any page loaded. Proxy search is now turned off, and the lookup did not appear in the next run. Versions up to e059854 make this lookup.
 
+The desktop app sends all browser traffic to a proxy at port 0 of the machine itself, where nothing can listen. This also covers WebRTC, which the page policy and request filter do not. In a local Linux trace, a page script that opened a WebRTC connection sent UDP packets to its STUN server before this change. Afterwards the only attempt was the refused connection to port 0. The app also refuses to resolve any host name, because a `dns-prefetch` link could otherwise send a name chosen by the page to the system's name server. Nothing in Songseal uses WebRTC. iPhone and web builds have no equivalent block.
+
 ## Android observation
 
 The Android app does not request the INTERNET permission, so the system refuses connections from the app's own process. scripts/observe-android-network.py checks this on an emulator. Firewall rules count and log every packet sent off the device by the app's user ID or an isolated renderer. Name lookups go through a shared system service that only members of the `inet` group may ask, so the check confirms that the running app is not a member. The adb shell's user ID provides the positive control. The same traffic sent under the app's own user ID must be refused. System services, such as Google Play services, and other apps that Songseal opens have their own user IDs and are not counted.
