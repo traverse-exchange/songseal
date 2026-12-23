@@ -112,6 +112,7 @@ describe("Messenger UI rollback integration", () => {
     vaultSessionGeneration: currentVaultLockGeneration,
     assertVaultSessionActive: (g) => assertVaultSessionActive(g),
     beginInboxDecrypt: () => new AbortController().signal,
+      cancelInboxDecrypt: () => {},
   });
 
   beforeEach(() => {

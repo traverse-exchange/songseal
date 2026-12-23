@@ -86,6 +86,7 @@ import {
 } from "./lib/ui-integrity";
 import {
   decryptWithWorkerOrMain,
+  isCancelled,
   encryptWithWorkerOrMain,
   preferSongsealWorker,
   terminateActiveCryptoWorker,
@@ -109,13 +110,17 @@ const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>(".tab"));
 
 let originalAudio: PcmAudio | null = null;
 let originalName = "";
+let originalFile: File | null = null;
+/** Goes up each time the user picks a song, so work started for an earlier one can tell. */
+let encryptChoice = 0;
+let decryptChoice = 0;
 let encodedAudio: PcmAudio | null = null;
 let originalBlob: Blob | null = null;
 let encodedBlob: Blob | null = null;
 let originalUrl: string | null = null;
 let encodedUrl: string | null = null;
 let playingEncoded = false;
-let decryptAudio: PcmAudio | null = null;
+let decryptFile: File | null = null;
 let vaultEntries: VaultEntry[] = [];
 const messengerController = new MessengerController();
 let vaultUnlocked = false;
@@ -146,7 +151,7 @@ function messengerUiDeps(): MessengerUiDeps {
       $<HTMLInputElement>("encrypt-password").value = password;
     },
     fillDecryptPassword: (password) => {
-      $<HTMLInputElement>("decrypt-password").value = password;
+      fillDecryptPassword(password);
     },
     vaultSessionGeneration: currentVaultLockGeneration,
     assertVaultSessionActive,
@@ -155,6 +160,7 @@ function messengerUiDeps(): MessengerUiDeps {
       inboxDecryptAbort = new AbortController();
       return inboxDecryptAbort.signal;
     },
+    cancelInboxDecrypt: () => inboxDecryptAbort?.abort(),
   };
 }
 
@@ -334,12 +340,20 @@ async function refreshPlayers(rebuild: "all" | "encoded" | "none" = "all"): Prom
   drawWaveform(originalAudio, encodedAudio);
 }
 
-async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
+/** Call when the user picks a song. Stops sealing the one before, unless it is already being saved. */
+function chooseEncryptSong(): number {
+  cancelEncryptPipeline();
+  return ++encryptChoice;
+}
+
+async function loadEncryptAudio(audio: PcmAudio, label: string, file: File | null): Promise<void> {
   originalAudio = clonePcm(audio);
   originalName = label;
-  await yieldToUi();
+  originalFile = file;
   encodedAudio = null;
   encodedBlob = null;
+  hideIntegrityReport();
+  await yieldToUi();
   playingEncoded = false;
   $("play-original").classList.add("is-active");
   $("play-encoded").classList.remove("is-active");
@@ -351,12 +365,16 @@ async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
 }
 
 async function handleEncryptFile(file: File): Promise<void> {
+  const choice = chooseEncryptSong();
   setStatus("encrypt-status", "Decoding audio on this device…");
   try {
     const audio = await decodeAudioFile(file);
-    await loadEncryptAudio(audio, file.name);
+    if (choice !== encryptChoice) return;
+    await loadEncryptAudio(audio, file.name, file);
+    if (choice !== encryptChoice) return;
     setStatus("encrypt-status", "Song ready. Add a message and password.", "ok");
   } catch (error) {
+    if (choice !== encryptChoice) return;
     setStatus(
       "encrypt-status",
       error instanceof Error ? error.message : "Could not read that audio file.",
@@ -365,8 +383,8 @@ async function handleEncryptFile(file: File): Promise<void> {
   }
 }
 
-async function saveWavFile(blob: Blob, suggestedName: string): Promise<void> {
-  const result = await saveWavBlob(blob, suggestedName, window.songsealDesktop);
+async function saveWavFile(blob: Blob, suggestedName: string, source: File | null): Promise<void> {
+  const result = await saveWavBlob(blob, suggestedName, window.songsealDesktop, source ?? undefined);
   if (result === "cancelled") {
     throw new DOMException("The user aborted a request.", "AbortError");
   }
@@ -374,12 +392,10 @@ async function saveWavFile(blob: Blob, suggestedName: string): Promise<void> {
 
 function cancelEncryptPipeline(): void {
   encryptAbort?.abort();
-  terminateActiveCryptoWorker();
 }
 
 function cancelDecryptPipeline(): void {
   decryptAbort?.abort();
-  terminateActiveCryptoWorker();
 }
 
 function cancelAllCryptoWork(): void {
@@ -387,9 +403,16 @@ function cancelAllCryptoWork(): void {
   cancelDecryptPipeline();
   inboxDecryptAbort?.abort();
   inboxDecryptAbort = null;
+  terminateActiveCryptoWorker();
+}
+
+function throwIfStopped(signal: AbortSignal): void {
+  if (signal.aborted) throw new DOMException("Songseal operation cancelled.", "AbortError");
 }
 
 async function encryptAndSave(): Promise<void> {
+  // Pressing Enter in the password field gets here even while the button is disabled.
+  if ($<HTMLButtonElement>("encrypt-save").disabled) return;
   if (!originalAudio) {
     setStatus("encrypt-status", "Load a song or generate a demo track first.", "error");
     return;
@@ -410,13 +433,21 @@ async function encryptAndSave(): Promise<void> {
   button.disabled = true;
   cancelButton.disabled = false;
   hideIntegrityReport();
-  encryptAbort?.abort();
-  encryptAbort = new AbortController();
+  const abort = new AbortController();
+  encryptAbort = abort;
   setEncryptProgress({ stage: "derive", percent: 0 });
   setStatus("encrypt-status", "");
   const vaultSession = currentVaultLockGeneration();
   // Everything the user chose is read now, so changing it while this runs cannot redirect the song.
   const audio = originalAudio;
+  const source = originalFile;
+  const choice = encryptChoice;
+  let saving = false;
+  const report = (text: string, kind: "ok" | "error" | "" = "") => {
+    if (choice === encryptChoice) setStatus("encrypt-status", text, kind);
+    // The user has moved on to another song, so say which one this is about.
+    else if (saving) setStatus("encrypt-status", `Previous song, ${suggestedName}: ${text}`, kind);
+  };
   const suggestedName = suggestSealedName(originalName);
   const contactId = $<HTMLSelectElement>("encrypt-contact-fill").value || null;
   const trackOutbox = vaultUnlocked && $<HTMLInputElement>("encrypt-track-outbox").checked;
@@ -426,7 +457,7 @@ async function encryptAndSave(): Promise<void> {
       message,
       password,
       {
-        signal: encryptAbort.signal,
+        signal: abort.signal,
         onProgress: setEncryptProgress,
       },
     );
@@ -436,6 +467,7 @@ async function encryptAndSave(): Promise<void> {
         "Post-encode verification failed. The output was discarded and cannot be saved.",
       );
     }
+    throwIfStopped(abort.signal);
     // The verified bytes themselves are saved, played and kept in the Outbox, never a rebuilt copy.
     const sealedWav = new Blob([result.encodedWav], { type: "audio/wav" });
     encodedAudio = clonePcm(result.encoded);
@@ -444,7 +476,11 @@ async function encryptAndSave(): Promise<void> {
     await refreshPlayers("encoded");
     renderIntegrityReport(result.integrity);
     assertVaultSessionActive(vaultSession);
-    await saveWavFile(sealedWav, suggestedName);
+    throwIfStopped(abort.signal);
+    // From here the song belongs to the save dialog, and picking another one does not stop it.
+    saving = true;
+    cancelButton.disabled = true;
+    await saveWavFile(sealedWav, suggestedName, source);
     let outboxPersistCommitted = true;
     let persistErrorMessage: string | undefined;
     if (trackOutbox) {
@@ -469,23 +505,23 @@ async function encryptAndSave(): Promise<void> {
       outboxPersistCommitted,
       persistErrorMessage,
     });
-    setStatus("encrypt-status", finalStatus.message, finalStatus.kind);
+    report(finalStatus.message, finalStatus.kind);
     if (!outboxPersistCommitted) {
       return;
     }
   } catch (error) {
-    encodedAudio = null;
-    encodedBlob = null;
-    await refreshPlayers("encoded");
-    if (error instanceof DOMException && error.name === "AbortError") {
-      setStatus("encrypt-status", "Encryption cancelled.");
+    if (originalAudio === audio) {
+      encodedAudio = null;
+      encodedBlob = null;
       hideIntegrityReport();
+      await refreshPlayers("encoded");
+    }
+    if (isCancelled(error)) {
+      report("Encryption cancelled.");
     } else if (error instanceof EncryptVerificationError) {
-      hideIntegrityReport();
-      setStatus("encrypt-status", error.message, "error");
+      report(error.message, "error");
     } else {
-      setStatus(
-        "encrypt-status",
+      report(
         error instanceof Error ? error.message : "Could not encrypt this song.",
         "error",
       );
@@ -498,15 +534,34 @@ async function encryptAndSave(): Promise<void> {
   }
 }
 
-async function handleDecryptFile(file: File): Promise<void> {
+/** The message shown belongs to one song and one password, so it goes when either changes. */
+function forgetRecoveredMessage(): void {
+  cancelDecryptPipeline();
   $("decrypt-result").classList.add("hidden");
+  $("decrypt-message").textContent = "";
+}
+
+function fillDecryptPassword(password: string): void {
+  forgetRecoveredMessage();
+  $<HTMLInputElement>("decrypt-password").value = password;
+}
+
+async function handleDecryptFile(file: File): Promise<void> {
+  const choice = ++decryptChoice;
+  forgetRecoveredMessage();
+  decryptFile = null;
+  $("decrypt-file-meta").textContent = file.name;
+  setStatus("decrypt-status", "Reading the WAV on this device…");
   try {
-    decryptAudio = await decodeEncodedWav(file);
+    const audio = await decodeEncodedWav(file);
+    if (choice !== decryptChoice) return;
+    decryptFile = file;
     $("decrypt-file-meta").textContent =
-      `${file.name} · ${formatDuration(durationSeconds(decryptAudio))} · ${decryptAudio.sampleRate} Hz`;
+      `${file.name} · ${formatDuration(durationSeconds(audio))} · ${audio.sampleRate} Hz`;
     setStatus("decrypt-status", "WAV loaded. Enter the password and decrypt.", "ok");
   } catch (error) {
-    decryptAudio = null;
+    if (choice !== decryptChoice) return;
+    $("decrypt-file-meta").textContent = "No WAV loaded yet.";
     setStatus(
       "decrypt-status",
       error instanceof Error ? error.message : "Could not read that WAV file.",
@@ -516,9 +571,10 @@ async function handleDecryptFile(file: File): Promise<void> {
 }
 
 async function decryptCurrent(): Promise<void> {
-  $("decrypt-result").classList.add("hidden");
-  $("decrypt-message").textContent = "";
-  if (!decryptAudio) {
+  if ($<HTMLButtonElement>("decrypt-run").disabled) return;
+  forgetRecoveredMessage();
+  const file = decryptFile;
+  if (!file) {
     setStatus("decrypt-status", "Upload the encoded WAV file first.", "error");
     return;
   }
@@ -531,27 +587,23 @@ async function decryptCurrent(): Promise<void> {
   button.disabled = true;
   setStatus("decrypt-status", "Checking the hidden payload and decrypting…");
   const vaultSession = currentVaultLockGeneration();
-  cancelDecryptPipeline();
-  decryptAbort = new AbortController();
+  const abort = new AbortController();
+  decryptAbort = abort;
+  const contactId = $<HTMLSelectElement>("decrypt-contact-fill").value || null;
   try {
-    const wavBlob = pcmToWavBlob(decryptAudio);
-    const file = new File([wavBlob], "songseal-decrypt.wav", { type: "audio/wav" });
-    const message = await decryptWithWorkerOrMain(file, password, {
-      signal: decryptAbort.signal,
-      forceMainThread: true,
-    });
+    const message = await decryptWithWorkerOrMain(file, password, { signal: abort.signal });
+    throwIfStopped(abort.signal);
     assertVaultSessionActive(vaultSession);
     $("decrypt-message").textContent = message;
     $("decrypt-result").classList.remove("hidden");
     if (vaultUnlocked && messengerController.state.settings.saveMessageHistory) {
-      const contactId = $<HTMLSelectElement>("decrypt-contact-fill").value || null;
       try {
         await runVaultSessionMutation(vaultSession, async () => {
           messengerController.addHistoryItem({
             id: createEntryId(),
             body: message,
             contactId: contactId || null,
-            sourceFilename: $("decrypt-file-meta").textContent?.split(" · ")[0] ?? "decoded.wav",
+            sourceFilename: file.name,
             recoveredAt: Date.now(),
             inboxItemId: null,
           });
@@ -559,7 +611,7 @@ async function decryptCurrent(): Promise<void> {
         });
         renderMessengerPanels(messengerUiDeps());
       } catch (persistError) {
-        setStatus(
+        if (!abort.signal.aborted) setStatus(
           "decrypt-status",
           `Message recovered, but history could not be saved: ${formatPersistenceFailure(persistError)}`,
           "error",
@@ -567,10 +619,10 @@ async function decryptCurrent(): Promise<void> {
         return;
       }
     }
-    setStatus("decrypt-status", "Message recovered.", "ok");
+    if (!abort.signal.aborted) setStatus("decrypt-status", "Message recovered.", "ok");
   } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      setStatus("decrypt-status", "Decryption cancelled.");
+    if (isCancelled(error)) {
+      if (file === decryptFile) setStatus("decrypt-status", "Decryption stopped. Press Decrypt to try again.");
       return;
     }
     if (error instanceof StegoError && error.code === "NO_PAYLOAD") {
@@ -722,7 +774,7 @@ function renderVaultList(): void {
     copy.className = "btn ghost";
     copy.type = "button";
     copy.textContent = "Copy";
-    copy.addEventListener("click", () => navigator.clipboard.writeText(entry.password));
+    copy.addEventListener("click", () => void copyText(entry.password, "vault-status"));
 
     const fillEncrypt = document.createElement("button");
     fillEncrypt.className = "btn ghost";
@@ -738,7 +790,7 @@ function renderVaultList(): void {
     fillDecrypt.type = "button";
     fillDecrypt.textContent = "Fill Decrypt";
     fillDecrypt.addEventListener("click", () => {
-      $<HTMLInputElement>("decrypt-password").value = entry.password;
+      fillDecryptPassword(entry.password);
       switchTab("decrypt");
     });
 
@@ -1030,9 +1082,13 @@ function togglePassword(inputId: string, buttonId: string): void {
   syncPasswordToggleButton(input, button);
 }
 
-async function copyText(text: string, statusId?: string): Promise<void> {
-  await navigator.clipboard.writeText(text);
-  if (statusId) setStatus(statusId, "Copied to the clipboard.", "ok");
+async function copyText(text: string, statusId: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus(statusId, "Copied to the clipboard.", "ok");
+  } catch {
+    setStatus(statusId, "Could not copy. Select the text and copy it yourself.", "error");
+  }
 }
 
 function bindUi(): void {
@@ -1062,8 +1118,10 @@ function bindUi(): void {
   });
 
   $("generate-demo").addEventListener("click", () => {
-    void loadEncryptAudio(synthesizeDemoTrack(), "Demo track");
-    setStatus("encrypt-status", "Demo track generated locally.", "ok");
+    const choice = chooseEncryptSong();
+    void loadEncryptAudio(synthesizeDemoTrack(), "Demo track", null).then(() => {
+      if (choice === encryptChoice) setStatus("encrypt-status", "Demo track generated locally.", "ok");
+    });
   });
   $("encrypt-message").addEventListener("input", updateCapacity);
   $("encrypt-save").addEventListener("click", () => {
@@ -1079,6 +1137,7 @@ function bindUi(): void {
   $("decrypt-run").addEventListener("click", () => {
     void decryptCurrent();
   });
+  $("decrypt-password").addEventListener("input", forgetRecoveredMessage);
   $("decrypt-password-form").addEventListener("submit", (event) => {
     event.preventDefault();
     void decryptCurrent();
@@ -1263,7 +1322,7 @@ function bindUi(): void {
       if (id === "encrypt-vault-fill") {
         $<HTMLInputElement>("encrypt-password").value = entry.password;
       } else {
-        $<HTMLInputElement>("decrypt-password").value = entry.password;
+        fillDecryptPassword(entry.password);
       }
     });
   }
@@ -1290,7 +1349,7 @@ function bindUi(): void {
   });
   $("generate-secret").addEventListener("click", generateCreatorSecret);
   $("copy-secret").addEventListener("click", () => {
-    if (generatedSecret) void copyText(generatedSecret);
+    if (generatedSecret) void copyText(generatedSecret, "creator-status");
   });
   $("use-on-encrypt").addEventListener("click", () => {
     if (!generatedSecret) generateCreatorSecret();

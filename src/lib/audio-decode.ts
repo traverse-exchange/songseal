@@ -1,3 +1,5 @@
+import { assertAudioFileSize } from "./audio-limits";
+import { assertSampleCountWithinLimits, StegoError } from "./stego";
 import {
   floatToInt16,
   isWavBuffer,
@@ -8,15 +10,17 @@ import {
 } from "./wav";
 
 export async function decodeAudioFile(file: File): Promise<PcmAudio> {
+  assertAudioFileSize(file.size);
   const buffer = await file.arrayBuffer();
   if (isWavBuffer(buffer)) {
     try {
-      return parseWav(buffer);
-    } catch {
+      return parseWav(buffer, assertSampleCountWithinLimits);
+    } catch (error) {
+      if (error instanceof StegoError) throw error;
       // Fall through to the Web Audio decoder for unusual WAV variants.
     }
   }
-  return decodeWithWebAudio(buffer);
+  return decodeWithWebAudio(file, buffer);
 }
 
 function assertEncodedWavBuffer(buffer: ArrayBuffer | Uint8Array): void {
@@ -32,19 +36,42 @@ function assertEncodedWavBuffer(buffer: ArrayBuffer | Uint8Array): void {
 /** Parse Songseal export bytes (16-bit WAV) without a File wrapper. */
 export function decodeEncodedWavBytes(buffer: Uint8Array): PcmAudio {
   assertEncodedWavBuffer(buffer);
-  return parseWav(buffer);
+  return parseWav(buffer, assertSampleCountWithinLimits);
 }
 
 export async function decodeEncodedWav(file: File): Promise<PcmAudio> {
+  assertAudioFileSize(file.size);
   const buffer = await file.arrayBuffer();
   assertEncodedWavBuffer(buffer);
-  return parseWav(buffer);
+  return parseWav(buffer, assertSampleCountWithinLimits);
 }
 
-async function decodeWithWebAudio(buffer: ArrayBuffer): Promise<PcmAudio> {
+/** Reads the length without decoding the song. NaN if the browser cannot tell. */
+async function readDuration(file: File): Promise<number> {
+  const url = URL.createObjectURL(file);
+  const player = document.createElement("audio");
+  try {
+    return await new Promise<number>((resolve) => {
+      player.preload = "metadata";
+      player.onloadedmetadata = () => resolve(player.duration);
+      player.onerror = () => resolve(NaN);
+      setTimeout(() => resolve(NaN), 5_000);
+      player.src = url;
+    });
+  } finally {
+    player.removeAttribute("src");
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function decodeWithWebAudio(file: File, buffer: ArrayBuffer): Promise<PcmAudio> {
   const context = new AudioContext();
   try {
-    const decoded = await context.decodeAudioData(buffer.slice(0));
+    // A small compressed file can hold hours of audio, and decoding sets aside memory for all of it.
+    const duration = await readDuration(file);
+    if (Number.isFinite(duration)) assertSampleCountWithinLimits(Math.floor(duration * context.sampleRate));
+    const decoded = await context.decodeAudioData(buffer);
+    assertSampleCountWithinLimits(decoded.length * decoded.numberOfChannels);
     const channels = decoded.numberOfChannels;
     const frameCount = decoded.length;
     const samples = new Int16Array(frameCount * channels);
@@ -65,7 +92,8 @@ async function decodeWithWebAudio(buffer: ArrayBuffer): Promise<PcmAudio> {
       channels,
       samples,
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof StegoError) throw error;
     throw new Error("Could not decode this audio file. Try WAV, MP3, FLAC, OGG, or M4A.");
   } finally {
     await context.close();

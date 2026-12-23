@@ -1,3 +1,4 @@
+import { isCancelled } from "./worker-client";
 import { MessengerController } from "./messenger/controller";
 import { cloneMessengerState } from "./messenger/memory";
 import { persistMessengerChange } from "./messenger-ui-persist";
@@ -25,6 +26,7 @@ export type MessengerUiDeps = {
   vaultSessionGeneration: () => number;
   assertVaultSessionActive: (capturedGeneration: number) => void;
   beginInboxDecrypt: () => AbortSignal;
+  cancelInboxDecrypt: () => void;
 };
 
 const $ = <T extends HTMLElement>(id: string): T | null =>
@@ -191,11 +193,8 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
         openBtn.textContent = "Decrypt message";
         openBtn.addEventListener("click", () => {
           const pass = $<HTMLInputElement>("inbox-decrypt-password");
-          const result = $("inbox-decrypt-result");
-          const body = $("inbox-decrypt-message");
+          forgetInboxMessage(deps);
           if (pass) pass.value = "";
-          if (body) body.textContent = "";
-          result?.classList.add("hidden");
           const activeId = $<HTMLInputElement>("inbox-active-item-id");
           if (activeId) activeId.value = item.id;
           if (item.contactId) {
@@ -447,7 +446,16 @@ export function clearMessengerUiOnLock(): void {
   if (activeId) activeId.value = "";
 }
 
+/** The message shown belongs to one song and one password, so it goes when either changes. */
+function forgetInboxMessage(deps: MessengerUiDeps): void {
+  deps.cancelInboxDecrypt();
+  const body = $("inbox-decrypt-message");
+  if (body) body.textContent = "";
+  $("inbox-decrypt-result")?.classList.add("hidden");
+}
+
 export function bindMessengerUi(deps: MessengerUiDeps): void {
+  $("inbox-decrypt-password")?.addEventListener("input", () => forgetInboxMessage(deps));
   $("contact-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!deps.isVaultUnlocked()) {
@@ -587,10 +595,12 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
         });
         if (!outcome.saved) return;
       } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") {
+        if (isCancelled(error)) {
           $("inbox-decrypt-message") && ($("inbox-decrypt-message")!.textContent = "");
           $("inbox-decrypt-result")?.classList.add("hidden");
-          deps.setStatus("inbox-status", "Vault locked before decrypt finished.");
+          if (vaultSession !== currentVaultLockGeneration()) {
+            deps.setStatus("inbox-status", "Vault locked before decrypt finished.");
+          }
           return;
         }
         deps.setStatus(
