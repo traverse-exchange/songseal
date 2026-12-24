@@ -1,0 +1,25 @@
+name: Try the evidence record
+on:
+  push:
+    branches: [claude/project-thread-sdanq4]
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.21.0"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/s" && cp scripts/release-evidence.mjs scripts/check-budgets.mjs "$RUNNER_TEMP/s/"
+          git checkout -q 4db0792ce6035d86ecf37397ffcac8adab756272
+          node "$RUNNER_TEMP/s/release-evidence.mjs" 4db0792ce6035d86ecf37397ffcac8adab756272 none "$RUNNER_TEMP/out"
