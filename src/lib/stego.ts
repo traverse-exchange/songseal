@@ -19,11 +19,10 @@ import { IndexBitmap } from "./index-bitmap";
 import {
   domainSeed,
   forEachScatterIndexKeystream,
+  forEachScatterIndexV2,
   pseudoRandomPadDrbg,
-  selectUniqueIndices,
   selectUniqueIndicesKeystream,
   selectUniqueIndicesSync,
-  selectUniqueIndicesV1,
 } from "./prng";
 
 /** Legacy format v1 magic — absent from v2 payloads. */
@@ -165,42 +164,34 @@ function extractBits(samples: Int16Array, positions: Uint32Array): Uint8Array {
   return bits;
 }
 
-async function embedScatterPayload(
+/** Both of these go through the samples one at a time, because a list of them for a full song takes hundreds of megabytes. */
+function embedScatterPayload(
   samples: Int16Array,
-  bitCount: number,
   payloadSeed: Uint8Array,
-  saltSlots: Uint32Array,
+  taken: Uint32Array,
   payload: Uint8Array,
-): Promise<void> {
+  forEachIndex = forEachScatterIndexKeystream,
+): void {
   const reserved = new IndexBitmap(samples.length);
-  reserved.markAll(saltSlots);
-  let bitPos = 0;
-  await forEachScatterIndexKeystream(samples.length, bitCount, payloadSeed, reserved, (index) => {
-    const byteIndex = bitPos >> 3;
-    const bitInByte = 7 - (bitPos & 7);
-    const bit = (payload[byteIndex]! >> bitInByte) & 1;
+  reserved.markAll(taken);
+  forEachIndex(samples.length, payload.length * 8, payloadSeed, reserved, (index, position) => {
+    const bit = (payload[position >>> 3]! >> (7 - (position & 7))) & 1;
     samples[index] = writeLsb(samples[index]!, bit);
-    bitPos += 1;
   });
 }
 
-async function extractScatterPayload(
+function extractScatterPayload(
   samples: Int16Array,
-  bitCount: number,
   payloadSeed: Uint8Array,
-  saltSlots: Uint32Array,
-  payloadByteLength: number,
-): Promise<Uint8Array> {
-  const payload = new Uint8Array(payloadByteLength);
+  taken: Uint32Array,
+  byteLength: number,
+  forEachIndex = forEachScatterIndexKeystream,
+): Uint8Array {
+  const payload = new Uint8Array(byteLength);
   const reserved = new IndexBitmap(samples.length);
-  reserved.markAll(saltSlots);
-  let bitPos = 0;
-  await forEachScatterIndexKeystream(samples.length, bitCount, payloadSeed, reserved, (index) => {
-    const bit = readLsb(samples[index]!);
-    const byteIndex = bitPos >> 3;
-    const bitInByte = 7 - (bitPos & 7);
-    payload[byteIndex] = (payload[byteIndex]! & ~(1 << bitInByte)) | (bit << bitInByte);
-    bitPos += 1;
+  reserved.markAll(taken);
+  forEachIndex(samples.length, byteLength * 8, payloadSeed, reserved, (index, position) => {
+    payload[position >>> 3]! |= readLsb(samples[index]!) << (7 - (position & 7));
   });
   return payload;
 }
@@ -217,7 +208,7 @@ export async function saltPositionsV2(sampleCount: number): Promise<Uint32Array>
     throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
   const seed = await domainSeed("songseal.salt.v2", sampleCountSeed(sampleCount));
-  return selectUniqueIndices(sampleCount, SALT_BITS, seed);
+  return selectUniqueIndicesSync(sampleCount, SALT_BITS, seed);
 }
 
 export async function saltPositionsV3(sampleCount: number): Promise<Uint32Array> {
@@ -244,22 +235,7 @@ async function headerPositionsV1(sampleCount: number): Promise<Uint32Array> {
     throw new StegoError("CAPACITY", "This song is too short to hold a hidden message.");
   }
   const seed = await domainSeed("songseal.header.v1");
-  return selectUniqueIndicesV1(sampleCount, HEADER_BITS, seed);
-}
-
-async function payloadPositionsV1(
-  sampleCount: number,
-  ciphertextLength: number,
-  stegoKey: Uint8Array,
-  reserved: Uint32Array,
-): Promise<Uint32Array> {
-  const seed = await domainSeed("songseal.payload.v1", stegoKey);
-  return selectUniqueIndicesV1(
-    sampleCount,
-    ciphertextLength * 8,
-    seed,
-    new Set(reserved),
-  );
+  return selectUniqueIndicesKeystream(sampleCount, HEADER_BITS, seed);
 }
 
 export function maxPayloadBytesV2(sampleCount: number): number {
@@ -420,13 +396,7 @@ async function embedMessageV2(
   wipe(salt);
 
   const payloadSeed = await domainSeed("songseal.payload.v2", stegoKey);
-  const payloadSlots = selectUniqueIndicesSync(
-    output.length,
-    maxPayload * 8,
-    payloadSeed,
-    new Set(saltSlots),
-  );
-  embedBits(output, payloadSlots, bytesToBits(payload));
+  embedScatterPayload(output, payloadSeed, saltSlots, payload, forEachScatterIndexV2);
   wipe(payload);
   wipe(stegoKey);
 
@@ -452,10 +422,7 @@ async function extractMessageV2(
   const payloadSeed = await domainSeed("songseal.payload.v2", stegoKey);
   wipe(stegoKey);
 
-  const prefixBits = V2_WIRE_PREFIX_BYTES * 8;
-  const excluded = new Set(saltSlots);
-  const prefixSlots = selectUniqueIndicesSync(samples.length, prefixBits, payloadSeed, excluded);
-  const prefix = bitsToBytes(extractBits(samples, prefixSlots));
+  const prefix = extractScatterPayload(samples, payloadSeed, saltSlots, V2_WIRE_PREFIX_BYTES, forEachScatterIndexV2);
   const bodyLength = new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength).getUint32(0, true);
   const minBody = IV_BYTES + V2_INNER_META_BYTES + GCM_TAG_BYTES;
   const wireLength = V2_WIRE_PREFIX_BYTES + bodyLength;
@@ -467,13 +434,7 @@ async function extractMessageV2(
     );
   }
 
-  const payloadSlots = selectUniqueIndicesSync(
-    samples.length,
-    wireLength * 8,
-    payloadSeed,
-    excluded,
-  );
-  const payload = bitsToBytes(extractBits(samples, payloadSlots));
+  const payload = extractScatterPayload(samples, payloadSeed, saltSlots, wireLength, forEachScatterIndexV2);
 
   const iv = payload.slice(V2_WIRE_PREFIX_BYTES, V2_WIRE_PREFIX_BYTES + IV_BYTES);
   const ciphertext = payload.slice(
@@ -557,7 +518,7 @@ async function embedMessageV3(
   wipe(body);
 
   const padSeed = await domainSeed("songseal.pad.v3", stegoKey);
-  const pad = await pseudoRandomPadDrbg(maxPayload - wireLength, padSeed);
+  const pad = pseudoRandomPadDrbg(maxPayload - wireLength, padSeed);
   payload.set(pad, wireLength);
   wipe(pad);
 
@@ -567,7 +528,7 @@ async function embedMessageV3(
   wipe(salt);
 
   const payloadSeed = await domainSeed("songseal.payload.v3", stegoKey);
-  await embedScatterPayload(output, maxPayload * 8, payloadSeed, saltSlots, payload);
+  embedScatterPayload(output, payloadSeed, saltSlots, payload);
   wipe(payload);
   wipe(stegoKey);
 
@@ -634,7 +595,7 @@ async function embedMessageV4(
   wipe(salt);
 
   const payloadSeed = await domainSeed("songseal.payload.v4", stegoKey);
-  await embedScatterPayload(output, wireLength * 8, payloadSeed, saltSlots, payload);
+  embedScatterPayload(output, payloadSeed, saltSlots, payload);
   wipe(payload);
   wipe(stegoKey);
 
@@ -660,7 +621,7 @@ async function extractMessageV4(
   const payloadSeed = await domainSeed("songseal.payload.v4", stegoKey);
   wipe(stegoKey);
 
-  const prefix = await extractScatterPayload(samples, 32, payloadSeed, saltSlots, V2_WIRE_PREFIX_BYTES);
+  const prefix = extractScatterPayload(samples, payloadSeed, saltSlots, V2_WIRE_PREFIX_BYTES);
   const bodyLength = new DataView(prefix.buffer, prefix.byteOffset, prefix.byteLength).getUint32(0, true);
   const minBody = IV_BYTES + V2_INNER_META_BYTES + GCM_TAG_BYTES;
   const wireLength = V2_WIRE_PREFIX_BYTES + bodyLength;
@@ -672,13 +633,7 @@ async function extractMessageV4(
     );
   }
 
-  const payload = await extractScatterPayload(
-    samples,
-    wireLength * 8,
-    payloadSeed,
-    saltSlots,
-    wireLength,
-  );
+  const payload = extractScatterPayload(samples, payloadSeed, saltSlots, wireLength);
   wipe(prefix);
 
   const iv = payload.slice(V2_WIRE_PREFIX_BYTES, V2_WIRE_PREFIX_BYTES + IV_BYTES);
@@ -730,13 +685,7 @@ async function extractMessageV3(
   const payloadSeed = await domainSeed("songseal.payload.v3", stegoKey);
   wipe(stegoKey);
 
-  const headerPrefix = await extractScatterPayload(
-    samples,
-    V2_WIRE_PREFIX_BYTES * 8,
-    payloadSeed,
-    saltSlots,
-    V2_WIRE_PREFIX_BYTES,
-  );
+  const headerPrefix = extractScatterPayload(samples, payloadSeed, saltSlots, V2_WIRE_PREFIX_BYTES);
   const bodyLength = new DataView(
     headerPrefix.buffer,
     headerPrefix.byteOffset,
@@ -752,13 +701,7 @@ async function extractMessageV3(
     );
   }
 
-  const payload = await extractScatterPayload(
-    samples,
-    wireLength * 8,
-    payloadSeed,
-    saltSlots,
-    wireLength,
-  );
+  const payload = extractScatterPayload(samples, payloadSeed, saltSlots, wireLength);
 
   const iv = payload.slice(V2_WIRE_PREFIX_BYTES, V2_WIRE_PREFIX_BYTES + IV_BYTES);
   const ciphertext = payload.slice(
@@ -823,13 +766,8 @@ async function embedMessageV1(
   const headerSlots = await headerPositionsV1(output.length);
   embedBits(output, headerSlots, bytesToBits(header));
 
-  const payloadSlots = await payloadPositionsV1(
-    output.length,
-    payload.ciphertext.length,
-    payload.stegoKey,
-    headerSlots,
-  );
-  embedBits(output, payloadSlots, bytesToBits(payload.ciphertext));
+  const payloadSeed = await domainSeed("songseal.payload.v1", payload.stegoKey);
+  embedScatterPayload(output, payloadSeed, headerSlots, payload.ciphertext);
   wipe(payload.stegoKey);
   return output;
 }
@@ -873,15 +811,10 @@ async function extractMessageV1(
   );
 
   const headerSlots = await headerPositionsV1(samples.length);
-  const payloadSlots = await payloadPositionsV1(
-    samples.length,
-    header.ciphertextLength,
-    stegoKey,
-    headerSlots,
-  );
+  const payloadSeed = await domainSeed("songseal.payload.v1", stegoKey);
   wipe(stegoKey);
 
-  const ciphertext = bitsToBytes(extractBits(samples, payloadSlots));
+  const ciphertext = extractScatterPayload(samples, payloadSeed, headerSlots, header.ciphertextLength);
 
   try {
     const plain = await crypto.subtle.decrypt(
@@ -1020,7 +953,7 @@ export async function buildV3WirePayload(
   payload.set(body, V2_WIRE_PREFIX_BYTES);
 
   const padSeed = await domainSeed("songseal.pad.v3", stegoKey);
-  const pad = await pseudoRandomPadDrbg(maxPayload - wireLength, padSeed);
+  const pad = pseudoRandomPadDrbg(maxPayload - wireLength, padSeed);
   payload.set(pad, wireLength);
   wipe(stegoKey);
   wipe(pad);
@@ -1093,7 +1026,7 @@ export async function payloadPositionsV3(
   const { stegoKey } = await deriveMessageKeys(password, salt, iterations);
   const saltSlots = await saltPositionsV3(sampleCount);
   const payloadSeed = await domainSeed("songseal.payload.v3", stegoKey);
-  const positions = await selectUniqueIndicesKeystream(
+  const positions = selectUniqueIndicesKeystream(
     sampleCount,
     maxPayload * 8,
     payloadSeed,

@@ -19,7 +19,7 @@ import {
   MAX_MESSENGER_ITEMS_PER_MAILBOX,
   MAX_VAULT_BACKUP_IMPORT_BYTES,
 } from "../src/lib/messenger/limits";
-import { domainSeed, forEachScatterIndexKeystream, selectUniqueIndicesV1 } from "../src/lib/prng";
+import { domainSeed, forEachScatterIndexKeystream, forEachScatterIndexV2, selectUniqueIndicesKeystream } from "../src/lib/prng";
 import { EncryptVerificationError, runDecryptPipeline, runEncryptPipeline } from "../src/lib/songseal-pipeline";
 import * as stego from "../src/lib/stego";
 import { MAX_VAULT_PBKDF2_ITERATIONS, MIN_VAULT_CIPHERTEXT_BYTES, MIN_VAULT_PBKDF2_ITERATIONS } from "../src/lib/vault-kdf";
@@ -119,7 +119,7 @@ describe("the v1 header, which anyone can write without a password", () => {
     change(header);
     view.setUint32(38, crc32(header.subarray(0, 38)) ^ (goodSum ? 0 : 1), true);
     const { samples } = pcm(1000);
-    const slots = await selectUniqueIndicesV1(samples.length, stego.HEADER_BITS, await domainSeed("songseal.header.v1"));
+    const slots = selectUniqueIndicesKeystream(samples.length, stego.HEADER_BITS, await domainSeed("songseal.header.v1"));
     bytesToBits(header).forEach((bit, i) => (samples[slots[i]!] = (samples[slots[i]!]! & ~1) | bit));
     return samples;
   }
@@ -323,15 +323,16 @@ describe("sealing and opening", () => {
   });
 
   // A wrong password reads a random length of up to 4 GB, so this happens on almost every wrong password.
-  it.each([3, 4] as const)("never sets memory aside for a v%i length the song cannot hold", async (version) => {
+  it.each([2, 3, 4] as const)("never sets memory aside for a v%i length the song cannot hold", async (version) => {
     const { samples } = pcm(1000);
     const most = (1000 - 128) / 8 - 4;
     for (const claimed of [most + 1, 1000, 0xffffffff]) {
       const forged = await forge(version, samples, "pw", new Uint8Array(6), claimed);
-      vi.mocked(forEachScatterIndexKeystream).mockClear();
+      const readers = [forEachScatterIndexKeystream, forEachScatterIndexV2].map((reader) => vi.mocked(reader).mockClear());
       await expect(stego.extractMessage(forged, "pw")).rejects.toMatchObject({ code: "AUTH_FAILED" });
-      const bits = vi.mocked(forEachScatterIndexKeystream).mock.calls.map(([, count]) => count);
-      expect(bits.length).toBeGreaterThan(0);
+      const bits = readers.flatMap((reader) => reader.mock.calls.map(([, count]) => count));
+      // One look at the length for each of v4, v3 and v2, and at the start of the song for v1.
+      expect(bits.length).toBeGreaterThanOrEqual(3);
       expect(Math.max(...bits), `${claimed} bytes claimed`).toBeLessThanOrEqual((most + 4) * 8);
     }
   });

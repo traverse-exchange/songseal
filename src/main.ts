@@ -127,6 +127,8 @@ let decryptFile: File | null = null;
 let vaultEntries: VaultEntry[] = [];
 const messengerController = new MessengerController();
 let vaultUnlocked = false;
+/** The passphrase that opened the vault. Never read again from its box, which can change meanwhile. */
+let vaultMaster = "";
 let vaultExists = false;
 let lockCountdownTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -483,7 +485,7 @@ async function encryptAndSave(): Promise<void> {
     throwIfStopped(abort.signal);
     // The verified bytes themselves are saved, played and kept in the Outbox, never a rebuilt copy.
     const sealedWav = new Blob([result.encodedWav], { type: "audio/wav" });
-    encodedAudio = clonePcm(result.encoded);
+    encodedAudio = result.encoded;
     encodedBlob = sealedWav;
     setStatus("encrypt-status", "Writing the encoded WAV…");
     await refreshPlayers("encoded");
@@ -842,7 +844,7 @@ function renderVaultList(): void {
 
 function vaultCommitPayload() {
   return {
-    masterPassphrase: $<HTMLInputElement>("vault-master").value,
+    masterPassphrase: vaultMaster,
     entries: vaultEntries,
     messenger: messengerController.state,
   };
@@ -897,6 +899,8 @@ async function unlockOrCreate(create: boolean): Promise<void> {
     }
     assertVaultLifecycleUiTransition(lifecycle);
     vaultUnlocked = true;
+    vaultMaster = master;
+    $<HTMLInputElement>("vault-master").value = "";
     $("vault-locked").classList.add("hidden");
     $("vault-unlocked").classList.remove("hidden");
     fillVaultSelects();
@@ -956,6 +960,7 @@ function lockVault(fromAutoLock = false): void {
   cancelAllCryptoWork();
   stopVaultLockWatch();
   vaultUnlocked = false;
+  vaultMaster = "";
   void releaseVaultClaim();
   clearVaultEntries(vaultEntries);
   clearMessengerMemory(messengerController.state);
@@ -1057,7 +1062,7 @@ function confirmVaultReplace(loss: VaultRestoreLoss): boolean {
 async function importVault(file: File): Promise<void> {
   const lifecycle = beginVaultLifecycle();
   try {
-    const master = $<HTMLInputElement>("vault-master").value;
+    const master = vaultMaster;
     const result = await runVaultOperationExclusive(async () => {
       assertVaultBackupImportSize(file.size);
       const parsed = JSON.parse(await file.text()) as VaultBlob;

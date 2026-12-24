@@ -1,7 +1,7 @@
 import { decodeAudioFile, decodeEncodedWav, decodeEncodedWavBytes } from "./audio-decode";
 import { buildAudioIntegrityReport, type AudioIntegrityReport } from "./audio-integrity";
 import { embedMessage, extractMessage } from "./stego";
-import { clonePcm, encodeWav, type PcmAudio } from "./wav";
+import { clonePcm, encodeWav, wavByteLength, type PcmAudio } from "./wav";
 
 export type PipelineStage =
   | "idle"
@@ -78,14 +78,11 @@ export async function runEncryptPipeline(
   throwIfAborted(signal);
 
   let original: PcmAudio;
-  let originalWav: Uint8Array;
   if (input.pcm) {
     original = clonePcm(input.pcm);
-    originalWav = encodeWav(original);
   } else if (input.file) {
     original = await decodeAudioFile(input.file);
     throwIfAborted(signal);
-    originalWav = encodeWav(original);
   } else {
     throw new Error("A song file or PCM buffer is required.");
   }
@@ -130,7 +127,7 @@ export async function runEncryptPipeline(
   }
 
   const integrity = buildAudioIntegrityReport(original, encoded, {
-    originalBytes: originalWav.byteLength,
+    originalBytes: wavByteLength(original),
     encodedBytes: encodedWav.byteLength,
     payloadAuthenticated: true,
   });

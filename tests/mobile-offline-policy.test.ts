@@ -48,6 +48,13 @@ describe("mobile offline network lock-down", () => {
     expect(page).toContain("frame-src 'none'");
   });
 
+  it("sends the page policy with every file of the iPhone app, so that worker scripts have it too", () => {
+    const swift = readFileSync(join(repoRoot, "ios/App/App/OfflineIsolation.swift"), "utf8");
+    expect(/enum OfflineResponsePolicy \{\s+static let value = "([^"]+)"/.exec(swift)?.[1]).toBe(mobileContentSecurityPolicy());
+    expect(readFileSync(join(repoRoot, "ios/App/App/SceneDelegate.swift"), "utf8"))
+      .toContain("OfflineWebViewConfiguration(like: super.webViewConfiguration(for: instanceConfiguration))");
+  });
+
   it("removes WebRTC before any other page code runs", () => {
     const html = readFileSync(join(repoRoot, "index.html"), "utf8");
     expect(/<script[^>]*>/.exec(html)?.[0]).toBe('<script src="./offline-guard.js">');

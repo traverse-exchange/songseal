@@ -36,7 +36,7 @@ export async function forge(
   const reserved = new IndexBitmap(out.length);
   reserved.markAll(saltSlots);
   const slots: number[] = [];
-  await forEachScatterIndexKeystream(out.length, wire.length * 8, seed, reserved, (index) => void slots.push(index));
+  forEachScatterIndexKeystream(out.length, wire.length * 8, seed, reserved, (index) => void slots.push(index));
   setBits(out, slots, wire);
   return out;
 }
