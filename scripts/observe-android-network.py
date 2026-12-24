@@ -28,6 +28,18 @@ def adb(*arguments, check=True):
     return subprocess.run(["adb", *arguments], check=check, capture_output=True, text=True, errors="replace", timeout=90).stdout
 
 
+def become_root():
+    for attempt in range(10):
+        if attempt:
+            time.sleep(2)
+        adb("wait-for-device")  # A new emulator can drop out for a moment, and the commands below then fail.
+        adb("root", check=False)
+        adb("wait-for-device")
+        if adb("shell", "id", "-u", check=False).strip() == "0":
+            return
+    raise SystemExit("The device does not allow root")
+
+
 def parse_counters(listing, count=3):
     """Packet totals of the first rules in an `iptables -nvxL` listing: shell, app, isolated IDs."""
     rows = [line.split() for line in listing.splitlines()[2:2 + count]]
@@ -44,11 +56,7 @@ def groups(status):
 class Observer:
     def __init__(self, package, evidence):
         self.evidence = evidence
-        adb("wait-for-device")  # A new emulator can drop out for a moment.
-        adb("root")
-        adb("wait-for-device")
-        if adb("shell", "id", "-u").strip() != "0":
-            raise SystemExit("The device does not allow root")
+        become_root()
         found = re.search(rf"^package:{re.escape(package)} uid:(\d+)", adb("shell", "pm", "list", "packages", "-U", package), re.M)
         if not found:
             raise SystemExit(package + " is not installed")
