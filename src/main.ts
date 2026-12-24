@@ -623,16 +623,25 @@ async function decryptCurrent(): Promise<void> {
     $("decrypt-result").classList.remove("hidden");
     if (vaultUnlocked && messengerController.state.settings.saveMessageHistory) {
       try {
+        const historyId = createEntryId();
         await runVaultSessionMutation(vaultSession, async () => {
           messengerController.addHistoryItem({
-            id: createEntryId(),
+            id: historyId,
             body: message,
             contactId: contactId || null,
             sourceFilename: file.name,
             recoveredAt: Date.now(),
             inboxItemId: null,
           });
-          await commitUnlockedVaultToDisk();
+          try {
+            await commitUnlockedVaultToDisk();
+          } catch (error) {
+            // Otherwise the next save would store a message the user was told is not saved.
+            if (shouldRevertMemoryAfterMutationFailure(error)) {
+              runRollbackIfVaultSessionMatches(vaultSession, () => messengerController.deleteHistoryItem(historyId));
+            }
+            throw error;
+          }
         });
         renderMessengerPanels(messengerUiDeps());
       } catch (persistError) {
@@ -1060,10 +1069,12 @@ function confirmVaultReplace(loss: VaultRestoreLoss): boolean {
 }
 
 async function importVault(file: File): Promise<void> {
-  const lifecycle = beginVaultLifecycle();
   try {
-    const master = vaultMaster;
     const result = await runVaultOperationExclusive(async () => {
+      // Begun only when its turn comes: it must not stop an earlier import that is already saved.
+      if (!vaultUnlocked) throw new Error("The vault was locked before the backup was imported. Your vault is unchanged.");
+      const lifecycle = beginVaultLifecycle();
+      const master = vaultMaster;
       assertVaultBackupImportSize(file.size);
       const parsed = JSON.parse(await file.text()) as VaultBlob;
       const outcome = await restoreVaultBackupFromFileCore({

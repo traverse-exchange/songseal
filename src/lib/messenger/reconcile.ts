@@ -50,32 +50,33 @@ export async function reconcileMessengerAttachments(
       outbox: new Set(await listMessengerBlobIds("outbox")),
     };
   } catch {
+    mayApply();
     return { checked: false, missingAudio: 0, newlySetAside: 0 };
   }
   mayApply();
 
   const setAside = state.setAside ?? [];
-  const gone: SetAsideSong[] = [];
-  for (const song of setAside) {
-    const { kind, item } = song;
-    if (isListed(state, kind, item.id) || !stored[kind].has(item.id)) {
-      gone.push(song);
-    } else if (song.reason === "deleted") {
-      const removed = await deleteMessengerBlob(kind, item.id).then(() => true, () => false);
-      if (removed) gone.push(song);
-    }
+  const settled = ({ kind, item }: SetAsideSong) => isListed(state, kind, item.id) || !stored[kind].has(item.id);
+  const gone = setAside.filter(settled);
+  // Chosen before anything is deleted: locking empties `state`, and then no song looks listed.
+  const toDelete = setAside.filter((song) => song.reason === "deleted" && !settled(song));
+  for (const song of toDelete) {
+    const removed = await deleteMessengerBlob(song.kind, song.item.id).then(() => true, () => false);
+    mayApply();
+    if (removed) gone.push(song);
   }
 
   const known = new Set(setAside.map((song) => `${song.kind}/${song.item.id}`));
   const found: SetAsideSong[] = [];
-  const sizes = new Map<string, number>();
+  // By mailbox and id: ids are only unique within one mailbox.
+  const sizes = { inbox: new Map<string, number>(), outbox: new Map<string, number>() };
   for (const kind of KINDS) {
     for (const id of stored[kind]) {
       if (isListed(state, kind, id) || known.has(`${kind}/${id}`)) continue;
       found.push(unlistedSong(kind, id, await storedSize(kind, id), found.length + 1));
     }
     for (const row of [...state[kind]]) {
-      if (row.sizeBytes === 0 && stored[kind].has(row.id)) sizes.set(row.id, await storedSize(kind, row.id));
+      if (row.sizeBytes === 0 && stored[kind].has(row.id)) sizes[kind].set(row.id, await storedSize(kind, row.id));
     }
   }
 
@@ -86,7 +87,7 @@ export async function reconcileMessengerAttachments(
   let missingAudio = 0;
   for (const kind of KINDS) {
     for (const row of state[kind]) {
-      row.sizeBytes = sizes.get(row.id) ?? row.sizeBytes;
+      row.sizeBytes = sizes[kind].get(row.id) ?? row.sizeBytes;
       if (stored[kind].has(row.id)) {
         delete row.audioMissing;
       } else {
