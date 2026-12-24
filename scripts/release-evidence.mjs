@@ -47,9 +47,10 @@ export const LEFT_OUT = {
   "Signed Apple builds": "makes different files, only when the owner starts it",
   "Research interoperability": "tries other audio tools, for research",
 };
+const BUDGETS = fs.readFileSync(new URL("check-budgets.mjs", import.meta.url), "utf8").match(/\{ mb: [\d.]+, seconds: [\d.]+ \}/g).length;
 /** What a job's log has to say, and how often. A job that passed without saying it did not do its work. */
 const requiredOf = (workflow, job) => ({
-  CI: { test: { tests: 1, budgets: 9 } },
+  CI: { test: { tests: 1, budgets: BUDGETS } },
   "Release qualification": {
     "dependency-audit": { audit: 2 },
     "offline-linux": { network: 3 },
