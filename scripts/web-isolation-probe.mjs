@@ -16,6 +16,8 @@ import { hostileApp, nameServer, ROUTES } from "./web-isolation-routes.mjs";
 
 // A page served without the headers is open in every browser. It shows why every response needs them.
 const BARE = "WebRTC from a page without headers";
+// Firefox and Safari do not know Connection-Allowlist. The policy header closes the worker route and nothing else.
+const WITHOUT_ALLOWLIST = ["preconnect link", "dns-prefetch link", "WebRTC from an empty frame", "WebRTC from an error page", BARE, "new window", "leaving the page"];
 // What each browser is known to let out. Anything else is a failure.
 const KNOWN = {
   chromium: {
@@ -24,13 +26,9 @@ const KNOWN = {
     page: ["form", "preconnect link", "dns-prefetch link", "fetch from a worker script", "WebRTC from an empty frame", "WebRTC from an error page", BARE, "new window", "leaving the page"],
     headers: [BARE],
   },
-  firefox: {
-    noControl: [],
-    page: ["preconnect link", "dns-prefetch link", "fetch from a worker script", "WebRTC from an empty frame", "WebRTC from an error page", BARE, "new window", "leaving the page"],
-    // Firefox does not know Connection-Allowlist. The policy header covers the worker and nothing else here.
-    headers: ["preconnect link", "dns-prefetch link", "WebRTC from an empty frame", "WebRTC from an error page", BARE, "new window", "leaving the page"],
-  },
-  safari: { noControl: [], page: [], headers: [] },
+  firefox: { noControl: [], page: [...WITHOUT_ALLOWLIST, "fetch from a worker script"], headers: WITHOUT_ALLOWLIST },
+  // Safari does not support prefetch links.
+  safari: { noControl: ["prefetch link"], page: [...WITHOUT_ALLOWLIST, "fetch from a worker script"], headers: WITHOUT_ALLOWLIST },
 };
 const browser = process.argv[2] ?? "chromium";
 const known = KNOWN[browser];

@@ -334,6 +334,8 @@ def main():
         "marker": options.marker,
         "marked_activity_in_any_process": marked[:50],
         "problems": problems[:50],
+        # Nothing says who sent these, so they limit what a pass means.
+        "unattributed_outside_addresses": dict(Counter(e["remote"] for e in events if e["process"] == NO_PROCESS and not is_local(e["remote"])).most_common(20)),
         # Other programs on the machine, for context. They are not judged.
         "other_outside_activity": dict(Counter(e["process"] for e in events if not matches(e["process"]) and not is_local(e["remote"])).most_common(20)),
     }

@@ -56,10 +56,15 @@ final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
     init(original: WKURLSchemeHandler) { self.original = original }
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        // Capacitor's addresses for stored files and its web proxy. The rules above block them first.
+        if task.request.url?.path.contains("/_capacitor_") != false {
+            return task.didFailWithError(URLError(.unsupportedURL))
+        }
         original.webView(webView, start: PolicyTask(original: task))
     }
 
     /// Capacitor answers a file request before it returns, so there is nothing left to stop.
+    /// Only its proxy answers later, and that is refused above.
     func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
@@ -75,8 +80,8 @@ private final class PolicyTask: NSObject, WKURLSchemeTask {
         let http = response as? HTTPURLResponse
         var headers = http?.allHeaderFields as? [String: String] ?? [:]
         if headers["Content-Type"] == nil { headers["Content-Type"] = response.mimeType }
-        // Capacitor sets a stricter one for stored files.
-        if headers["Content-Security-Policy"] == nil { headers["Content-Security-Policy"] = OfflineResponsePolicy.value }
+        // Two policies joined by a comma both apply.
+        headers["Content-Security-Policy"] = [headers["Content-Security-Policy"], OfflineResponsePolicy.value].compactMap { $0 }.joined(separator: ", ")
         guard let answer = HTTPURLResponse(url: url, statusCode: http?.statusCode ?? 200, httpVersion: nil, headerFields: headers) else {
             return original.didFailWithError(URLError(.badServerResponse))
         }
