@@ -115,6 +115,21 @@ describe("locking while the songs are being checked", () => {
     expect(state).toEqual(defaultMessengerState());
   });
 
+  it("writes nothing to the emptied state when the lock comes while audio is being measured", async () => {
+    await putMessengerBlob("inbox", "listed", audio(10));
+    await putMessengerBlob("inbox", "unlisted", audio(20));
+    const state = { ...defaultMessengerState(), inbox: [received("listed", 0)] };
+    const session = currentVaultLockGeneration();
+    const get = IDBObjectStore.prototype.get;
+    vi.spyOn(IDBObjectStore.prototype, "get").mockImplementation(function (this: IDBObjectStore, key) {
+      bumpVaultLockGeneration();
+      clearMessengerMemory(state);
+      return get.call(this, key);
+    });
+    await expect(reconcileMessengerAttachments(state, () => assertVaultSessionActive(session))).rejects.toThrow("session ended");
+    expect(state).toStrictEqual(defaultMessengerState());
+  });
+
   it("never deletes a listed song, even if it also has an old deletion note", async () => {
     for (const id of ["gone", "listed"]) await putMessengerBlob("inbox", id, audio(4));
     const state: MessengerState = {
@@ -176,6 +191,48 @@ describe("older and lost vaults", () => {
     await createNewVaultOnDevice(MASTER, defaultMessengerState());
     expect((await unlock()).messenger.setAside).toMatchObject([{ kind: "outbox", item: { id: "song" } }]);
     expect(await listMessengerBlobIds("outbox")).toEqual(["song"]);
+  });
+});
+
+describe("stored audio", () => {
+  it("stays where every version of the app looks for it", async () => {
+    await putMessengerBlob("inbox", "in", audio(1));
+    await putMessengerBlob("outbox", "out", audio(2));
+    const opening = indexedDB.open("songseal-messenger-blobs");
+    await new Promise((resolve) => (opening.onsuccess = resolve));
+    const db = opening.result;
+    const keys = (store: string) =>
+      new Promise((resolve) => {
+        const request = db.transaction(store).objectStore(store).getAllKeys();
+        request.onsuccess = () => resolve(request.result);
+      });
+    // An older app cannot open a database with a higher version.
+    expect(db.version).toBe(1);
+    expect(await keys("inbox")).toEqual(["in"]);
+    expect(await keys("outbox")).toEqual(["out"]);
+    db.close();
+  });
+
+  it("is set aside with the details its own mailbox needs", async () => {
+    await putMessengerBlob("inbox", "in", audio(1));
+    await putMessengerBlob("outbox", "out", audio(2));
+    const state = defaultMessengerState();
+    await reconcileMessengerAttachments(state);
+    const at = expect.any(Number);
+    expect(state.setAside).toStrictEqual([
+      { kind: "inbox", reason: "unlisted", at, item: { ...received("in", 1), filename: "recovered-inbox-1.wav", importedAt: at } },
+      { kind: "outbox", reason: "unlisted", at, item: { ...prepared("out", 2), filename: "recovered-outbox-2.wav", createdAt: at } },
+    ]);
+  });
+
+  it("leaves no empty list behind when nothing is set aside", async () => {
+    await putMessengerBlob("inbox", "in", audio(4));
+    const listed = { ...defaultMessengerState(), inbox: [received("in")] };
+    const cleared = { ...cloneMessengerState(listed), setAside: [{ kind: "inbox" as const, reason: "replaced" as const, at: 1, item: received("in") }] };
+    for (const state of [listed, cleared]) {
+      await reconcileMessengerAttachments(state);
+      expect(state).toStrictEqual({ ...defaultMessengerState(), inbox: [received("in")] });
+    }
   });
 });
 
