@@ -68,7 +68,8 @@ const requiredOf = (workflow, job) => ({
 
 /** Reads the facts worth recording from a job's log. What the log does not say is left out. */
 export function readLog(log) {
-  const lines = log.split(/\r?\n/).map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT\S+Z /, "").replace(/\x1b\[[0-9;]*m/g, ""));
+  const lines = log.split(/\r?\n/).map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT\S+Z /, "").replace(/\x1b\[[0-9;]*m/g, "")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""));
   const all = (pattern) => lines.map((line) => pattern.exec(line)?.[1]).filter(Boolean);
   const details = {};
   const put = (key, values) => {
@@ -302,7 +303,16 @@ function main([commit, installersDirectory, output = "release-evidence"]) {
   }
   const summary = summarizeWorkflows(all(`actions/runs?head_sha=${commit}&`, "workflow_runs"),
     (id) => all(`actions/runs/${id}/jobs?filter=all&`, "jobs"), Number(process.env.GITHUB_RUN_ID));
-  const workflows = addDetails(summary, (job) => run("gh", "api", `repos/${repository}/actions/jobs/${job.id}/logs`));
+  const workflows = addDetails(summary, (job) => {
+    const url = `repos/${repository}/actions/jobs/${job.id}/logs`;
+    try {
+      // Logs have colours, which newer versions of gh refuse to print unless told to.
+      return run("gh", "api", "--allow-escape-sequences", url);
+    } catch (error) {
+      if (!/unknown flag/i.test(String(error.stderr))) throw error;
+      return run("gh", "api", url);
+    }
+  });
   const record = {
     commit,
     recordedAtUtc: new Date().toISOString(),

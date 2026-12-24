@@ -151,6 +151,10 @@ describe("the release evidence record", () => {
       expect(overall(withLog(name, [...linesOf(name), line]), installers)).toBe(expected);
     });
 
+    it("keeps no control characters", () => {
+      expect(readLog("pass  a\u001b]0;title\u0007 b\u007f  (0.1 s)").appChecks).toEqual(["a]0;title b  (0.1 s)"]);
+    });
+
     it("notices mutations that do not add up, and a log that cannot be fetched", () => {
       expect(overall(withLog("mutation (1)", ["0 of 175 changes noticed by the tests in 2s.", "36 known to be harmless."]), installers)).toBe("incomplete");
       const unread = addDetails(workflows([]), () => { throw new Error("HTTP 500"); });
