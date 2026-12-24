@@ -892,6 +892,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
   const lifecycle = beginVaultLifecycle();
   const claim = nextVaultClaim();
   let audioCheck: MessengerAudioCheck | undefined;
+  let masterPassphrase = master;
   try {
     await claimVaultForThisWindow();
     if (create) {
@@ -900,7 +901,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
       await createNewVaultOnDevice(master, messengerController.state, lifecycle);
       vaultExists = true;
     } else {
-      ({ audioCheck } = await unlockExistingVaultFromDisk(master, lifecycle, (snapshot) => {
+      ({ audioCheck, masterPassphrase } = await unlockExistingVaultFromDisk(master, lifecycle, (snapshot) => {
         vaultEntries = snapshot.entries;
         messengerController.replaceState(snapshot.messenger);
       }));
@@ -908,7 +909,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
     }
     assertVaultLifecycleUiTransition(lifecycle);
     vaultUnlocked = true;
-    vaultMaster = master;
+    vaultMaster = masterPassphrase;
     $<HTMLInputElement>("vault-master").value = "";
     $("vault-locked").classList.add("hidden");
     $("vault-unlocked").classList.remove("hidden");
