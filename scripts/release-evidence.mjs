@@ -42,12 +42,27 @@ export const NOT_COVERED = [
   "Known defects and accepted risks, which are listed in issue 13",
   "The owner's approval to publish",
 ];
-/** What each of these jobs has to say in its log. A job that passed without saying it did not do its work. */
-export const REQUIRED_DETAILS = {
-  CI: { test: ["tests", "budgets"] },
-  "Release qualification": { "dependency-audit": ["audit"] },
-  "Mutation tests": Object.fromEntries(EXPECTED["Mutation tests"].map((name) => [name, ["mutation"]])),
+/** Workflows that say nothing about whether a commit is ready, and why. A test refuses any other. */
+export const LEFT_OUT = {
+  "Signed Apple builds": "makes different files, only when the owner starts it",
+  "Research interoperability": "tries other audio tools, for research",
 };
+/** What a job's log has to say, and how often. A job that passed without saying it did not do its work. */
+const requiredOf = (workflow, job) => ({
+  CI: { test: { tests: 1, budgets: 9 } },
+  "Release qualification": {
+    "dependency-audit": { audit: 2 },
+    "offline-linux": { network: 3 },
+    "desktop (windows-latest, desktop:dist:win)": { network: 1 },
+    "desktop (macos-latest, desktop:dist:mac)": { network: 1 },
+  },
+  "Mutation tests": Object.fromEntries(EXPECTED["Mutation tests"].map((name) => [name, { mutation: 1, harmlessMutations: 1 }])),
+  "Build mobile": { android: { tests: 1, network: 1 }, ios: { tests: 1, network: 2 } },
+  "Release desktop": {
+    gate: { tests: 1 },
+    ...Object.fromEntries(EXPECTED["Release desktop"].filter((name) => /^installed app|^songs from/.test(name)).map((name) => [name, { appChecks: 2 }])),
+  },
+})[workflow]?.[job] ?? {};
 
 /** Reads the facts worth recording from a job's log. What the log does not say is left out. */
 export function readLog(log) {
@@ -66,9 +81,12 @@ export function readLog(log) {
   put("tests", all(/^\s+Tests\s+(.*\d+ passed.*)$/));
   put("skippedTests", all(/^ [✓↓] (tests\/.*\d+ skipped\).*)$/).map((line) => line.replace(/ \d+ms$/, "")));
   put("budgets", all(/^ok {4}(.+ of \d+ MB, .+)$/));
+  put("appChecks", all(/^pass {2}(.+)$/));
+  put("network", all(/^ {2}"passed": (true),$/));
   put("mutation", all(/^(\d+ of \d+ changes noticed by the tests)/));
   put("harmlessMutations", all(/^(\d+) known to be harmless\.$/));
-  put("audit", all(/^\S*(audit-[a-z]+\.json: .+)$/));
+  put("audit", all(/^\S*(audit-[a-z]+\.json: zero reported dependency vulnerabilities)$/));
+  put("problems", all(/^(\s+Tests\s+.*\d+ failed.*|OVER .+|fail {2}.+|[1-9]\d* not noticed\..*|\S*audit-[a-z]+\.json: (?!zero reported).+)$/));
   if (lines.some((line) => /signing is skipped|skipped macOS application code signing/.test(line))) details.signing = "not signed";
   return details;
 }
@@ -76,12 +94,29 @@ export function readLog(log) {
 /** Adds what each job's log says. A log that lacks something required makes the workflow incomplete. */
 export function addDetails(workflows, logOf) {
   return workflows.map((item) => {
-    const jobs = item.jobs.map((job) => ({ ...job, details: job.result === "success" ? readLog(logOf(job)) : {} }));
-    const lacking = Object.entries(REQUIRED_DETAILS[item.name] ?? {}).flatMap(([name, keys]) => {
-      const job = jobs.find((found) => found.name === name && found.result === "success");
-      return job ? keys.filter((key) => !(key in job.details)).map((key) => `${name}: ${key}`) : [];
+    const lacking = [];
+    const jobs = item.jobs.map((job) => {
+      if (job.result !== "success") return job;
+      let details;
+      try {
+        details = readLog(logOf(job));
+      } catch {
+        lacking.push(`${job.name}: the log could not be read`);
+        return job;
+      }
+      for (const [key, least] of Object.entries(requiredOf(item.name, job.name))) {
+        const found = details[key]?.length ?? 0;
+        if (found < least) lacking.push(`${job.name}: ${key}, ${found} of at least ${least}`);
+      }
+      const { mutation, harmlessMutations } = details;
+      if (mutation && harmlessMutations) {
+        const [noticed, all] = mutation[0].match(/\d+/g).map(Number);
+        if (noticed + Number(harmlessMutations[0]) !== all) lacking.push(`${job.name}: mutations that do not add up`);
+      }
+      return { ...job, details };
     });
-    return { ...item, jobs, lacking, state: item.state === "passed" && lacking.length > 0 ? "incomplete" : item.state };
+    const wrong = jobs.some((job) => job.details?.problems);
+    return { ...item, jobs, lacking, state: wrong ? "failed" : item.state === "passed" && lacking.length > 0 ? "incomplete" : item.state };
   });
 }
 
@@ -159,6 +194,7 @@ function detailLines(workflows) {
     if (rows.length > 0) lines.push("", `## ${title}`, "", ...rows.map((row) => `- ${row}`));
   };
   const each = (key) => said(key).flatMap((job) => job.details[key].map((value) => `${job.workflow}, ${job.name}: ${value}`));
+  section("Problems in the logs of jobs that passed", each("problems"));
   section("Tests", [
     ...each("tests"),
     ...new Set(said("skippedTests").flatMap((job) => job.details.skippedTests).map((line) => `Skipped: ${line}`)),
@@ -167,6 +203,8 @@ function detailLines(workflows) {
     `${job.name}: ${job.details.mutation[0]}, ${job.details.harmlessMutations?.[0] ?? 0} accepted in tests/mutation-survivors.json`));
   section("Memory and time budgets, measured in Node on Linux", each("budgets"));
   section("Dependency audit", each("audit"));
+  section("Checks of the installed app", said("appChecks").map((job) => `${job.name}: ${job.details.appChecks.length} passed`));
+  section("Network observations", said("network").map((job) => `${job.workflow}, ${job.name}: ${job.details.network.length} passed`));
   section("Installer signing", said("signing").map((job) => `${job.name}: ${job.details.signing}`));
   section("Build machines and tools", said("runner").map((job) =>
     [`${job.workflow}, ${job.name}: ${job.details.runner}`, ...(job.details.node ?? []).map((version) => `Node ${version}`),
@@ -190,7 +228,7 @@ export function toMarkdown(record) {
   ];
   for (const item of record.workflows) {
     if (item.state !== "passed") lines.push(`| ${item.name} | **whole workflow** | **${item.state}** |`);
-    for (const lack of item.lacking ?? []) lines.push(`| ${item.name} | nothing in the log about ${lack} | |`);
+    for (const lack of item.lacking ?? []) lines.push(`| ${item.name} | missing from the log: ${lack} | |`);
     for (const job of item.jobs) lines.push(`| ${item.name} | [${job.name}](${job.url}) | ${job.result} |`);
     for (const name of item.absent) lines.push(`| ${item.name} | ${name} | never appeared |`);
   }
