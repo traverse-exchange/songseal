@@ -38,7 +38,7 @@ At its highest, while sealing a 30-minute song, the process held 1.7 GB in all.
 
 ## Limits checked on every change
 
-`npm run test:budgets` runs each case in a process of its own on Linux and reads the most memory it used from the system, which includes audio buffers. The limits are in [`check-budgets.mjs`](../scripts/check-budgets.mjs). It runs the same library code as the app, but in Node, without the window or the worker.
+`npm run test:budgets` runs each case in a process of its own on Linux and reads the most memory it used from the system, which includes audio buffers. The limits are in [`check-budgets.mjs`](../scripts/check-budgets.mjs). It runs the same library code as the app, but in Node, without the window or the worker. Memory that is set aside but never touched does not count. While opening the longest song, that is most of a 20 MB list of used samples, so the limit there would not notice if the list grew without being touched.
 
 ## Hostile songs
 
