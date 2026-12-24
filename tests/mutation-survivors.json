@@ -9,6 +9,8 @@
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession);",
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession); (2)",
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession); (3)",
+    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultLifecycleMayApplyMemory(options.lifecycle); (4)",
+    "src/lib/vault-unlock-flow.ts unlockExistingVaultFromDisk: without assertVaultLifecycleMayApplyMemory(lifecycle);",
     "src/lib/vault-unlock-flow.ts unlockExistingVaultFromDisk: without assertVaultSessionActive(lifecycle.vaultSession);",
     "src/lib/vault.ts saveVaultBlob: without assertVaultWriteGeneration(generation);"
   ],

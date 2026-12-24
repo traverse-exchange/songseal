@@ -220,8 +220,11 @@ describe("creating and restoring", () => {
   });
 
   it("drops a restored or unlocked vault that something newer has overtaken, and leaves the songs alone", async () => {
-    const blob = await sealVault("master", empty());
-    const memory = { entries: [], messenger: defaultMessengerState() };
+    // Checking the songs deletes this one, so it is still there only if the check stopped in time.
+    const item = { id: "a", filename: "a.wav", sizeBytes: 1, contactId: null, createdAt: 1, markedSent: false };
+    const messenger = { ...defaultMessengerState(), setAside: [{ kind: "outbox" as const, reason: "deleted" as const, at: 1, item }] };
+    const blob = await sealVault("master", sealVaultPayloadShape([], messenger));
+    const memory = { entries: [], messenger };
     const song = new Blob([Uint8Array.of(1)]);
     const soon = () => queueMicrotask(beginVaultLifecycle);
     for (const action of ["restore", "unlock"]) {
@@ -245,7 +248,9 @@ describe("creating and restoring", () => {
         await expect(work, `${action}, ${moment}`).rejects.toThrow("superseded");
         __test_setOnVaultBlobPut(null);
         expect(applyMemory).toHaveBeenCalledTimes(moment === "before applying" ? 0 : 1);
-        if (moment !== "after applying") expect(await listMessengerBlobIds("outbox")).toEqual(["a"]);
+        // An unlock has already checked the songs by the time it applies the vault.
+        const checked = action === "unlock" && moment === "while applying";
+        expect(await listMessengerBlobIds("outbox"), `${action}, ${moment}`).toEqual(checked ? [] : ["a"]);
       }
     }
   });
