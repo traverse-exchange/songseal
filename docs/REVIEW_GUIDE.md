@@ -31,7 +31,7 @@ Review a specific commit and record it. [Issue #13](https://github.com/traverse-
 - The desktop app still accepts Node's `--inspect` option, because the packaged-app tests need it. Someone who can start the app with options can already run code as that user.
 - Phone builds have only been tested on an emulator and a simulator.
 - An iPhone device backup may include Songseal's storage. Android backups are turned off.
-- Someone can make a five-minute song that takes about 40 seconds to refuse, or longer on a phone. With the old v1 format they need no password. It uses little memory, runs outside the window's own thread, and can be cancelled.
+- Someone can make a five-minute song that takes about 40 seconds to refuse, or longer on a phone. With the old v1 format they need no password. It uses little memory, runs outside the window's own thread, and stops when the password or file changes. See [memory and time](RESOURCE_USE.md).
 - The app does not claim to resist specialist steganalysis. See the [threat model](../THREAT_MODEL.md).
 
 ## Reproducing the tests
