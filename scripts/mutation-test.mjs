@@ -20,6 +20,8 @@ const TARGETS = {
   "src/lib/audio-decode.ts": ["audio-limits", "fuzz/wav", "tests/security-checks"],
   "src/lib/crypto.ts": FORMAT_TESTS,
   "src/lib/stego.ts": FORMAT_TESTS,
+  "src/lib/prng.ts": ["fuzz/scatter", ...FORMAT_TESTS],
+  "src/lib/index-bitmap.ts": ["fuzz/scatter"],
   "src/lib/songseal-pipeline.ts": ["tests/security-checks", "encode-fail-closed"],
   "src/lib/worker-client.ts": ["fuzz/worker-client", "worker-cancel", "audio-limits", "tests/security-checks"],
   "src/lib/vault-kdf.ts": VAULT_TESTS,

@@ -209,7 +209,7 @@ Legacy v1 uses `songseal.header.v1` (no key) and `songseal.payload.v1` (stegoKey
 
 ### 5.7 Sample-index permutation (normative)
 
-Both v2 salt and v2 payload use `selectUniqueIndicesSync(sampleCount, bitCount, seed, excludedSet)`.
+Both v2 salt and v2 payload use the order that `forEachScatterIndexV2` visits, which `selectUniqueIndicesSync` returns as a list: `selectUniqueIndicesSync(sampleCount, bitCount, seed, excludedSet)`.
 
 **PRNG state from seed:**
 
@@ -241,11 +241,11 @@ return ((t ^ (t >>> 14)) >>> 0) / 0x100000000
 
 **Order:** The order of indices in the output array is the order bits are read/written.
 
-**v2 salt:** `selectUniqueIndices(sampleCount, 128, SHA256("songseal.salt.v2" || sampleCountSeed))`
+**v2 salt:** `selectUniqueIndicesSync(sampleCount, 128, SHA256("songseal.salt.v2" || sampleCountSeed))`
 
-**v2 payload:** `selectUniqueIndices(sampleCount, maxPayloadBytes * 8, SHA256("songseal.payload.v2" || stegoKey), excluded=saltSlots)`
+**v2 payload:** `selectUniqueIndicesSync(sampleCount, maxPayloadBytes * 8, SHA256("songseal.payload.v2" || stegoKey), excluded=saltSlots)`
 
-Note: The reference `selectUniqueIndices` async wrapper calls the sync variant (HashDrbg in `prng.ts` is unused by v2 scatter).
+Note: v2 scatter does not use `HashDrbg`.
 
 ### 5.8 Decryption (v2)
 
@@ -274,7 +274,7 @@ v3 uses the **same wire payload, inner plaintext, and capacity rules as format v
 
 1. `block = SHA256(seed || counter_BE32)` for `counter = 0, 1, …`.
 2. Draw 32-bit big-endian values from each block; reject values `≥ floor(2³² / sampleCount) * sampleCount`; map `value % sampleCount` with rejection on duplicates / excluded indices (same collision handling as legacy v1 / §5.7).
-3. Memory while selecting indices: an `IndexBitmap` over `sampleCount` (one byte per sample marked used) plus streaming embed/extract — **no** `Uint32Array` of length `maxPayloadBytes * 8` (which would be `O(sampleCount)` and hundreds of MB on long tracks).
+3. Memory while selecting indices: an `IndexBitmap` over `sampleCount` (one bit per sample) plus streaming embed/extract — **no** `Uint32Array` of length `maxPayloadBytes * 8` (which would be `O(sampleCount)` and hundreds of MB on long tracks).
 
 **v3 salt:** `selectUniqueIndicesKeystream(sampleCount, 128, SHA256("songseal.salt.v3" || sampleCountSeed))`
 
@@ -323,11 +323,11 @@ New encoders MUST NOT write v1.
 | 34 | 4 | `ciphertextLength` uint32 LE (encrypted UTF-8 length + 16 tag) |
 | 38 | 4 | CRC32 IEEE of bytes `[0..37]` |
 
-Header LSB positions: `selectUniqueIndicesV1(sampleCount, 336, SHA256("songseal.header.v1"))` using the SHA-256 counter DRBG (`HashDrbg`) over the full domain seed (reference: `src/lib/prng.ts`).
+Header LSB positions: `selectUniqueIndicesKeystream(sampleCount, 336, SHA256("songseal.header.v1"))` using the SHA-256 counter DRBG (`HashDrbg`) over the full domain seed (reference: `src/lib/prng.ts`).
 
 ### 6.2 Payload
 
-AES-GCM encrypts **raw UTF-8 message** (no inner meta). Ciphertext bits placed at positions from `selectUniqueIndicesV1(..., SHA256("songseal.payload.v1" || stegoKey))` excluding header indices.
+AES-GCM encrypts **raw UTF-8 message** (no inner meta). Ciphertext bits placed at positions from `selectUniqueIndicesKeystream(..., SHA256("songseal.payload.v1" || stegoKey))` excluding header indices.
 
 ---
 

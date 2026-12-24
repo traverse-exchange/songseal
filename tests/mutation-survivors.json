@@ -140,5 +140,8 @@
     "src/lib/messenger/limits.ts formatStorage: never (mib >= 1024)",
     "src/lib/messenger/limits.ts formatStorage: mib >= 1024 with >",
     "src/lib/messenger/limits.ts formatStorage: mib < 10 with <="
+  ],
+  "Only changes how many random numbers are made at a time, not which ones.": [
+    "src/lib/prng.ts constants: DRAWS_AT_ONCE + 1"
   ]
 }
