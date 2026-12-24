@@ -13,7 +13,7 @@
     "preview": "vite preview --host 127.0.0.1 --port 43123",
     "test": "vitest run",
     "test:budgets": "node scripts/check-budgets.mjs scripts/budget-cases.ts assurance/budgets.mjs",
-    "test:mutation": "node scripts/mutation-test.mjs",
+    "test:mutation": "node scripts/mutation-test.mjs assurance/mutation.mjs",
     "fixtures:historical": "node scripts/generate-historical-fixtures.mjs",
     "notices": "node scripts/generate-notices.mjs",
     "icons": "node branding/scripts/generate-assets.mjs",

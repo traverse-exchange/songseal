@@ -53,6 +53,6 @@ The fuzz tests in [`tests/fuzz/`](../tests/fuzz/) use the same inputs every time
 FUZZ_SEED=$RANDOM FUZZ_RUNS=30 npx vitest run tests/fuzz
 ```
 
-A failure prints the smallest input that causes it. The mutation test covers the files listed in [`mutation-test.mjs`](../scripts/mutation-test.mjs), and [`mutation-survivors.json`](../tests/mutation-survivors.json) explains each change that no test needs to notice.
+A failure prints the smallest input that causes it. The mutation test covers the files listed in [`assurance/mutation.mjs`](../assurance/mutation.mjs), and [`mutation-survivors.json`](../tests/mutation-survivors.json) explains each change that no test needs to notice.
 
 [`spec/test-vectors.json`](../spec/test-vectors.json) and [`spec/fixtures/`](../spec/fixtures/) hold fixed examples for every format version. Report findings privately, as described in [SECURITY.md](../SECURITY.md#reporting-a-vulnerability).
