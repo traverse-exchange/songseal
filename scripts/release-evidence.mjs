@@ -1,71 +1,26 @@
 // Records what is known about one exact commit and its installers, from GitHub's own results.
-// Usage: node scripts/release-evidence.mjs COMMIT [INSTALLERS] [OUTPUT]
-// Needs the gh command, signed in. INSTALLERS is an unpacked songseal-release-supply-chain.
+// Usage: node scripts/release-evidence.mjs PROJECT COMMIT [INSTALLERS] [OUTPUT]
+// Needs the gh command, signed in. PROJECT is a file such as assurance/evidence.mjs, which says what to expect.
+// INSTALLERS is a folder with the released files, their SHA256SUMS.txt and the SBOM.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const each = (name, values) => values.map((value) => `${name} (${value})`);
-/** Every job that must have run. A test keeps this in step with the workflow files. */
-export const EXPECTED = {
-  CI: ["test"],
-  "Release qualification": [
-    "dependency-audit",
-    "offline-linux",
-    ...each("browsers", ["safari", "firefox"]),
-    ...each("desktop", [
-      "windows-latest, desktop:dist:win", "macos-latest, desktop:dist:mac", "ubuntu-24.04, desktop:dist:linux",
-    ]),
-  ],
-  "Mutation tests": each("mutation", [1, 2, 3]),
-  "Build mobile": ["android", "ios"],
-  "Release desktop": [
-    "gate",
-    ...each("build", [
-      "macos-latest, desktop:dist:mac, songseal-macos",
-      "windows-latest, desktop:dist:win, songseal-windows",
-      "ubuntu-latest, desktop:dist:linux, songseal-linux",
-    ]),
-    "supply-chain",
-    ...each("installed app", ["windows-latest", "macos-latest", "macos-15-intel", "ubuntu-24.04", "ubuntu-latest"]),
-    ...each("songs from other systems", ["windows-latest", "ubuntu-24.04", "ubuntu-latest"]),
-  ],
-};
-export const WORKFLOWS = Object.keys(EXPECTED);
-/** In Release desktop, this record itself and the job that publishes. */
-export const NOT_CHECKS = ["evidence record", "release"];
-export const NOT_COVERED = [
-  "Physical Windows, Linux, Mac, iPhone and Android devices",
-  "Independent security review by a person",
-  "Installer signing by Microsoft or Apple",
-  "Known defects and accepted risks, which are listed in issue 13",
-  "The owner's approval to publish",
-];
-/** Workflows that say nothing about whether a commit is ready, and why. A test refuses any other. */
-export const LEFT_OUT = {
-  "Signed Apple builds": "makes different files, only when the owner starts it",
-  "Research interoperability": "tries other audio tools, for research",
-};
-const BUDGETS = fs.readFileSync(new URL("check-budgets.mjs", import.meta.url), "utf8").match(/\{ mb: [\d.]+, seconds: [\d.]+ \}/g).length;
-/** What a job's log has to say, and how often. A job that passed without saying it did not do its work. */
-const requiredOf = (workflow, job) => ({
-  CI: { test: { tests: 1, budgets: BUDGETS } },
-  "Release qualification": {
-    "dependency-audit": { audit: 2 },
-    "offline-linux": { network: 3 },
-    "desktop (windows-latest, desktop:dist:win)": { network: 1 },
-    "desktop (macos-latest, desktop:dist:mac)": { network: 1 },
-  },
-  "Mutation tests": Object.fromEntries(EXPECTED["Mutation tests"].map((name) => [name, { mutation: 1, harmlessMutations: 1 }])),
-  "Build mobile": { android: { tests: 1, network: 1 }, ios: { tests: 1, network: 2 } },
-  "Release desktop": {
-    gate: { tests: 1 },
-    ...Object.fromEntries(EXPECTED["Release desktop"].flatMap((name) =>
-      name.startsWith("installed app") ? [[name, { appChecks: 20 }]] : name.startsWith("songs from") ? [[name, { appChecks: 2 }]] : [])),
-  },
-})[workflow]?.[job] ?? {};
+/** Refuses a project file that would let something pass unnoticed because of a missing part or a misspelt name. */
+export function checkProject(project) {
+  const parts = ["repository", "releaseWorkflow", "expected", "notChecks", "notCovered", "required", "sbom", "sourceFiles"];
+  for (const part of parts) if (!project?.[part]) throw new Error(`The project file has no ${part}`);
+  const { expected, required, notCovered, releaseWorkflow } = project;
+  if (Object.keys(expected).length === 0 || Object.values(expected).some((jobs) => jobs.length === 0)) throw new Error("Each workflow must expect a job");
+  if (notCovered.length === 0) throw new Error("The project file must say what the record does not cover");
+  if (!expected[releaseWorkflow.name]) throw new Error(`Not an expected workflow: ${releaseWorkflow.name}`);
+  for (const [workflow, jobs] of Object.entries(required)) {
+    for (const job of Object.keys(jobs)) if (!expected[workflow]?.includes(job)) throw new Error(`Not an expected job: ${workflow}, ${job}`);
+  }
+  return project;
+}
 
 /** Reads the facts worth recording from a job's log. What the log does not say is left out. */
 export function readLog(log) {
@@ -96,7 +51,7 @@ export function readLog(log) {
 }
 
 /** Adds what each job's log says. A log that lacks something required makes the workflow incomplete. */
-export function addDetails(workflows, logOf) {
+export function addDetails(project, workflows, logOf) {
   return workflows.map((item) => {
     const lacking = [];
     const jobs = item.jobs.map((job) => {
@@ -108,7 +63,7 @@ export function addDetails(workflows, logOf) {
         lacking.push(`${job.name}: the log could not be read`);
         return job;
       }
-      for (const [key, least] of Object.entries(requiredOf(item.name, job.name))) {
+      for (const [key, least] of Object.entries(project.required[item.name]?.[job.name] ?? {})) {
         const found = details[key]?.length ?? 0;
         if (found < least) lacking.push(`${job.name}: ${key}, ${found} of at least ${least}`);
       }
@@ -126,9 +81,9 @@ export function addDetails(workflows, logOf) {
 
 const bad = (job) => !["success", "skipped", "unfinished"].includes(job.result);
 
-function summarizeRun(name, run, jobs, own) {
+function summarizeRun(project, name, run, jobs, own) {
   const every = jobs
-    .filter((job) => name !== "Release desktop" || !NOT_CHECKS.includes(job.name))
+    .filter((job) => name !== project.releaseWorkflow.name || !project.notChecks.includes(job.name))
     .map((job) => ({
       id: job.id,
       name: job.name,
@@ -139,7 +94,7 @@ function summarizeRun(name, run, jobs, own) {
   // A new attempt lists every job again.
   const latest = Math.max(...every.map((job) => job.attempt));
   const newest = every.filter((job) => job.attempt === latest);
-  const absent = EXPECTED[name].filter((expected) => !newest.some((job) => job.name === expected));
+  const absent = project.expected[name].filter((expected) => !newest.some((job) => job.name === expected));
   const finished = own || run.status === "completed";
   let state = "incomplete";
   if (newest.some(bad) || (!own && finished && run.conclusion !== "success")) state = "failed";
@@ -156,13 +111,13 @@ function summarizeRun(name, run, jobs, own) {
  * run making this record: the files come from it, so its results are the ones that count, and it
  * cannot have finished yet. Without it, the newest run counts.
  */
-export function summarizeWorkflows(runs, jobsOf, ownRun = 0) {
-  return WORKFLOWS.map((name) => {
+export function summarizeWorkflows(project, runs, jobsOf, ownRun = 0) {
+  return Object.keys(project.expected).map((name) => {
     const [first, ...others] = runs
       .filter((run) => run.name === name)
       .sort((a, b) => Number(b.id === ownRun) - Number(a.id === ownRun) || b.id - a.id)
-      .map((run) => summarizeRun(name, run, jobsOf(run.id), run.id === ownRun));
-    if (!first) return { name, state: "missing", jobs: [], absent: EXPECTED[name], earlierFailures: [], otherRuns: [] };
+      .map((run) => summarizeRun(project, name, run, jobsOf(run.id), run.id === ownRun));
+    if (!first) return { name, state: "missing", jobs: [], absent: project.expected[name], earlierFailures: [], otherRuns: [] };
     const waiting = first.state === "passed" && others.some((run) => !run.finished);
     return { name, ...first, state: waiting ? "incomplete" : first.state, otherRuns: others };
   });
@@ -204,7 +159,7 @@ function detailLines(workflows) {
     ...new Set(said("skippedTests").flatMap((job) => job.details.skippedTests).map((line) => `Skipped: ${line}`)),
   ]);
   section("Mutation tests", said("mutation").map((job) =>
-    `${job.name}: ${job.details.mutation[0]}, ${job.details.harmlessMutations?.[0] ?? 0} accepted in tests/mutation-survivors.json`));
+    `${job.name}: ${job.details.mutation[0]}, ${job.details.harmlessMutations?.[0] ?? 0} accepted as harmless`));
   section("Memory and time budgets, measured in Node on Linux", each("budgets"));
   section("Dependency audit", each("audit"));
   section("Checks of the installed app", said("appChecks").map((job) => `${job.name}: ${job.details.appChecks.length} passed`));
@@ -267,12 +222,14 @@ export function toMarkdown(record) {
 const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
-function main([commit, installersDirectory, output = "release-evidence"]) {
+async function main([projectFile, commit, installersDirectory, output = "release-evidence"]) {
+  if (!projectFile) throw new Error("Give the project file");
+  const project = checkProject((await import(pathToFileURL(path.resolve(projectFile)).href)).default);
   if (!/^[0-9a-f]{40}$/.test(commit ?? "")) throw new Error("Give the full 40-character commit");
   if (run("git", "rev-parse", "HEAD").trim() !== commit || run("git", "status", "--porcelain", "--untracked-files=no").trim()) {
     throw new Error("Check out exactly that commit first, with no changes");
   }
-  const repository = process.env.GITHUB_REPOSITORY || "traverse-exchange/songseal";
+  const repository = process.env.GITHUB_REPOSITORY || project.repository;
   const all = (url, key) => {
     const items = [];
     for (let page = 1; ; page++) {
@@ -284,7 +241,7 @@ function main([commit, installersDirectory, output = "release-evidence"]) {
   const provenance = (file) => {
     try {
       run("gh", "attestation", "verify", file, "--repo", repository, "--source-digest", commit,
-        "--signer-workflow", `${repository}/.github/workflows/release-desktop.yml`);
+        "--signer-workflow", `${repository}/.github/workflows/${project.releaseWorkflow.file}`);
       return "verified";
     } catch (error) {
       // Builds from other branches have none, by design.
@@ -298,13 +255,13 @@ function main([commit, installersDirectory, output = "release-evidence"]) {
     const files = fs.readdirSync(installersDirectory).filter((name) => name !== "SHA256SUMS.txt").sort()
       .map((name) => ({ name, bytes: fs.statSync(at(name)).size, sha256: sha256(at(name)), provenance: provenance(at(name)) }));
     installers = compareWithList(files, fs.readFileSync(at("SHA256SUMS.txt"), "utf8"));
-    if (fs.existsSync(at("songseal-sbom.cdx.json"))) {
-      sbomComponents = JSON.parse(fs.readFileSync(at("songseal-sbom.cdx.json"), "utf8")).components.length;
+    if (fs.existsSync(at(project.sbom))) {
+      sbomComponents = JSON.parse(fs.readFileSync(at(project.sbom), "utf8")).components.length;
     }
   }
-  const summary = summarizeWorkflows(all(`actions/runs?head_sha=${commit}&`, "workflow_runs"),
+  const summary = summarizeWorkflows(project, all(`actions/runs?head_sha=${commit}&`, "workflow_runs"),
     (id) => all(`actions/runs/${id}/jobs?filter=all&`, "jobs"), Number(process.env.GITHUB_RUN_ID));
-  const workflows = addDetails(summary, (job) => {
+  const workflows = addDetails(project, summary, (job) => {
     const url = `repos/${repository}/actions/jobs/${job.id}/logs`;
     try {
       // Logs have colours, which newer versions of gh refuse to print unless told to.
@@ -318,12 +275,11 @@ function main([commit, installersDirectory, output = "release-evidence"]) {
     commit,
     recordedAtUtc: new Date().toISOString(),
     automatedChecks: overall(workflows, installers),
-    notCovered: NOT_COVERED,
+    notCovered: project.notCovered,
     workflows,
     installers,
     sbomComponents,
-    source: Object.fromEntries(["package.json", "package-lock.json", "public/THIRD_PARTY_NOTICES.txt"]
-      .map((name) => [name, sha256(name)])),
+    source: Object.fromEntries(project.sourceFiles.map((name) => [name, sha256(name)])),
   };
   fs.mkdirSync(output, { recursive: true });
   fs.writeFileSync(path.join(output, "evidence.json"), JSON.stringify(record, null, 2) + "\n");
@@ -331,4 +287,4 @@ function main([commit, installersDirectory, output = "release-evidence"]) {
   console.log(toMarkdown(record));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));

@@ -2,7 +2,17 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 // @ts-expect-error a plain script without types
-import { addDetails, compareWithList, EXPECTED, LEFT_OUT, NOT_CHECKS, overall, readLog, summarizeWorkflows, toMarkdown, WORKFLOWS } from "../scripts/release-evidence.mjs";
+import * as evidence from "../scripts/release-evidence.mjs";
+// @ts-expect-error a plain script without types
+import project, { LEFT_OUT } from "../assurance/evidence.mjs";
+// @ts-expect-error a plain script without types
+import budgetLimits from "../assurance/budgets.mjs";
+
+const { checkProject, compareWithList, overall, readLog, toMarkdown } = evidence;
+const { expected: EXPECTED, notChecks: NOT_CHECKS } = project;
+const WORKFLOWS = Object.keys(EXPECTED);
+const summarizeWorkflows = (...rest: unknown[]) => evidence.summarizeWorkflows(project, ...rest);
+const addDetails = (...rest: unknown[]) => evidence.addDetails(project, ...rest);
 
 type Job = { name: string; conclusion: string | null; run_attempt?: number };
 type Run = { id: number; status?: string; conclusion?: string; jobs: Job[] };
@@ -95,7 +105,7 @@ describe("the release evidence record", () => {
 
   describe("reading the logs", () => {
     const at = "2026-12-23T06:35:00.1234567Z ";
-    const budgets = readFileSync("scripts/check-budgets.mjs", "utf8").match(/^  ".+": \{ mb:/gm)!.length;
+    const budgets = Object.keys(budgetLimits).length;
     const tests = "      Tests  399 passed | 2 skipped (401)";
     const observed = '  "passed": true,';
     const logs: Record<string, string[]> = {
@@ -162,6 +172,15 @@ describe("the release evidence record", () => {
       expect(text(unread)).toContain("gate: the log could not be read");
     });
 
+  });
+
+  it("accepts Songseal's project file, and refuses one with a gap", () => {
+    expect(checkProject(project)).toBe(project);
+    for (const part of Object.keys(project)) expect(() => checkProject({ ...project, [part]: undefined }), part).toThrow(`no ${part}`);
+    expect(() => checkProject({ ...project, required: { CI: { tset: { tests: 1 } } } })).toThrow("Not an expected job: CI, tset");
+    expect(() => checkProject({ ...project, expected: { ...EXPECTED, CI: [] } })).toThrow("must expect a job");
+    expect(() => checkProject({ ...project, notCovered: [] })).toThrow("does not cover");
+    expect(() => checkProject({ ...project, releaseWorkflow: { name: "Release", file: "x.yml" } })).toThrow("Not an expected workflow");
   });
 
   it("expects exactly the jobs in the workflow files", () => {

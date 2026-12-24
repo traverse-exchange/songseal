@@ -306,7 +306,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          node scripts/release-evidence.mjs "$GITHUB_SHA" installers release-evidence
+          node scripts/release-evidence.mjs assurance/evidence.mjs "$GITHUB_SHA" installers release-evidence
           cat release-evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"
           # The files expire, so the log carries a copy that can be kept elsewhere.
           echo "::group::evidence.json"

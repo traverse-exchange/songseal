@@ -88,7 +88,7 @@ class Observer:
         output = ""
         for address in CONTROL_ADDRESSES.values():
             output += adb("shell", f"echo x | timeout 5 su {user} toybox nc -u -w 1 {address} 9 2>&1", check=False)
-        return output + adb("shell", f"timeout 10 su {user} ping -c 1 -W 1 songseal-{name}-control.example.com 2>&1", check=False)
+        return output + adb("shell", f"timeout 10 su {user} ping -c 1 -W 1 observer-{name}-control.example.com 2>&1", check=False)
 
     def control(self, patience=60):
         """Send the shell's traffic until the rules and the capture both see it, then the app's once.
@@ -99,7 +99,7 @@ class Observer:
         deadline = time.monotonic() + patience
         while True:
             output = self.send(f"{SHELL},{SHELL},{INTERNET_GROUP}", "shell")
-            seen = self.looked_up("songseal-shell-control") and self.packets("control")["iptables"][0]
+            seen = self.looked_up("observer-shell-control") and self.packets("control")["iptables"][0]
             if seen or time.monotonic() >= deadline:
                 return output + self.send(self.uid, "app")
 
@@ -129,9 +129,9 @@ def main():
     # The emulator may have no IPv6 route, in which case no IPv6 packet can leave it either.
     if not control_packets["iptables"][0]:
         problems.append("Control not observed: outside packet")
-    if not observer.looked_up("songseal-shell-control"):
+    if not observer.looked_up("observer-shell-control"):
         problems.append("Control not observed: name lookup. " + (options.evidence / "lookups.txt").read_text(errors="replace")[-600:])
-    if any(any(row[1:]) for row in control_packets.values()) or observer.looked_up("songseal-app-control"):
+    if any(any(row[1:]) for row in control_packets.values()) or observer.looked_up("observer-app-control"):
         problems.append("The system let the app's user ID use the network")
     observer.reset()
     logged = len(observer.packet_log())

@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
-: "$SONGSEAL_TRACE_DIR"
+: "$NETWORK_TRACE_DIR"
 test "$#" -gt 0
-mkdir -p "$SONGSEAL_TRACE_DIR"
-evidence=$(readlink -f "$SONGSEAL_TRACE_DIR")
+mkdir -p "$NETWORK_TRACE_DIR"
+evidence=$(readlink -f "$NETWORK_TRACE_DIR")
 executable=$(readlink -f "$(command -v -- "$1")")
 shift
 test -x "$executable"
 script_dir=$(cd "$(dirname "$0")" && pwd)
-unit="songseal-uring-$$"
+unit="network-trace-uring-$$"
 # The Ubuntu 24.04 package (0.20) cannot run this observer. Name the reviewed
 # binary explicitly so an older system copy is never picked up silently.
-bpftrace=$(readlink -f "$(command -v -- "${SONGSEAL_BPFTRACE:-bpftrace}")")
+bpftrace=$(readlink -f "$(command -v -- "${NETWORK_TRACE_BPFTRACE:-bpftrace}")")
 test -x "$bpftrace"
 cleanup() {
   status=$?

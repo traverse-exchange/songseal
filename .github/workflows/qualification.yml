@@ -127,7 +127,7 @@ jobs:
             "https://github.com/bpftrace/bpftrace/releases/download/$BPFTRACE_VERSION/bpftrace"
           echo "$BPFTRACE_SHA256  $binary" | sha256sum --check --strict
           chmod 0755 "$binary"
-          echo "SONGSEAL_BPFTRACE=$binary" >> "$GITHUB_ENV"
+          echo "NETWORK_TRACE_BPFTRACE=$binary" >> "$GITHUB_ENV"
       - run: npm run desktop:build
       - run: npx --no-install electron-builder --linux --dir --publish never
       - name: Preserve Chromium sandbox and prepare trace entry points
@@ -139,20 +139,20 @@ jobs:
           mkdir -p qa-evidence network-evidence
           strace --version > qa-evidence/strace-version.txt
           # The release bundle mounts itself, which this runner only allows for root.
-          sudo "$SONGSEAL_BPFTRACE" --version > qa-evidence/bpftrace-version.txt
+          sudo "$NETWORK_TRACE_BPFTRACE" --version > qa-evidence/bpftrace-version.txt
           gcc -O2 -Wall -Wextra -Werror scripts/uring-positive-control.c -luring -o "$RUNNER_TEMP/songseal-uring-control"
       - name: Kernel trace positive control
         run: |
           set -o pipefail
-          SONGSEAL_TRACE_DIR="$PWD/network-evidence/positive-control" scripts/collect-network-trace.sh python3 scripts/network-positive-control.py
+          NETWORK_TRACE_DIR="$PWD/network-evidence/positive-control" scripts/collect-network-trace.sh python3 scripts/network-positive-control.py
           python3 scripts/classify-network-trace.py network-evidence/positive-control | tee qa-evidence/positive-control.json
           python3 -c 'import json; r=json.load(open("qa-evidence/positive-control.json")); assert r["counts"].get("loopback",0)>0 and r["counts"].get("unix-ipc",0)>0'
       - name: Async file positive control and socket negative control
         run: |
           set -o pipefail
-          SONGSEAL_TRACE_DIR="$PWD/network-evidence/async-file-control" scripts/collect-network-trace.sh "$RUNNER_TEMP/songseal-uring-control"
+          NETWORK_TRACE_DIR="$PWD/network-evidence/async-file-control" scripts/collect-network-trace.sh "$RUNNER_TEMP/songseal-uring-control"
           python3 scripts/classify-network-trace.py network-evidence/async-file-control | tee qa-evidence/async-file-control.json
-          SONGSEAL_TRACE_DIR="$PWD/network-evidence/async-socket-control" scripts/collect-network-trace.sh "$RUNNER_TEMP/songseal-uring-control" network
+          NETWORK_TRACE_DIR="$PWD/network-evidence/async-socket-control" scripts/collect-network-trace.sh "$RUNNER_TEMP/songseal-uring-control" network
           if python3 scripts/classify-network-trace.py network-evidence/async-socket-control > qa-evidence/async-socket-control.json; then
             echo "Negative control unexpectedly passed" >&2
             exit 1
@@ -161,7 +161,7 @@ jobs:
           python3 -c 'import json; r=json.load(open("qa-evidence/async-socket-control.json")); assert any("Unqualified async opcode: 16" in x for x in r["errors"])'
       - name: Connected packaged runtime from exec through shutdown
         env:
-          SONGSEAL_TRACE_DIR: ${{ github.workspace }}/network-evidence/connected
+          NETWORK_TRACE_DIR: ${{ github.workspace }}/network-evidence/connected
           SONGSEAL_REAL_EXECUTABLE: ${{ github.workspace }}/release/linux-unpacked/songseal
           SONGSEAL_PACKAGED_EXECUTABLE: ${{ github.workspace }}/scripts/trace-electron.sh
         run: |
