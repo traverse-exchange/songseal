@@ -12,6 +12,7 @@
 | [PROTOCOL.md](./PROTOCOL.md) | Summary of the crypto and embedding protocol |
 | [SPECIFICATION.md](../SPECIFICATION.md) | Normative Songseal Audio Privacy Protocol and algorithms |
 | [spec/test-vectors.json](../spec/test-vectors.json) | Golden compatibility test vectors |
+| [spec/reference-decoder](../spec/reference-decoder/README.md) | Independent v4 decoder, what it found in the specification, and the v4 conformance cases |
 
 ## Related directories
 

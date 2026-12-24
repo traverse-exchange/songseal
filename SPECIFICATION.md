@@ -2,7 +2,7 @@
 
 **Normative specification for format v4** (current default encodings), **format v3** (read-only compatibility), **format v2** (read-only compatibility), and **legacy format v1** (read-only compatibility).
 
-Independent implementations MUST produce bit-identical LSB embeddings and successful decryption for the golden vectors in [`spec/test-vectors.json`](./spec/test-vectors.json). Security limitations are defined in [`THREAT_MODEL.md`](./THREAT_MODEL.md).
+Independent implementations MUST produce bit-identical LSB embeddings and successful decryption for the golden vectors in [`spec/test-vectors.json`](./spec/test-vectors.json) (v2 and v3) and [`spec/v4-conformance.json`](./spec/v4-conformance.json) (v4). Security limitations are defined in [`THREAT_MODEL.md`](./THREAT_MODEL.md).
 
 ---
 
@@ -299,7 +299,15 @@ v4 uses the same authenticated wire body and inner plaintext envelope as v2/v3. 
 
 **Scatter count:** only `wireLength * 8` bits (not full `maxPayloadBytes * 8`). Unused LSB capacity outside the wire is left unchanged. This bounds encode/decode time and working memory on long tracks and mobile.
 
-**Sample-index selection:** same SHA-256 counter DRBG as v3 (`forEachScatterIndexKeystream`).
+**Sample-index selection:** same SHA-256 counter DRBG as v3 (`forEachScatterIndexKeystream`). Payload positions exclude the salt positions, as in v3.
+
+**Decryption:** follow §5.8 with the v4 labels, except that `wireLength` is not known at the start:
+
+1. Read the first 32 payload bits as `bodyLength` (uint32 LE).
+2. If `bodyLength < 34` (IV, inner metadata and tag) or `4 + bodyLength > maxPayloadBytes`, treat it as an authentication failure.
+3. Read the next `bodyLength * 8` bits by continuing the same position sequence. The positions do not depend on how many are requested.
+
+The draw limit and linear scan of §5.7 are safeguards. A sequence that needs more draws than the limit has a probability below 10⁻¹⁵ even when the message fills the song, so a decoder may simply redraw until it finds a free position.
 
 **Limits (reference):** desktop `MAX_SAMPLE_COUNT` = 158_760_000 interleaved PCM samples (~30 min stereo @ 44.1 kHz); mobile `MOBILE_MAX_SAMPLE_COUNT` = 26_460_000 (~5 min stereo @ 44.1 kHz). Exceeding limits → `StegoError` `CAPACITY` with a friendly message.
 
@@ -348,7 +356,11 @@ Automated tests in `tests/spec-vectors.test.ts` verify:
 - Encoded WAV SHA-256
 - Round-trip plaintext
 
-Regenerate vectors (maintainers only):
+File: [`spec/v4-conformance.json`](./spec/v4-conformance.json)
+
+Holds a v4 known answer (inner plaintext, wire bytes and sample positions) and small WAV files that must open or must be refused. An [independent decoder](./spec/reference-decoder/README.md) builds it, and `tests/v4-conformance.test.ts` runs the app against it. Fields starting with `app` mark cases where the app is known to differ; those are open questions, not requirements.
+
+Regenerate the v2 and v3 vectors (maintainers only):
 
 ```bash
 UPDATE_SPEC_VECTORS=1 npm test -- tests/generate-vectors.test.ts
