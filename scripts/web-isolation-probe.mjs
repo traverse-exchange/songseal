@@ -24,7 +24,12 @@ const KNOWN = {
     page: ["form", "preconnect link", "dns-prefetch link", "fetch from a worker script", "WebRTC from an empty frame", "WebRTC from an error page", BARE, "new window", "leaving the page"],
     headers: [BARE],
   },
-  firefox: { noControl: [], page: [], headers: [] },
+  firefox: {
+    noControl: [],
+    page: ["preconnect link", "dns-prefetch link", "fetch from a worker script", "WebRTC from an empty frame", "WebRTC from an error page", BARE, "new window", "leaving the page"],
+    // Firefox does not know Connection-Allowlist. The policy header covers the worker and nothing else here.
+    headers: ["preconnect link", "dns-prefetch link", "WebRTC from an empty frame", "WebRTC from an error page", BARE, "new window", "leaving the page"],
+  },
   safari: { noControl: [], page: [], headers: [] },
 };
 const browser = process.argv[2] ?? "chromium";
@@ -106,7 +111,11 @@ async function probeWithDriver(mode, session, dns) {
     }
     // Leaving for a page that never finishes loading can make the click itself report an error.
     await session.call("POST", `/element/${button}/click`, {}).catch((error) => console.error(mode, name, error.message.split("\n")[0]));
-    for (let i = 0; i < 25 && !attempt.reached(); i += 1) await pause(200);
+    for (let i = 0; i < 25 && !attempt.reached(); i += 1) {
+      await pause(200);
+      // Firefox asks before a form goes to an insecure address. Any command lets the driver say yes, as a person might.
+      await session.call("GET", "/title").catch(() => {});
+    }
     results[name] = attempt.reached();
     console.error(`${mode}, ${name}: ${results[name] ? "reached" : "blocked"}`);
     for (const handle of await session.call("GET", "/window/handles")) {
