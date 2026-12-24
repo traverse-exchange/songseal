@@ -18,6 +18,7 @@ export const EXPECTED = {
       "windows-latest, desktop:dist:win", "macos-latest, desktop:dist:mac", "ubuntu-24.04, desktop:dist:linux",
     ]),
   ],
+  "Mutation tests": each("mutation", [1, 2, 3]),
   "Build mobile": ["android", "ios"],
   "Release desktop": [
     "gate",
@@ -38,8 +39,51 @@ export const NOT_COVERED = [
   "Physical Windows, Linux, Mac, iPhone and Android devices",
   "Independent security review by a person",
   "Installer signing by Microsoft or Apple",
+  "Known defects and accepted risks, which are listed in issue 13",
   "The owner's approval to publish",
 ];
+/** What each of these jobs has to say in its log. A job that passed without saying it did not do its work. */
+export const REQUIRED_DETAILS = {
+  CI: { test: ["tests", "budgets"] },
+  "Release qualification": { "dependency-audit": ["audit"] },
+  "Mutation tests": Object.fromEntries(EXPECTED["Mutation tests"].map((name) => [name, ["mutation"]])),
+};
+
+/** Reads the facts worth recording from a job's log. What the log does not say is left out. */
+export function readLog(log) {
+  const lines = log.split(/\r?\n/).map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT\S+Z /, "").replace(/\x1b\[[0-9;]*m/g, ""));
+  const all = (pattern) => lines.map((line) => pattern.exec(line)?.[1]).filter(Boolean);
+  const details = {};
+  const put = (key, values) => {
+    if (values.length > 0) details[key] = values;
+  };
+  const image = lines.findIndex((line) => /^Image: /.test(line));
+  if (image >= 0) {
+    details.runner = `${lines[image].slice(7)} ${/^Version: (.+)/.exec(lines[image + 1] ?? "")?.[1] ?? ""}`.trim();
+  }
+  put("node", [...new Set(all(/^node: v([\d.]+)$/))]);
+  put("electron", [...new Set(all(/ electron=([\d.]+) /))]);
+  put("tests", all(/^\s+Tests\s+(.*\d+ passed.*)$/));
+  put("skippedTests", all(/^ [✓↓] (tests\/.*\d+ skipped\).*)$/).map((line) => line.replace(/ \d+ms$/, "")));
+  put("budgets", all(/^ok {4}(.+ of \d+ MB, .+)$/));
+  put("mutation", all(/^(\d+ of \d+ changes noticed by the tests)/));
+  put("harmlessMutations", all(/^(\d+) known to be harmless\.$/));
+  put("audit", all(/^\S*(audit-[a-z]+\.json: .+)$/));
+  if (lines.some((line) => /signing is skipped|skipped macOS application code signing/.test(line))) details.signing = "not signed";
+  return details;
+}
+
+/** Adds what each job's log says. A log that lacks something required makes the workflow incomplete. */
+export function addDetails(workflows, logOf) {
+  return workflows.map((item) => {
+    const jobs = item.jobs.map((job) => ({ ...job, details: job.result === "success" ? readLog(logOf(job)) : {} }));
+    const lacking = Object.entries(REQUIRED_DETAILS[item.name] ?? {}).flatMap(([name, keys]) => {
+      const job = jobs.find((found) => found.name === name && found.result === "success");
+      return job ? keys.filter((key) => !(key in job.details)).map((key) => `${name}: ${key}`) : [];
+    });
+    return { ...item, jobs, lacking, state: item.state === "passed" && lacking.length > 0 ? "incomplete" : item.state };
+  });
+}
 
 const bad = (job) => !["success", "skipped", "unfinished"].includes(job.result);
 
@@ -47,6 +91,7 @@ function summarizeRun(name, run, jobs, own) {
   const every = jobs
     .filter((job) => name !== "Release desktop" || !NOT_CHECKS.includes(job.name))
     .map((job) => ({
+      id: job.id,
       name: job.name,
       attempt: job.run_attempt,
       result: job.status === "completed" ? job.conclusion : "unfinished",
@@ -106,6 +151,29 @@ export function overall(workflows, installers) {
   return complete && workflows.every((item) => item.state === "passed") ? "passed" : "incomplete";
 }
 
+function detailLines(workflows) {
+  const jobs = workflows.flatMap((item) => item.jobs.map((job) => ({ ...job, workflow: item.name })));
+  const said = (key) => jobs.filter((job) => job.details?.[key]);
+  const lines = [];
+  const section = (title, rows) => {
+    if (rows.length > 0) lines.push("", `## ${title}`, "", ...rows.map((row) => `- ${row}`));
+  };
+  const each = (key) => said(key).flatMap((job) => job.details[key].map((value) => `${job.workflow}, ${job.name}: ${value}`));
+  section("Tests", [
+    ...each("tests"),
+    ...new Set(said("skippedTests").flatMap((job) => job.details.skippedTests).map((line) => `Skipped: ${line}`)),
+  ]);
+  section("Mutation tests", said("mutation").map((job) =>
+    `${job.name}: ${job.details.mutation[0]}, ${job.details.harmlessMutations?.[0] ?? 0} accepted in tests/mutation-survivors.json`));
+  section("Memory and time budgets, measured in Node on Linux", each("budgets"));
+  section("Dependency audit", each("audit"));
+  section("Installer signing", said("signing").map((job) => `${job.name}: ${job.details.signing}`));
+  section("Build machines and tools", said("runner").map((job) =>
+    [`${job.workflow}, ${job.name}: ${job.details.runner}`, ...(job.details.node ?? []).map((version) => `Node ${version}`),
+      ...(job.details.electron ?? []).map((version) => `Electron ${version}`)].join(", ")));
+  return lines;
+}
+
 export function toMarkdown(record) {
   const lines = [
     `# Evidence for ${record.commit}`,
@@ -122,6 +190,7 @@ export function toMarkdown(record) {
   ];
   for (const item of record.workflows) {
     if (item.state !== "passed") lines.push(`| ${item.name} | **whole workflow** | **${item.state}** |`);
+    for (const lack of item.lacking ?? []) lines.push(`| ${item.name} | nothing in the log about ${lack} | |`);
     for (const job of item.jobs) lines.push(`| ${item.name} | [${job.name}](${job.url}) | ${job.result} |`);
     for (const name of item.absent) lines.push(`| ${item.name} | ${name} | never appeared |`);
   }
@@ -139,7 +208,7 @@ export function toMarkdown(record) {
       lines.push(`- ${run.workflow}, [run ${run.runId}](${run.url}): ${state}${failures.length > 0 ? `. ${failures.join("; ")}` : ""}`);
     }
   }
-  lines.push("", "## Files", "");
+  lines.push(...detailLines(record.workflows), "", "## Files", "");
   if (record.installers) {
     lines.push("| File | Bytes | SHA-256 | Matches SHA256SUMS.txt | Provenance |", "|---|---|---|---|---|");
     for (const file of record.installers.rows) {
@@ -191,8 +260,9 @@ function main([commit, installersDirectory, output = "release-evidence"]) {
       sbomComponents = JSON.parse(fs.readFileSync(at("songseal-sbom.cdx.json"), "utf8")).components.length;
     }
   }
-  const workflows = summarizeWorkflows(all(`actions/runs?head_sha=${commit}&`, "workflow_runs"),
+  const summary = summarizeWorkflows(all(`actions/runs?head_sha=${commit}&`, "workflow_runs"),
     (id) => all(`actions/runs/${id}/jobs?filter=all&`, "jobs"), Number(process.env.GITHUB_RUN_ID));
+  const workflows = addDetails(summary, (job) => run("gh", "api", `repos/${repository}/actions/jobs/${job.id}/logs`));
   const record = {
     commit,
     recordedAtUtc: new Date().toISOString(),

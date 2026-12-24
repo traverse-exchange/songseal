@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 // @ts-expect-error a plain script without types
-import { compareWithList, EXPECTED, NOT_CHECKS, overall, summarizeWorkflows, toMarkdown, WORKFLOWS } from "../scripts/release-evidence.mjs";
+import { addDetails, compareWithList, EXPECTED, NOT_CHECKS, overall, readLog, summarizeWorkflows, toMarkdown, WORKFLOWS } from "../scripts/release-evidence.mjs";
 
 type Job = { name: string; conclusion: string | null; run_attempt?: number };
 type Run = { id: number; status?: string; conclusion?: string; jobs: Job[] };
@@ -93,13 +93,47 @@ describe("the release evidence record", () => {
     });
   });
 
+  describe("reading the logs", () => {
+    const at = "2026-12-23T06:35:00.1234567Z ";
+    const logs: Record<string, string[]> = {
+      test: ["Image: ubuntu-24.04", "Version: 20261129.29.1", "node: v24.21.0",
+        " \u001b[32m✓\u001b[39m tests/format-fixtures.test.ts (7 tests | 1 skipped) 1700ms",
+        "      Tests  399 passed | 2 skipped (401)", "ok    open a song: 55 of 70 MB, 0.2 of 2 s"],
+      "dependency-audit": ["qa-evidence/audit-all.json: zero reported dependency vulnerabilities"],
+      mutation: ["138 of 174 changes noticed by the tests in 202s.", "36 known to be harmless."],
+      build: ["  • packaging       platform=win32 arch=x64 electron=45.8.2 appOutDir=release",
+        "  • no code signing certificate configured, signing is skipped  path=release"],
+    };
+    const logOf = ({ name }: { name: string }) => (logs[name] ?? logs[name.split(" ")[0]] ?? []).map((line) => at + line).join("\r\n");
+
+    it("records the counts, budgets, tools and missing signature", () => {
+      const summary = addDetails(workflows([]), logOf);
+      expect(overall(summary, installers)).toBe("passed");
+      const record = text(summary);
+      for (const line of [
+        "CI, test: 399 passed | 2 skipped (401)", "Skipped: tests/format-fixtures.test.ts (7 tests | 1 skipped)\n",
+        "CI, test: open a song: 55 of 70 MB, 0.2 of 2 s", "mutation (1): 138 of 174 changes noticed by the tests, 36 accepted",
+        "dependency-audit: audit-all.json: zero", "songseal-windows): not signed",
+        "CI, test: ubuntu-24.04 20261129.29.1, Node 24.21.0",
+      ]) expect(record).toContain(line);
+      expect(readLog(logOf({ name: "build" })).electron).toEqual(["45.8.2"]);
+    });
+
+    it("does not pass a job whose log lacks its result", () => {
+      const summary = addDetails(workflows([]), (job: { name: string }) => (job.name === "mutation (2)" ? "" : logOf(job)));
+      expect(overall(summary, installers)).toBe("incomplete");
+      expect(text(summary)).toContain("nothing in the log about mutation (2): mutation");
+    });
+  });
+
   it("expects exactly the jobs in the workflow files", () => {
-    const names = ["ci", "qualification", "build-mobile", "release-desktop"].map((file) => {
+    const names = ["ci", "qualification", "mutation", "build-mobile", "release-desktop"].map((file) => {
       const workflow = parse(readFileSync(`.github/workflows/${file}.yml`, "utf8"));
-      const jobs = Object.entries<{ name?: string; strategy?: { matrix: { os?: string[]; include?: Record<string, string>[] } } }>(workflow.jobs);
+      const jobs = Object.entries<{ name?: string; strategy?: { matrix: { os?: string[]; part?: number[]; include?: Record<string, string>[] } } }>(workflow.jobs);
       const expanded = jobs.flatMap(([key, { name, strategy }]) => {
         if (!strategy) return [name ?? key];
-        const rows = strategy.matrix.include ?? strategy.matrix.os!.map((os) => ({ os }));
+        const { include, os, part } = strategy.matrix;
+        const rows: Record<string, string>[] = include ?? os?.map((value) => ({ os: value })) ?? part!.map((value) => ({ part: `${value}` }));
         return rows.map((row) => name?.replace("${{ matrix.os }}", row.os!) ?? `${key} (${Object.values(row).join(", ")})`);
       });
       return [workflow.name, expanded.filter((name) => file !== "release-desktop" || !NOT_CHECKS.includes(name)).sort()];
