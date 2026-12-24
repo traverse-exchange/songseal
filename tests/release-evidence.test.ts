@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 // @ts-expect-error a plain script without types
-import { compareWithList, EXPECTED, NOT_CHECKS, overall, summarizeWorkflows, toMarkdown, WORKFLOWS } from "../scripts/release-evidence.mjs";
+import { addDetails, compareWithList, EXPECTED, LEFT_OUT, NOT_CHECKS, overall, readLog, summarizeWorkflows, toMarkdown, WORKFLOWS } from "../scripts/release-evidence.mjs";
 
 type Job = { name: string; conclusion: string | null; run_attempt?: number };
 type Run = { id: number; status?: string; conclusion?: string; jobs: Job[] };
@@ -93,19 +93,92 @@ describe("the release evidence record", () => {
     });
   });
 
+  describe("reading the logs", () => {
+    const at = "2026-12-23T06:35:00.1234567Z ";
+    const budgets = readFileSync("scripts/check-budgets.mjs", "utf8").match(/^  ".+": \{ mb:/gm)!.length;
+    const tests = "      Tests  399 passed | 2 skipped (401)";
+    const observed = '  "passed": true,';
+    const logs: Record<string, string[]> = {
+      test: ["Image: ubuntu-24.04", "Version: 20261129.29.1", "node: v24.21.0", tests,
+        " \u001b[32m✓\u001b[39m tests/format-fixtures.test.ts (7 tests | 1 skipped) 1700ms",
+        ...Array.from({ length: budgets }, (_, index) => `ok    case ${index}: 55 of 70 MB, 0.2 of 2 s`)],
+      gate: [tests],
+      android: [tests, observed],
+      ios: [tests, observed, observed],
+      "offline-linux": [observed, '  "passed": false,', observed, observed],
+      desktop: [observed],
+      "dependency-audit": ["all", "production"].map((name) => `qa-evidence/audit-${name}.json: zero reported dependency vulnerabilities`),
+      mutation: ["138 of 174 changes noticed by the tests in 202s.", "36 known to be harmless."],
+      build: ["  • packaging       platform=win32 arch=x64 electron=45.8.2 appOutDir=release",
+        "  • no code signing certificate configured, signing is skipped  path=release"],
+      installed: Array.from({ length: 20 }, (_, index) => `pass  check ${index}  (0.3 s)`),
+      songs: ["pass  open a song sealed on a  (0.3 s)", "pass  open a song sealed on b  (0.3 s)"],
+    };
+    const linesOf = (name: string) => logs[name] ?? logs[name.split(" ")[0]] ?? [];
+    const logOf = ({ name }: { name: string }) => linesOf(name).map((line) => at + line).join("\r\n");
+    /** The record when one job's log is this instead. */
+    const withLog = (job: string, lines: string[]) =>
+      addDetails(workflows([]), ({ name }: { name: string }) => (name === job ? lines.join("\n") : logOf({ name })));
+
+    it("records the counts, budgets, tools and missing signature", () => {
+      const summary = addDetails(workflows([]), logOf);
+      expect(overall(summary, installers)).toBe("passed");
+      const record = text(summary);
+      for (const line of [
+        "CI, test: 399 passed | 2 skipped (401)", "Skipped: tests/format-fixtures.test.ts (7 tests | 1 skipped)\n",
+        "CI, test: case 8: 55 of 70 MB, 0.2 of 2 s", "mutation (1): 138 of 174 changes noticed by the tests, 36 accepted",
+        "dependency-audit: audit-all.json: zero", "songseal-windows): not signed", "offline-linux: 3 passed",
+        "installed app (macos-15-intel): 20 passed", "CI, test: ubuntu-24.04 20261129.29.1, Node 24.21.0",
+      ]) expect(record).toContain(line);
+      expect(readLog(logOf({ name: "build" })).electron).toEqual(["45.8.2"]);
+    });
+
+    it.each([
+      "test", "gate", "dependency-audit", "mutation (2)", "android", "ios", "offline-linux",
+      "desktop (macos-latest, desktop:dist:mac)", "installed app (windows-latest)", "songs from other systems (ubuntu-latest)",
+    ])("does not pass when %s says nothing, or leaves something out", (name) => {
+      expect(overall(withLog(name, []), installers)).toBe("incomplete");
+      expect(text(withLog(name, []))).toContain(`missing from the log: ${name}: `);
+      expect(overall(withLog(name, linesOf(name).slice(0, -1)), installers)).toBe("incomplete");
+    });
+
+    it.each([
+      ["test", "      Tests  3 failed | 396 passed (399)", "failed"],
+      ["test", "OVER  case 9: 99 of 70 MB, 0.2 of 2 s", "failed"],
+      ["mutation (1)", "5 not noticed. Add a test for each, or say why it is harmless.", "failed"],
+      ["dependency-audit", "qa-evidence/audit-all.json: 4 high", "failed"],
+    ])("fails when the log of %s says: %s", (name, line, expected) => {
+      expect(overall(withLog(name, [...linesOf(name), line]), installers)).toBe(expected);
+    });
+
+    it("keeps no control characters", () => {
+      expect(readLog("pass  a\u001b]0;title\u0007 b\u007f  (0.1 s)").appChecks).toEqual(["a]0;title b  (0.1 s)"]);
+    });
+
+    it("notices mutations that do not add up, and a log that cannot be fetched", () => {
+      expect(overall(withLog("mutation (1)", ["0 of 175 changes noticed by the tests in 2s.", "36 known to be harmless."]), installers)).toBe("incomplete");
+      const unread = addDetails(workflows([]), () => { throw new Error("HTTP 500"); });
+      expect(overall(unread, installers)).toBe("incomplete");
+      expect(text(unread)).toContain("gate: the log could not be read");
+    });
+
+  });
+
   it("expects exactly the jobs in the workflow files", () => {
-    const names = ["ci", "qualification", "build-mobile", "release-desktop"].map((file) => {
-      const workflow = parse(readFileSync(`.github/workflows/${file}.yml`, "utf8"));
-      const jobs = Object.entries<{ name?: string; strategy?: { matrix: { os?: string[]; include?: Record<string, string>[] } } }>(workflow.jobs);
+    const names = readdirSync(".github/workflows").flatMap((file) => {
+      const workflow = parse(readFileSync(`.github/workflows/${file}`, "utf8"));
+      if (workflow.name in LEFT_OUT) return [];
+      const jobs = Object.entries<{ name?: string; strategy?: { matrix: { os?: string[]; part?: number[]; include?: Record<string, string>[] } } }>(workflow.jobs);
       const expanded = jobs.flatMap(([key, { name, strategy }]) => {
         if (!strategy) return [name ?? key];
-        const rows = strategy.matrix.include ?? strategy.matrix.os!.map((os) => ({ os }));
+        const { include, os, part } = strategy.matrix;
+        const rows: Record<string, string>[] = include ?? os?.map((value) => ({ os: value })) ?? part!.map((value) => ({ part: `${value}` }));
         return rows.map((row) => name?.replace("${{ matrix.os }}", row.os!) ?? `${key} (${Object.values(row).join(", ")})`);
       });
-      return [workflow.name, expanded.filter((name) => file !== "release-desktop" || !NOT_CHECKS.includes(name)).sort()];
+      return [[workflow.name, expanded.filter((name) => workflow.name !== MAIN || !NOT_CHECKS.includes(name)).sort()]];
     });
     const expected = Object.entries<string[]>(EXPECTED).map(([name, jobs]) => [name, [...jobs].sort()]);
-    expect(names).toEqual(expected);
+    expect(Object.fromEntries(names)).toEqual(Object.fromEntries(expected));
   });
 
   it.each([
