@@ -3,7 +3,7 @@ import type { PcmAudio } from "../src/lib/wav";
 import { decodeAudioFile, decodeEncodedWav, decodeEncodedWavBytes } from "../src/lib/audio-decode";
 import { assertAudioFileSize, declaredChannels, isWebm, maxAudioFileBytes } from "../src/lib/audio-limits";
 import { bytesToBits, crc32 } from "../src/lib/bytes";
-import { AES_KEY_BYTES, IV_BYTES, PBKDF2_ITERATIONS, SALT_BYTES, STEGO_KEY_BYTES } from "../src/lib/crypto";
+import { AES_KEY_BYTES, encryptMessage, IV_BYTES, PBKDF2_ITERATIONS, SALT_BYTES, STEGO_KEY_BYTES } from "../src/lib/crypto";
 import {
   assertContactCapacity,
   assertHistoryCapacity,
@@ -11,6 +11,7 @@ import {
   assertMessengerAggregateAttachmentBytes,
   assertMessengerAttachmentSize,
   assertVaultBackupImportSize,
+  formatStorage,
   MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES,
   MAX_MESSENGER_ATTACHMENT_BYTES,
   MAX_MESSENGER_CONTACTS,
@@ -18,11 +19,14 @@ import {
   MAX_MESSENGER_ITEMS_PER_MAILBOX,
   MAX_VAULT_BACKUP_IMPORT_BYTES,
 } from "../src/lib/messenger/limits";
-import { domainSeed, selectUniqueIndicesV1 } from "../src/lib/prng";
+import { domainSeed, forEachScatterIndexKeystream, selectUniqueIndicesV1 } from "../src/lib/prng";
 import { EncryptVerificationError, runDecryptPipeline, runEncryptPipeline } from "../src/lib/songseal-pipeline";
 import * as stego from "../src/lib/stego";
 import { MAX_VAULT_PBKDF2_ITERATIONS, MIN_VAULT_CIPHERTEXT_BYTES, MIN_VAULT_PBKDF2_ITERATIONS } from "../src/lib/vault-kdf";
 import { durationSeconds, encodeWav, isWavBuffer, parseWav, wavBitsPerSample, WavError } from "../src/lib/wav";
+import { forge } from "./helpers/forged-songs";
+
+vi.mock("../src/lib/prng", { spy: true });
 
 vi.mock("../src/lib/stego", async (original) => {
   const real = await original<typeof stego>();
@@ -77,6 +81,12 @@ describe("limits, exactly at the edge", () => {
     }
     for (const count of [-1, NaN, Infinity]) expect(() => stego.assertSampleCountWithinLimits(count)).toThrow("could not be read");
     expect(() => stego.assertSampleCountWithinLimits(0)).not.toThrow();
+  });
+});
+
+describe("storage sizes shown to the user", () => {
+  it.each([[1.5, "1.5 MiB"], [10.4, "10 MiB"], [1023, "1023 MiB"], [1024, "1 GiB"], [4096, "4 GiB"]])("shows %f MiB as %s", (mib, text) => {
+    expect(formatStorage(mib * 1024 * 1024)).toBe(text);
   });
 });
 
@@ -282,6 +292,50 @@ describe("sealing and opening", () => {
     expect(await stego.extractMessage(await seal(samples, most, "pw", 1), "pw")).toBe(most);
   });
 
+  it("needs a password for the old v1 encryption too", async () => {
+    await expect(encryptMessage("", "hello", 1)).rejects.toThrow("password is required");
+  });
+
+  // Songseal never seals an empty message, but another program can, and these are the smallest sizes the format allows.
+  it.each([2, 3, 4] as const)("opens the shortest v%i message, in the shortest song that holds one", async (version) => {
+    const inner = Uint8Array.of(version, 1, 0, 0, 0, 0);
+    for (const length of [128 + 38 * 8, 1000]) {
+      expect(await stego.extractMessage(await forge(version, pcm(length).samples, "pw", inner, null), "pw")).toBe("");
+    }
+    expect([431, 432].map(stego.maxPayloadBytesV4)).toEqual([0, 38]);
+  });
+
+  it("refuses a song of the wrong length before the slow password step", async () => {
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    try {
+      for (const length of [0, 127, 128, 431]) {
+        await expect(stego.extractMessage(pcm(length).samples, "pw")).rejects.toMatchObject({ code: "CAPACITY" });
+      }
+      vi.stubGlobal("window", { Capacitor: { isNativePlatform: () => true } });
+      const long = { length: stego.MOBILE_MAX_SAMPLE_COUNT + 1 } as Int16Array;
+      await expect(stego.embedMessage(long, "hello", "pw")).rejects.toThrow("too long on this device");
+      await expect(stego.extractMessage(long, "pw")).rejects.toThrow("too long on this device");
+      expect(derive).not.toHaveBeenCalled();
+    } finally {
+      derive.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // A wrong password reads a random length of up to 4 GB, so this happens on almost every wrong password.
+  it.each([3, 4] as const)("never sets memory aside for a v%i length the song cannot hold", async (version) => {
+    const { samples } = pcm(1000);
+    const most = (1000 - 128) / 8 - 4;
+    for (const claimed of [most + 1, 1000, 0xffffffff]) {
+      const forged = await forge(version, samples, "pw", new Uint8Array(6), claimed);
+      vi.mocked(forEachScatterIndexKeystream).mockClear();
+      await expect(stego.extractMessage(forged, "pw")).rejects.toMatchObject({ code: "AUTH_FAILED" });
+      const bits = vi.mocked(forEachScatterIndexKeystream).mock.calls.map(([, count]) => count);
+      expect(bits.length).toBeGreaterThan(0);
+      expect(Math.max(...bits), `${claimed} bytes claimed`).toBeLessThanOrEqual((most + 4) * 8);
+    }
+  });
+
   it("accepts only salts and IVs of the right length", async () => {
     for (const [salt, iv] of [[15, 12], [17, 12], [16, 11], [16, 13]] as const) {
       const entropy = { salt: new Uint8Array(salt), iv: new Uint8Array(iv) };
@@ -292,6 +346,17 @@ describe("sealing and opening", () => {
   it("refuses to hand over a song that opens to a different message", async () => {
     vi.mocked(stego.extractMessage).mockResolvedValueOnce("hellp");
     await expect(runEncryptPipeline({ pcm: pcm() }, "hello", "pw")).rejects.toBeInstanceOf(EncryptVerificationError);
+  });
+
+  it("reports progress that only moves forward, from nothing to done", async () => {
+    const wav = new File([encodeWav(pcm())], "song.wav");
+    const seen: number[] = [];
+    const onProgress = ({ percent }: { percent: number }) => void seen.push(percent);
+    const { encodedWav } = await runEncryptPipeline({ file: wav }, "hello", "pw", { onProgress });
+    expect(seen).toEqual([0, 25, 25, 35, 45, 75, 75, 88, 88, 100, 100]);
+    seen.length = 0;
+    await runDecryptPipeline(new File([encodedWav], "sealed.wav"), "pw", { onProgress });
+    expect(seen).toEqual([0, 25, 25, 100]);
   });
 
   it("stops at every stage once cancelled", async () => {

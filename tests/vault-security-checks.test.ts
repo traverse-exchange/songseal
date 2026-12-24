@@ -31,6 +31,21 @@ describe("vault contents", () => {
     expect(parseVaultPayload([null, "x"]).entries).toMatchObject([{ label: "" }, { label: "" }]);
   });
 
+  it("still opens with a damaged record or Messenger part, which becomes an empty one", () => {
+    const read = (messenger: unknown) => parseVaultPayload({ entries: [], messenger }).messenger;
+    for (const bad of [null, undefined, 1, "x"]) {
+      expect(read(bad), `${bad}`).toEqual(defaultMessengerState());
+      expect(read({ settings: bad }).settings, `${bad}`).toEqual({ saveMessageHistory: false });
+      const messenger = read({ settings: { saveMessageHistory: true }, contacts: [bad], inbox: [bad], outbox: [bad], history: [bad] });
+      expect(messenger, `${bad}`).toMatchObject({
+        contacts: [{ displayName: "", password: "" }],
+        inbox: [{ filename: "received.wav", sizeBytes: 0, status: "sealed" }],
+        outbox: [{ filename: "songseal-encoded.wav", sizeBytes: 0, markedSent: false }],
+        history: [{ body: "" }],
+      });
+    }
+  });
+
   it("must not come from a newer version", () => {
     expect(VAULT_INNER_SCHEMA_VERSION).toBe(3);
     expect(() => parseVaultPayload({ schemaVersion: 3, entries: [] })).not.toThrow();
@@ -77,6 +92,9 @@ describe("sealing a vault", () => {
     await expect(sealVault("", empty())).rejects.toThrow("master passphrase is required");
     await expect(sealVault("master", empty(), 99_999)).rejects.toThrow("unsupported KDF");
     await expect(sealVault("master", empty(), 2_000_001)).rejects.toThrow("unsupported KDF");
+    for (const iterations of [600_000.5, NaN, Infinity, "600000"]) {
+      await expect(sealVault("master", empty(), iterations as number), `${iterations}`).rejects.toThrow("unsupported KDF");
+    }
     const blob = await sealVault("master", empty());
     expect(blob.iterations).toBe(600_000);
     await expect(openVault("", blob)).rejects.toThrow("master passphrase is required");
@@ -187,6 +205,32 @@ describe("creating and restoring", () => {
         if (moment !== "after applying") expect(await listMessengerBlobIds("outbox")).toEqual(["a"]);
       }
     }
+  });
+
+  it("drops an overtaken restore or unlock even when the songs cannot be listed", async () => {
+    const blob = await sealVault("master", empty());
+    await saveVaultBlob(blob);
+    const open = indexedDB.open.bind(indexedDB);
+    vi.spyOn(indexedDB, "open").mockImplementation((name, version) => {
+      if (name === "songseal-messenger-blobs") throw new Error("unreadable");
+      return open(name, version);
+    });
+    const applyMemory = vi.fn();
+    const unlocking = unlockExistingVaultFromDisk("master", beginVaultLifecycle(), applyMemory);
+    beginVaultLifecycle();
+    await expect(unlocking).rejects.toThrow("superseded");
+    expect(applyMemory).not.toHaveBeenCalled();
+
+    const restoring = restoreVaultBackupFromFile({
+      masterPassphrase: "master",
+      backupJson: blob,
+      fileSizeBytes: 1,
+      lifecycle: beginVaultLifecycle(),
+      readMemory: () => ({ entries: [], messenger: defaultMessengerState() }),
+      applyMemory: () => void beginVaultLifecycle(),
+      confirmReplace: () => true,
+    });
+    await expect(restoring).rejects.toThrow("superseded");
   });
 
   it("says when there is no vault to unlock", async () => {
