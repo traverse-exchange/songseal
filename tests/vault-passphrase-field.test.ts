@@ -82,6 +82,15 @@ describe("the vault is always saved under the passphrase that opened it", () => 
     expect(await savedLabels(MASTER)).toEqual(["in backup"]);
   }, 60_000);
 
+  it("when its accents are typed the other way", async () => {
+    await vault.saveVaultBlob(await vault.sealVault("caf\u00e9", { entries: [] } as never));
+    field().value = "cafe\u0301";
+    submit("vault-locked");
+    await status(/Vault unlocked/);
+    await savePassword("one");
+    expect(await savedLabels("caf\u00e9")).toEqual(["one"]);
+  }, 60_000);
+
   it("and the box is emptied once the vault is open", async () => {
     await open("create", EDITED);
     expect(field().value).toBe("");

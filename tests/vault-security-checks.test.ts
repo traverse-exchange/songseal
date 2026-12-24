@@ -133,6 +133,49 @@ describe("a vault that is locked while it is being saved", () => {
   });
 });
 
+describe("a master passphrase with accents", () => {
+  const composed = "caf\u00e9";
+  const decomposed = "cafe\u0301";
+  const unlock = (typed: string) => unlockExistingVaultFromDisk(typed, beginVaultLifecycle(), () => {});
+
+  it("opens the vault however it was typed, and says which form to save under", async () => {
+    for (const saved of [composed, decomposed]) {
+      await saveVaultBlob(await sealVault(saved, empty()));
+      for (const typed of [composed, decomposed]) {
+        expect((await unlock(typed)).masterPassphrase).toBe(saved);
+      }
+      await expect(unlock("cafe")).rejects.toThrow("Check the master passphrase");
+    }
+  });
+
+  it("opens a backup from another device, and keeps this vault's own form", async () => {
+    const backupJson = await sealVault(decomposed, empty());
+    await saveVaultBlob(await sealVault(composed, empty()));
+    const result = await restoreVaultBackupFromFile({
+      masterPassphrase: composed,
+      backupJson,
+      fileSizeBytes: 1,
+      lifecycle: beginVaultLifecycle(),
+      readMemory: () => ({ entries: [], messenger: defaultMessengerState() }),
+      applyMemory: () => {},
+      confirmReplace: () => true,
+    });
+    expect(result).toEqual({ restored: true, songsWithoutAudio: 0 });
+    await expect(openVault(composed, (await loadVaultBlob())!)).resolves.toBeDefined();
+  });
+
+  it("tries no other form when the passphrase was right or has no accents", async () => {
+    const decrypt = vi.spyOn(crypto.subtle, "decrypt");
+    await saveVaultBlob(await sealVault("plain", empty()));
+    await expect(unlock("other")).rejects.toThrow("Check the master passphrase");
+    expect(decrypt).toHaveBeenCalledTimes(1);
+    await saveVaultBlob(await sealVault(composed, { schemaVersion: 4, entries: [] } as never));
+    await expect(unlock(composed)).rejects.toThrow("newer Songseal version");
+    expect(decrypt).toHaveBeenCalledTimes(2);
+    decrypt.mockRestore();
+  });
+});
+
 describe("creating and restoring", () => {
   it("never replaces an existing vault with a new one", async () => {
     await createNewVaultOnDevice("master", defaultMessengerState());
