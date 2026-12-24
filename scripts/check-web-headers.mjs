@@ -57,7 +57,8 @@ for (const [name, [path, options]] of Object.entries(cases)) {
   } catch (error) {
     // With no answer there is no page to misuse, but nothing was checked either.
     report[name] = { status: null, unchecked: error.message };
+    failed = true;
   }
 }
-console.log(JSON.stringify({ site: base.href, passed: !failed, responses: report }, null, 2));
+console.log(JSON.stringify({ site: base.href, allHeadersPresent: !failed, responses: report }, null, 2));
 process.exitCode = failed ? 1 : 0;

@@ -68,6 +68,10 @@ PACKET = re.compile(r"^\S+ \((?P<meta>.*?)\) (?P<family>IP6?) (?P<source>\S+) > 
 OWNER = re.compile(r"(?:^|, )e?proc (?P<name>.*?):(?P<pid>\d+)(?=, |$)")
 
 
+ANY_OWNER = re.compile(r"\be?proc (?P<name>.*?):\d+")
+NO_PROCESS = "(no process recorded)"
+
+
 def split_endpoint(text, family):
     """tcpdump writes address.port, and leaves the port out for protocols without one."""
     parts = text.rsplit(".", 1)
@@ -97,9 +101,21 @@ def parse_pktap(lines):
         if is_local(remote) and not (is_local(source) and is_local(target)):
             remote, port = (target, target_port) if inbound else (source, source_port)
         kind = "dns" if 53 in (source_port, target_port) else "packet"
-        for name, pid in owners:
+        # Traffic the kernel ties to no process is still listed, so it shows up as unexplained.
+        for name, pid in owners or {(NO_PROCESS, 0)}:
             events.append(event(name, pid, kind, remote, port, packet["rest"][:200]))
     return events, unparsed
+
+
+def check_unreadable(lines, matches):
+    """An unreadable line about the application is a gap in its record. The rest are counted by kind."""
+    errors, others = [], Counter()
+    for line in lines:
+        if any(matches(m["name"]) for m in ANY_OWNER.finditer(line)):
+            errors.append("Unreadable capture line: " + line[:300])
+        else:
+            others[re.sub(r"^.*?\)\s*", "", line).split(",")[0].split(" ")[0][:20]] += 1
+    return errors, dict(others.most_common(20))
 
 
 BUFFER_LIMIT = "debug.bpf_maxbufsize"  # macOS quietly shrinks a larger capture buffer to this.
@@ -148,8 +164,7 @@ class MacObserver:
             problems.append("Capture totals missing or packets dropped: " + log.strip()[-300:])
         with self.capture.open(errors="replace") as lines:
             events, unparsed = parse_pktap(lines)
-        problems += ["Unreadable capture line: " + line[:300] for line in unparsed if "ongseal" in line]
-        return events, problems
+        return events, unparsed, problems
 
 
 # --- Windows ---------------------------------------------------------------
@@ -225,7 +240,7 @@ class WindowsObserver:
             problems.append("Audit records were lost or the log was cleared")
         security = self.query("Security", (4688, 5156, 5157), "security.xml")
         dns = self.query(DNS_LOG, (3006,), "dns.xml")
-        return parse_windows(security, dns), problems
+        return parse_windows(security, dns), [], problems
 
 
 # --- Shared ----------------------------------------------------------------
@@ -296,10 +311,12 @@ def main():
                                  check=True, capture_output=True, text=True)
         status, running = run_and_watch(command)
     finally:
-        events, problems = observer.stop()
+        events, unparsed, problems = observer.stop()
 
     matches = name_matcher(options.application)
     own, errors = check_application(events, matches, running)
+    unreadable, other_unreadable = check_unreadable(unparsed, matches)
+    problems += unreadable
     problems += check_control(events, int(control.stdout), name)
     marked = check_marker(events, options.marker) if options.marker else []
     if options.marker and not check_marker(events, name):
@@ -312,6 +329,8 @@ def main():
         "application_seen_running": sorted(name for name in running if matches(name)),
         "application_processes": sorted({f"{e['process']}:{e['pid']}" for e in own}),
         "application_outside_activity": errors[:50],
+        # Mostly protocols without an address, such as ARP.
+        "other_unreadable_lines": other_unreadable,
         "marker": options.marker,
         "marked_activity_in_any_process": marked[:50],
         "problems": problems[:50],
