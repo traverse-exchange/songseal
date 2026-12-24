@@ -188,6 +188,7 @@ jobs:
           trap 'kill "$preview_pid" 2>/dev/null || true' EXIT
           npx --no-install wait-on http://127.0.0.1:43123
           node scripts/runtime-smoke.mjs | tee qa-evidence/browser-runtime.log
+          node scripts/check-web-headers.mjs | tee qa-evidence/web-headers.json
       - name: Hostile page code in the web build
         if: always()
         run: |
@@ -203,4 +204,42 @@ jobs:
           path: |
             qa-evidence/
             network-evidence/
+          if-no-files-found: error
+  browsers:
+    needs: dependency-audit
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: safari
+          - browser: firefox
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.21.0"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Hostile page code in the web build
+        run: |
+          set -o pipefail
+          mkdir -p qa-evidence
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/songseal-probe.test
+          if [ "${{ matrix.browser }}" = safari ]; then sudo safaridriver --enable; fi
+          node scripts/web-isolation-probe.mjs "${{ matrix.browser }}" | tee qa-evidence/web-isolation.json
+      - name: Record exact build
+        if: always()
+        run: node scripts/record-build-evidence.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: browser-${{ matrix.browser }}-evidence
+          path: qa-evidence/
           if-no-files-found: error

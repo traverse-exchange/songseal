@@ -149,6 +149,14 @@ try {
       return {contextIsolation:p.contextIsolation,nodeIntegration:p.nodeIntegration,sandbox:p.sandbox,spellcheck:BrowserWindow.getAllWindows()[0].webContents.session.isSpellCheckerEnabled()};
     });
     assert.deepEqual(prefs,{contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false});
+    const permissions = await page.evaluate(async () => {
+      const names = ['microphone','camera','geolocation','notifications','clipboard-read','midi','local-fonts','idle-detection','clipboard-write','persistent-storage'];
+      const granted = [];
+      for (const name of names) if ((await navigator.permissions.query({name})).state !== 'denied') granted.push(name);
+      const listening = await navigator.mediaDevices.getUserMedia({audio:true}).then(() => true, () => false);
+      return {granted, listening, kept:await navigator.storage.persist()};
+    });
+    assert.deepEqual(permissions,{granted:['clipboard-write','persistent-storage'],listening:false,kept:true});
   }
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);

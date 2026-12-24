@@ -7,6 +7,10 @@ the process behind every system name lookup.
 macOS: packet capture on the pktap interface labels every packet with its process,
 and with the process a system service such as the DNS resolver is working for.
 
+A system service that does not say whom it works for is recorded under its own name.
+With --marker, traffic that carries a name only the application was given fails the
+check whichever process sent it. The control's own name shows that such names are seen.
+
 A control process first makes known local and outside connections. If any of them is
 missing from the record, or the record may be incomplete, the check fails. It also
 fails if the application under test reached anything but this machine.
@@ -253,6 +257,12 @@ def check_application(events, matches, running=()):
     return own, errors
 
 
+def check_marker(events, marker):
+    """Traffic for a name that only the application was given, in any process."""
+    return [f"{e['process']}:{e['pid']} {e['remote']} {e['detail']}".strip()
+            for e in events if marker in e["remote"].lower() or marker in e["detail"].lower()]
+
+
 def run_and_watch(command):
     """Run the command, noting on macOS which programs were running meanwhile."""
     process, running = subprocess.Popen(command), set()
@@ -268,6 +278,7 @@ def run_and_watch(command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--application", required=True, action="append", help="Process name to check, or its start followed by *. Repeat for more")
+    parser.add_argument("--marker", help="Text, in lower case, that no process may look up")
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     options = parser.parse_args()
@@ -290,14 +301,19 @@ def main():
     matches = name_matcher(options.application)
     own, errors = check_application(events, matches, running)
     problems += check_control(events, int(control.stdout), name)
+    marked = check_marker(events, options.marker) if options.marker else []
+    if options.marker and not check_marker(events, name):
+        problems.append("Control name not observed in any process")
     if status:
         problems.append(f"The command failed with status {status}")
     report = {
-        "passed": not errors and not problems,
+        "passed": not errors and not problems and not marked,
         "application_events": len(own),
         "application_seen_running": sorted(name for name in running if matches(name)),
         "application_processes": sorted({f"{e['process']}:{e['pid']}" for e in own}),
         "application_outside_activity": errors[:50],
+        "marker": options.marker,
+        "marked_activity_in_any_process": marked[:50],
         "problems": problems[:50],
         # Other programs on the machine, for context. They are not judged.
         "other_outside_activity": dict(Counter(e["process"] for e in events if not matches(e["process"]) and not is_local(e["remote"])).most_common(20)),

@@ -90,5 +90,15 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(len(module.check_control(events[:index] + events[index + 1:], 9, "name.example.com")), 1)
         self.assertEqual(len(module.check_control(events, 10, "name.example.com")), 4)
 
+class MarkerTests(unittest.TestCase):
+    def test_marked_name_is_found_in_any_process(self):
+        events = [
+            module.event("mDNSResponder", 3, "dns", "10.0.0.1", 53, "1+ A? Probe-7.example.com. (31)"),
+            module.event("svchost.exe", 4, "dns", "probe-8.example.com", 53, "lookup"),
+            module.event("mDNSResponder", 3, "dns", "10.0.0.1", 53, "1+ A? apple.com. (31)"),
+        ]
+        self.assertEqual(len(module.check_marker(events, "probe-")), 2)
+        self.assertEqual(module.check_marker(events, "other-"), [])
+
 if __name__ == "__main__":
     unittest.main()

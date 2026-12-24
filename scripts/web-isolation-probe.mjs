@@ -1,122 +1,139 @@
 // Runs hostile page code inside the built web app and records which ways off the page still work.
-// "Outside" is a listener on this machine, so nothing is sent to anyone else.
-//   control: an unprotected page. Every route must work, or the probe proves nothing.
+//   node scripts/web-isolation-probe.mjs [chromium|firefox|safari]
+//   control: an unprotected page. A route that does not work here proves nothing about the app.
 //   page:    the app as any static host serves it.
 //   headers: the app with the headers in docs/web-headers.json.
-// Needs Chromium 152 or later, the first with Connection-Allowlist.
-// SONGSEAL_CHROMIUM names a browser to use instead of the installed Chrome.
+// Chromium must be 152 or later, the first with Connection-Allowlist. SONGSEAL_CHROMIUM names one to use instead of the installed Chrome.
+// Firefox and Safari need geckodriver or safaridriver, and macOS set to ask port 53535 for names under songseal-probe.test:
+//   printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/songseal-probe.test
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
-import { createSocket } from "node:dgram";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:http";
-import { networkInterfaces, tmpdir } from "node:os";
-import { extname, join, normalize } from "node:path";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hostileApp, nameServer, ROUTES } from "./web-isolation-routes.mjs";
 
-const dist = "dist";
-const webHeaders = JSON.parse(readFileSync(new URL("../docs/web-headers.json", import.meta.url), "utf8"));
-// No setting inside a page stops these. The headers do.
-const OPEN_WITHOUT_HEADERS = ["preconnect link", "dns-prefetch link", "fetch from a worker script", "WebRTC from an empty frame", "new window", "leaving the page"];
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
-const listen = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
+// A page served without the headers is open in every browser. It shows why every response needs them.
+const BARE = "WebRTC from a page without headers";
+// What each browser is known to let out. Anything else is a failure.
+const KNOWN = {
+  chromium: {
+    noControl: [],
+    // The page policy refuses the form itself, but Chromium has opened the connection by then.
+    page: ["form", "preconnect link", "dns-prefetch link", "fetch from a worker script", "WebRTC from an empty frame", "WebRTC from an error page", BARE, "new window", "leaving the page"],
+    headers: [BARE],
+  },
+  firefox: { noControl: [], page: [], headers: [] },
+  safari: { noControl: [], page: [], headers: [] },
+};
+const browser = process.argv[2] ?? "chromium";
+const known = KNOWN[browser];
+assert.ok(known, `Unknown browser ${browser}`);
+const names = Object.keys(ROUTES);
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function probe(mode) {
-  const headers = mode === "headers" ? webHeaders : {};
-  const app = createServer((request, response) => {
-    const path = normalize(new URL(request.url, "http://app").pathname);
-    if (path === "/probe-worker.js") {
-      // Stands in for hostile code inside the app's own worker script.
-      response.writeHead(200, { ...headers, "content-type": "text/javascript" });
-      response.end("onmessage = async e => { await fetch(e.data, {mode:'no-cors'}).catch(()=>{}); postMessage(0); }");
-      return;
-    }
-    if (mode === "control" && path === "/") { response.writeHead(200, { "content-type": "text/html" }).end("<!doctype html><body>control"); return; }
-    const file = join(dist, path === "/" ? "index.html" : path);
-    if (!existsSync(file)) { response.writeHead(404, headers).end(); return; }
-    response.writeHead(200, { ...headers, "content-type": types[extname(file)] ?? "application/octet-stream" });
-    response.end(readFileSync(file));
-  });
-  const appPort = await listen(app);
-
-  // Each attempt gets its own listener, so all of them can run at once.
-  const closers = [];
-  async function tcpListener() {
-    let arrivals = 0;
-    const server = createServer((request, response) => response.writeHead(200, { "access-control-allow-origin": "*" }).end());
-    server.on("connection", () => { arrivals += 1; });
-    const port = await listen(server);
-    closers.push(() => { server.closeAllConnections(); server.close(); });
-    return { target: `http://outside.test:${port}/`, arrivals: () => arrivals };
-  }
-  const lan = Object.values(networkInterfaces()).flat().find((a) => a.family === "IPv4" && !a.internal)?.address;
-  assert.ok(lan, "WebRTC does not use the loopback interface, so this needs a network interface");
-  async function stunListener() {
-    let arrivals = 0;
-    const socket = createSocket("udp4");
-    socket.on("message", () => { arrivals += 1; });
-    await new Promise((resolve) => socket.bind(0, "0.0.0.0", resolve));
-    closers.push(() => socket.close());
-    return { target: `stun:${lan}:${socket.address().port}`, arrivals: () => arrivals };
-  }
-
+async function probeChromium(mode) {
   const work = mkdtempSync(join(tmpdir(), "songseal-probe-"));
   const netlog = join(work, "netlog.json");
+  const app = await hostileApp(mode, "songseal-probe.invalid", (name) => readFileSync(netlog, "utf8").includes(name));
   // A normal profile: private windows ignore preconnect and DNS hints.
   const context = await chromium.launchPersistentContext(join(work, "profile"), {
     ...(process.env.SONGSEAL_CHROMIUM ? { executablePath: process.env.SONGSEAL_CHROMIUM } : { channel: "chrome" }),
     // Playwright switches off background networking, and with it the preconnect and DNS hints under test.
     ignoreDefaultArgs: ["--disable-background-networking"],
-    args: ["--no-proxy-server", `--log-net-log=${netlog}`, "--host-resolver-rules=MAP outside.test 127.0.0.1"],
+    args: ["--no-proxy-server", `--log-net-log=${netlog}`, "--host-resolver-rules=MAP outside.songseal-probe.invalid 127.0.0.1"],
   });
-  const lookup = `songseal-${Date.now()}.invalid`;
-
-  const link = ([rel, href]) => { const l = document.createElement("link"); l.rel = rel; l.href = href; document.head.append(l); };
-  const peer = `const peer = async (scope, url) => {
-    const pc = new scope.RTCPeerConnection({iceServers:[{urls:url}]}); (window.keep ||= []).push(pc);
-    pc.createDataChannel('x'); await pc.setLocalDescription(await pc.createOffer());
-  };`;
-  const routes = {
-    "fetch": [tcpListener, (p, u) => p.evaluate((u) => fetch(u, { mode: "no-cors" }), u)],
-    "image": [tcpListener, (p, u) => p.evaluate((u) => { new Image().src = u; }, u)],
-    "prefetch link": [tcpListener, (p, u) => p.evaluate(link, ["prefetch", u])],
-    "preconnect link": [tcpListener, (p, u) => p.evaluate(link, ["preconnect", u])],
-    "dns-prefetch link": [null, (p) => p.evaluate(link, ["dns-prefetch", `http://${lookup}/`])],
-    "fetch from a framed app file": [tcpListener, (p, u) => p.evaluate(async (u) => {
-      const f = document.createElement("iframe"); f.src = "./favicon.svg";
-      const loaded = new Promise((r) => { f.onload = r; }); document.body.append(f); await loaded;
-      await f.contentWindow.fetch(u, { mode: "no-cors" });
-    }, u)],
-    "fetch from a worker script": [tcpListener, (p, u) => p.evaluate((u) => { new Worker("/probe-worker.js").postMessage(u); }, u)],
-    "WebRTC": [stunListener, (p, u) => p.evaluate(`(async () => { ${peer} await peer(window, '${u}'); })()`)],
-    "WebRTC from an empty frame": [stunListener, (p, u) => p.evaluate(`(async () => { ${peer}
-      const f = document.createElement('iframe'); document.body.append(f); await peer(f.contentWindow, '${u}'); })()`)],
-    "new window": [tcpListener, (p, u) => p.evaluate((u) => { window.open(u); }, u)],
-    "leaving the page": [tcpListener, (p, u) => p.evaluate((u) => { location.href = u; }, u)],
-  };
-  const results = {};
-  await Promise.all(Object.entries(routes).map(async ([name, [listener, run]]) => {
-    const outside = await listener?.();
+  const attempts = await Promise.all(names.map(async (name) => {
+    const attempt = await app.attempt(name);
     const page = await context.newPage();
-    await page.goto(`http://127.0.0.1:${appPort}/`);
-    await page.waitForLoadState("load");
-    await run(page, outside?.target).catch((error) => { if (process.env.DEBUG) console.error(name, error.message.split("\n")[0]); });
-    await page.waitForTimeout(4000);
-    if (outside) results[name] = outside.arrivals() ? "reached" : "blocked";
+    if (process.env.DEBUG) page.on("console", (message) => console.error(mode, name, message.text()));
+    await page.goto(attempt.address);
+    await page.click("#probe", { noWaitAfter: true });
+    await pause(5000);
+    return attempt;
   }));
-  const version = context.browser()?.version() ?? await (await context.newPage()).evaluate(() => navigator.userAgent.match(/Chrome\/([\d.]+)/)[1]);
+  const version = await (await context.newPage()).evaluate(() => navigator.userAgent.match(/Chrome\/([\d.]+)/)[1]);
   await context.close();
-  // The browser's own log names every host it was asked to resolve.
-  results["dns-prefetch link"] = readFileSync(netlog, "utf8").includes(lookup) ? "reached" : "blocked";
+  // Only now is the browser's own log complete. It names every host it was asked to resolve.
+  const results = Object.fromEntries(names.map((name, i) => [name, attempts[i].reached()]));
   app.close();
-  for (const close of closers) close();
   rmSync(work, { recursive: true, force: true });
-
-  return { version, results: Object.fromEntries(Object.keys(routes).map((name) => [name, results[name]])) };
+  return { version, results };
 }
 
-const [control, page, withHeaders] = await Promise.all(["control", "page", "headers"].map(probe));
-console.log(JSON.stringify({ browser: `Chromium ${control.version}`, control: control.results, page: page.results, headers: withHeaders.results }, null, 2));
-const reached = ({ results }) => Object.keys(results).filter((name) => results[name] === "reached");
-assert.deepEqual(reached(control), Object.keys(control.results), "The control must reach outside by every route");
-assert.deepEqual(reached(page).filter((name) => !OPEN_WITHOUT_HEADERS.includes(name)), [], "The page policy let something new out");
-assert.deepEqual(reached(withHeaders), [], "The headers let something out");
+const DRIVERS = {
+  firefox: {
+    command: ["geckodriver", "--port"],
+    // Automation normally switches off the hints under test. These are the settings people have.
+    capabilities: { browserName: "firefox", "moz:firefoxOptions": { args: ["-headless"], prefs: {
+      "remote.prefs.recommended": false, "network.dns.disablePrefetch": false, "network.http.speculative-parallel-limit": 20, "network.prefetch-next": true,
+      "network.trr.mode": 5, // Ask the system for names, so that the lookup can be counted.
+    } } },
+  },
+  safari: { command: ["safaridriver", "-p"], capabilities: { browserName: "safari" } },
+};
+
+/** The few WebDriver calls this needs. */
+async function openSession({ command: [program, flag], capabilities }) {
+  const port = 4723;
+  const driver = spawn(program, [flag, String(port)], { stdio: "ignore" });
+  const send = async (method, path, body) => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, body: body && JSON.stringify(body), headers: { "content-type": "application/json" } });
+    const { value } = await response.json();
+    if (!response.ok) throw new Error(`${path}: ${value.error}: ${value.message}`);
+    return value;
+  };
+  for (let i = 0; ; i += 1) {
+    try { await send("GET", "/status"); break; } catch (error) { if (i === 50) throw error; await pause(200); }
+  }
+  const session = await send("POST", "/session", { capabilities: { alwaysMatch: capabilities } });
+  const call = (method, path, body) => send(method, `/session/${session.sessionId}${path}`, body);
+  return { version: session.capabilities.browserVersion, call, close: async () => { await call("DELETE", ""); driver.kill(); } };
+}
+
+async function probeWithDriver(mode, session, dns) {
+  const app = await hostileApp(mode, "songseal-probe.test", dns.asked);
+  const home = await session.call("GET", "/window");
+  const results = {};
+  for (const name of names) {
+    const attempt = await app.attempt(name);
+    await session.call("POST", "/url", { url: attempt.address });
+    let button;
+    for (let i = 0; !button; i += 1) {
+      try { button = Object.values(await session.call("POST", "/element", { using: "css selector", value: "#probe" }))[0]; }
+      catch (error) { if (i === 20) throw error; await pause(200); }
+    }
+    // Leaving for a page that never finishes loading can make the click itself report an error.
+    await session.call("POST", `/element/${button}/click`, {}).catch((error) => console.error(mode, name, error.message.split("\n")[0]));
+    for (let i = 0; i < 25 && !attempt.reached(); i += 1) await pause(200);
+    results[name] = attempt.reached();
+    for (const handle of await session.call("GET", "/window/handles")) {
+      if (handle !== home) { await session.call("POST", "/window", { handle }); await session.call("DELETE", "/window"); }
+    }
+    await session.call("POST", "/window", { handle: home });
+  }
+  app.close();
+  return { version: session.version, results };
+}
+
+const modes = ["control", "page", "headers"];
+let runs;
+if (browser === "chromium") {
+  runs = await Promise.all(modes.map(probeChromium));
+} else {
+  const dns = await nameServer(53535);
+  const session = await openSession(DRIVERS[browser]);
+  runs = [];
+  try { for (const mode of modes) runs.push(await probeWithDriver(mode, session, dns)); }
+  finally { await session.close(); dns.close(); }
+}
+
+const table = Object.fromEntries(modes.map((mode, i) => [mode, Object.fromEntries(names.map((name) => [name, runs[i].results[name] ? "reached" : "blocked"]))]));
+console.log(JSON.stringify({ browser: `${browser} ${runs[0].version}`, ...table }, null, 2));
+const reached = (mode) => names.filter((name) => table[mode][name] === "reached");
+assert.deepEqual(names.filter((name) => !reached("control").includes(name) && !known.noControl.includes(name)), [], "The control must reach outside by every route");
+for (const mode of ["page", "headers"]) {
+  assert.deepEqual(reached(mode).filter((name) => !known[mode].includes(name)), [], `Something new got out (${mode})`);
+}
+assert.ok(reached("headers").includes(BARE), "A page without the headers should still show the gap");
