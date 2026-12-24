@@ -12,7 +12,7 @@ The remaining temp -> rimraf 2 -> glob 7 path is replaced with a committed, MIT-
 
 ## Property-list parser remediation
 
-On 2026-12-21 the audit began reporting [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), uncontrolled recursion in the binary parser of plist before 5.0.1. The affected copies come from electron-builder and the Capacitor CLI. The CLI is listed as a production dependency, so its copy is also shipped inside the desktop installer, although the application code does not load it. Neither tool has a release that uses a fixed version, so plist is overridden to 5.0.1, the first fixed release.
+On 2026-12-21 the audit began reporting [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), uncontrolled recursion in the binary parser of plist before 5.0.1. The affected copies come from electron-builder and the Capacitor CLI. The CLI is listed as a production dependency, so npm audit --omit=dev also reports its copy. Neither copy is shipped in the desktop app: the electron-builder files list in package.json excludes node_modules, and the application code does not load plist. Neither tool has a release that uses a fixed version, so plist is overridden to 5.0.1, the first fixed release.
 
 plist 5 is an ES module, which Node 24 can load from the CommonJS build tools. It returns binary data as Uint8Array instead of Buffer. That can affect native-run when it deploys to a connected iPhone; this project does not use that path. Remove the override when the build tools adopt a fixed version.
 
