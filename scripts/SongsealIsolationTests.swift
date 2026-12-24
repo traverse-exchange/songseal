@@ -75,7 +75,12 @@ final class SongsealIsolationTests: XCTestCase {
         const worker = async prefix => {
           const files = window.Capacitor.Plugins.Filesystem, path = 'exports/1/probe.js', directory = 'CACHE';
           const code = `postMessage('started'); fetch('${url}', {mode: 'no-cors'}).catch(() => {}); ${transport}`;
-          await soon(files.writeFile({path, directory, data: btoa(code), recursive: true}));
+          // The app clears old exports as it starts, so save again until the folder stays.
+          for (let kept = false, i = 0; !kept && i < 5; i += 1) {
+            await soon(files.writeFile({path, directory, data: btoa(code), recursive: true}));
+            await new Promise(r => setTimeout(r, 1000));
+            kept = (await soon(files.readdir({path: 'exports', directory})))?.files.some(f => f.name === '1');
+          }
           const saved = await soon(files.getUri({path, directory}));
           if (!saved) return 'no file';
           return await soon(new Promise(r => {

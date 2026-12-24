@@ -110,7 +110,7 @@ describe("the release evidence record", () => {
       mutation: ["138 of 174 changes noticed by the tests in 202s.", "36 known to be harmless."],
       build: ["  • packaging       platform=win32 arch=x64 electron=45.8.2 appOutDir=release",
         "  • no code signing certificate configured, signing is skipped  path=release"],
-      installed: ["pass  open a song  (0.3 s)", "pass  save a song  (0.3 s)"],
+      installed: Array.from({ length: 20 }, (_, index) => `pass  check ${index}  (0.3 s)`),
       songs: ["pass  open a song sealed on a  (0.3 s)", "pass  open a song sealed on b  (0.3 s)"],
     };
     const linesOf = (name: string) => logs[name] ?? logs[name.split(" ")[0]] ?? [];
@@ -127,7 +127,7 @@ describe("the release evidence record", () => {
         "CI, test: 399 passed | 2 skipped (401)", "Skipped: tests/format-fixtures.test.ts (7 tests | 1 skipped)\n",
         "CI, test: case 8: 55 of 70 MB, 0.2 of 2 s", "mutation (1): 138 of 174 changes noticed by the tests, 36 accepted",
         "dependency-audit: audit-all.json: zero", "songseal-windows): not signed", "offline-linux: 3 passed",
-        "installed app (macos-15-intel): 2 passed", "CI, test: ubuntu-24.04 20261129.29.1, Node 24.21.0",
+        "installed app (macos-15-intel): 20 passed", "CI, test: ubuntu-24.04 20261129.29.1, Node 24.21.0",
       ]) expect(record).toContain(line);
       expect(readLog(logOf({ name: "build" })).electron).toEqual(["45.8.2"]);
     });

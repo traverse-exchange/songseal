@@ -60,7 +60,8 @@ const requiredOf = (workflow, job) => ({
   "Build mobile": { android: { tests: 1, network: 1 }, ios: { tests: 1, network: 2 } },
   "Release desktop": {
     gate: { tests: 1 },
-    ...Object.fromEntries(EXPECTED["Release desktop"].filter((name) => /^installed app|^songs from/.test(name)).map((name) => [name, { appChecks: 2 }])),
+    ...Object.fromEntries(EXPECTED["Release desktop"].flatMap((name) =>
+      name.startsWith("installed app") ? [[name, { appChecks: 20 }]] : name.startsWith("songs from") ? [[name, { appChecks: 2 }]] : [])),
   },
 })[workflow]?.[job] ?? {};
 
