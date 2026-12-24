@@ -6,6 +6,7 @@
 | [THREAT_MODEL.md](../THREAT_MODEL.md) | What Songseal protects against and known limitations |
 | [PRIVACY.md](../PRIVACY.md) | Privacy policy (draft) |
 | [REVIEW_GUIDE.md](./REVIEW_GUIDE.md) | Starting point for an independent security reviewer |
+| [STORAGE_INVARIANTS.md](./STORAGE_INVARIANTS.md) | What must stay true of the vault, songs and session, and how it is checked |
 | [CRYPTO_ROADMAP.md](./CRYPTO_ROADMAP.md) | Planned future cryptography (random keys, Argon2id) — not shipped yet |
 | [PHASE1_MESSENGER.md](./PHASE1_MESSENGER.md) | Phase 1 local Messenger layer (draft) |
 | [PUBLIC_BETA_PRERELEASE.md](./PUBLIC_BETA_PRERELEASE.md) | Beta tag/release preparation checklist (no tag yet) |
