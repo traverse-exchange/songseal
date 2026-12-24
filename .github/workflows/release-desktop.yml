@@ -308,6 +308,10 @@ jobs:
         run: |
           node scripts/release-evidence.mjs "$GITHUB_SHA" installers release-evidence
           cat release-evidence/evidence.md >> "$GITHUB_STEP_SUMMARY"
+          # The files expire, so the log carries a copy that can be kept elsewhere.
+          echo "::group::evidence.json"
+          jq -c . release-evidence/evidence.json
+          echo "::endgroup::"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: songseal-release-evidence
