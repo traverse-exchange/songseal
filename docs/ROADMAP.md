@@ -8,17 +8,31 @@ Finish and prove v4 before growing the protocol. Songseal’s goal is a verifiab
 
 Label it **Beta**, **Production**, or **Long term**. Link the issue, exact commit and artifact hash where applicable, platform and OS, test scope and result, and reviewer. Keep candidate results separate from final qualification; mark not applicable only with a reason. A green build or model review is evidence, not owner authorization or independent human approval. Keep superseded evidence. Use [#13](https://github.com/traverse-exchange/songseal/issues/13) as the release evidence register rather than duplicating its live status here.
 
+## Where the beta stands
+
+Written on 24 December 2026. [#13](https://github.com/traverse-exchange/songseal/issues/13) has the live status.
+
+The candidate is `8a18250`. Its automated checks passed ([record](evidence/8a18250.md)), and nothing has been released. What is left, in order:
+
+1. **Test on real devices.** Those exact files on Windows and Ubuntu first, then iPhone, Mac and Android. None has been tested yet.
+2. **Build one replacement.** It takes the fixes already waiting (accented song passwords, messages that start with a byte order mark, and a warning for damaged stored songs) and anything the device tests find. It needs new evidence, and the affected device tests again.
+3. **Human security review.** No reviewer has been chosen. Every review so far was by Claude. App fixes that come out of it mean another candidate.
+4. **Signing.** Choose how to sign on Windows, add the Apple signing secrets and run "Signed Apple builds" for the first time, and decide who holds the Android key.
+5. **The owner approves or refuses the beta.**
+
+Encrypted backups come after the beta. Their format is not frozen: it needs a human cryptographer and the owner's approval first. v5 comes after backups.
+
 ## Beta · finish and prove v4
 
 ### 1. Release engineering
 
 - [ ] Review and consolidate the durable #14–#16 changes; retire overlapping drafts and temporary workflows only after their evidence is preserved. Integrate reviewed dependency and lockfile changes directly; do not substitute unreviewed files during builds.
 
-- [ ] Resolve full-tree and production audit findings to the release threshold. Record reviewed moderate findings, ownership, and disposition.
+- [x] Resolve full-tree and production audit findings to the release threshold (none reported at [`8a18250`](evidence/8a18250.md); repeat for each candidate). Record reviewed moderate findings, ownership, and disposition.
 
 - [ ] Freeze one reviewed RC commit. Run exact-head CI, rebuild all artifacts, complete the native-device matrix, reconcile #13, and record that the approved release scope applies to these exact artifacts before tagging or distributing.
 
-**Starting evidence:** [QA branch `6227c25`](https://github.com/traverse-exchange/songseal/tree/qa/rc-promotion-20261220) consolidates durable changes but is not the frozen RC. A separate candidate passed [Android and iOS CI accessibility checks](https://github.com/traverse-exchange/songseal/actions/runs/50706891316), not physical-device qualification.
+**Evidence:** the "Release desktop" workflow writes a record for the exact commit it builds, and will not publish unless that record says "passed". Lasting copies are in [evidence](evidence/README.md).
 
 ### 2. Offline isolation
 
@@ -26,7 +40,7 @@ Label it **Beta**, **Production**, or **Long term**. Link the issue, exact commi
 
 - [ ] Confirm dictionary downloads, telemetry and remote resources are absent or prohibited as designed; test that local app navigation and the intended import and share boundaries hold.
 
-- [ ] Publish the tested scope, exact build and reproducible evidence for the offline report. [Current strict network evidence](https://github.com/traverse-exchange/songseal/actions/runs/50706891388/job/156468319311) does not yet clear this gate.
+- [ ] Publish the tested scope, exact build and reproducible evidence for the offline report. The runs at `8a18250` observed no traffic from the app on hosted machines, an emulator and a simulator. Long idle, everyday use and real devices have not been observed, so this gate is still open.
 
 ### Parallel beta work · signing and iPhone qualification
 

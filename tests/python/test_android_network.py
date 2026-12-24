@@ -24,6 +24,18 @@ class AndroidCounterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.parse_counters("Chain OUTPUT (policy ACCEPT)\n pkts bytes target\n 5 9 oem_out all\n")
 
+    def test_waits_for_root_but_never_goes_on_without_it(self):
+        for users, tries in ((["", "2000\n", "0\n"], 3), (["2000\n"] * 10, 10)):
+            answers = iter(users)
+            with mock.patch.object(module.time, "sleep"), \
+                 mock.patch.object(module, "adb", side_effect=lambda *a, **_: next(answers) if a[0] == "shell" else "") as adb:
+                if users[-1] == "0\n":
+                    module.become_root()
+                else:
+                    with self.assertRaises(SystemExit):
+                        module.become_root()
+                self.assertEqual(adb.call_args_list.count(mock.call("root", check=False)), tries)
+
     def test_reads_the_groups_of_a_process(self):
         status = "Name:\tapp\nGid:\t3003\t1\t1\t1\nGroups:\t9997 20148 50148 \nVmPeak:\t1 kB\n"
         self.assertEqual(module.groups(status), ["9997", "20148", "50148"])
