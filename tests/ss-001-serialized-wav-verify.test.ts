@@ -30,18 +30,12 @@ describe("SS-001 serialized WAV export verification", () => {
   it("rejects export when serialized WAV bytes do not round-trip the message", async () => {
     const realEncodeWav = wav.encodeWav;
     const pristineTone = shortTone();
-    let encodeCalls = 0;
-    vi.spyOn(wav, "encodeWav").mockImplementation((pcm) => {
-      encodeCalls += 1;
-      if (encodeCalls === 2) {
-        return realEncodeWav(pristineTone);
-      }
-      return realEncodeWav(pcm);
-    });
+    const encode = vi.spyOn(wav, "encodeWav").mockImplementation(() => realEncodeWav(pristineTone));
 
     await expect(
       runEncryptPipeline({ pcm: pristineTone }, "corrupt-me", "test-password-123"),
     ).rejects.toBeInstanceOf(EncryptVerificationError);
+    expect(encode).toHaveBeenCalledOnce();
 
     vi.restoreAllMocks();
   }, 60_000);

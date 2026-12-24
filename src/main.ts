@@ -483,7 +483,7 @@ async function encryptAndSave(): Promise<void> {
     throwIfStopped(abort.signal);
     // The verified bytes themselves are saved, played and kept in the Outbox, never a rebuilt copy.
     const sealedWav = new Blob([result.encodedWav], { type: "audio/wav" });
-    encodedAudio = clonePcm(result.encoded);
+    encodedAudio = result.encoded;
     encodedBlob = sealedWav;
     setStatus("encrypt-status", "Writing the encoded WAV…");
     await refreshPlayers("encoded");

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { bytesToBits, concatBytes, crc32, toArrayBuffer, utf8Bytes, utf8Text } from "../../src/lib/bytes";
 import { deriveMessageKeys } from "../../src/lib/crypto";
 import { IndexBitmap } from "../../src/lib/index-bitmap";
-import { domainSeed, forEachScatterIndexKeystream, selectUniqueIndicesSync, selectUniqueIndicesV1 } from "../../src/lib/prng";
+import { domainSeed, forEachScatterIndexKeystream, selectUniqueIndicesKeystream, selectUniqueIndicesSync } from "../../src/lib/prng";
 import {
   embedMessage,
   extractMessage,
@@ -66,7 +66,7 @@ async function forge(version: 2 | 3 | 4, samples: Int16Array, password: string, 
   const reserved = new IndexBitmap(out.length);
   reserved.markAll(saltSlots);
   const slots: number[] = [];
-  await forEachScatterIndexKeystream(out.length, wire.length * 8, seed, reserved, (index) => void slots.push(index));
+  forEachScatterIndexKeystream(out.length, wire.length * 8, seed, reserved, (index) => void slots.push(index));
   setBits(out, slots, wire);
   return out;
 }
@@ -152,7 +152,7 @@ describe("fuzzing the hidden message format", () => {
         const view = new DataView(header.buffer);
         view.setUint32(34, length, true);
         view.setUint32(38, crc32(header.subarray(0, 38)) ^ (goodSum ? 0 : 1), true);
-        setBits(samples, await selectUniqueIndicesV1(samples.length, HEADER_BITS, await domainSeed("songseal.header.v1")), header);
+        setBits(samples, selectUniqueIndicesKeystream(samples.length, HEADER_BITS, await domainSeed("songseal.header.v1")), header);
         expect(await outcome(samples, "pw")).toHaveProperty("refused");
       }),
       runs(300),

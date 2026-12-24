@@ -18,7 +18,7 @@ import {
   MAX_MESSENGER_ITEMS_PER_MAILBOX,
   MAX_VAULT_BACKUP_IMPORT_BYTES,
 } from "../src/lib/messenger/limits";
-import { domainSeed, selectUniqueIndicesV1 } from "../src/lib/prng";
+import { domainSeed, selectUniqueIndicesKeystream } from "../src/lib/prng";
 import { EncryptVerificationError, runDecryptPipeline, runEncryptPipeline } from "../src/lib/songseal-pipeline";
 import * as stego from "../src/lib/stego";
 import { MAX_VAULT_PBKDF2_ITERATIONS, MIN_VAULT_CIPHERTEXT_BYTES, MIN_VAULT_PBKDF2_ITERATIONS } from "../src/lib/vault-kdf";
@@ -109,7 +109,7 @@ describe("the v1 header, which anyone can write without a password", () => {
     change(header);
     view.setUint32(38, crc32(header.subarray(0, 38)) ^ (goodSum ? 0 : 1), true);
     const { samples } = pcm(1000);
-    const slots = await selectUniqueIndicesV1(samples.length, stego.HEADER_BITS, await domainSeed("songseal.header.v1"));
+    const slots = selectUniqueIndicesKeystream(samples.length, stego.HEADER_BITS, await domainSeed("songseal.header.v1"));
     bytesToBits(header).forEach((bit, i) => (samples[slots[i]!] = (samples[slots[i]!]! & ~1) | bit));
     return samples;
   }

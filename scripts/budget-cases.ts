@@ -1,12 +1,23 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { bytesToBits } from "../src/lib/bytes";
+import { bytesToBits, crc32 } from "../src/lib/bytes";
 import { decodeEncodedWavBytes } from "../src/lib/audio-decode";
 import { deriveMessageKeys } from "../src/lib/crypto";
 import { defaultMessengerState } from "../src/lib/messenger/defaults";
 import { MAX_VAULT_BACKUP_IMPORT_BYTES } from "../src/lib/messenger/limits";
-import { domainSeed, selectUniqueIndicesSync } from "../src/lib/prng";
+import { domainSeed, selectUniqueIndicesKeystream, selectUniqueIndicesSync } from "../src/lib/prng";
 import { runEncryptPipeline } from "../src/lib/songseal-pipeline";
-import { embedMessage, extractMessage, MAX_SAMPLE_COUNT, maxPayloadBytesV2, saltPositionsV2, StegoError } from "../src/lib/stego";
+import {
+  embedMessage,
+  extractMessage,
+  HEADER_BITS,
+  HEADER_BYTES,
+  MAGIC,
+  MAX_SAMPLE_COUNT,
+  maxPayloadBytesV2,
+  saltPositionsV2,
+  saltPositionsV4,
+  StegoError,
+} from "../src/lib/stego";
 import { openVault, sealVault } from "../src/lib/vault";
 import { sealVaultPayloadShape } from "../src/lib/vault-payload";
 import { encodeWav, WavError, type PcmAudio } from "../src/lib/wav";
@@ -27,18 +38,31 @@ async function sealedWav(samples: number): Promise<Uint8Array> {
   return encodeWav(audio);
 }
 
-/** A v2 song whose hidden length says that the whole song is message. The sender must know the password. */
-async function hostileWav(samples: number): Promise<Uint8Array> {
+/**
+ * A song whose hidden length says that the whole song is message, so refusing it means reading all of it.
+ * The sender must know the password, except with v1, which keeps the length where anyone can write it.
+ */
+async function hostileWav(samples: number, version: 1 | 2 | 4): Promise<Uint8Array> {
   const audio = song(samples);
-  const salt = new Uint8Array(16).fill(7);
-  const slots = await saltPositionsV2(samples);
   const put = (at: Uint32Array, bytes: Uint8Array) =>
     bytesToBits(bytes).forEach((bit, i) => (audio.samples[at[i]!] = (audio.samples[at[i]!]! & ~1) | bit));
+  if (version === 1) {
+    const head = new Uint8Array(HEADER_BYTES);
+    head.set([...MAGIC, 1, 1]);
+    const view = new DataView(head.buffer);
+    view.setUint32(34, Math.floor((samples - HEADER_BITS) / 8), true);
+    view.setUint32(38, crc32(head.subarray(0, 38)), true);
+    put(selectUniqueIndicesKeystream(samples, HEADER_BITS, await domainSeed("songseal.header.v1")), head);
+    return encodeWav(audio);
+  }
+  const salt = new Uint8Array(16).fill(7);
+  const slots = await (version === 2 ? saltPositionsV2 : saltPositionsV4)(samples);
   put(slots, salt);
   const { stegoKey } = await deriveMessageKeys(PASSWORD, salt);
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, maxPayloadBytesV2(samples) - 4, true);
-  put(selectUniqueIndicesSync(samples, 32, await domainSeed("songseal.payload.v2", stegoKey), new Set(slots)), length);
+  const select = version === 2 ? selectUniqueIndicesSync : selectUniqueIndicesKeystream;
+  put(select(samples, 32, await domainSeed(`songseal.payload.v${version}`, stegoKey), new Set(slots)), length);
   return encodeWav(audio);
 }
 
@@ -67,6 +91,10 @@ const cases: Record<string, () => Promise<() => Promise<void>>> = {
     const pcm = song(FIVE_MINUTES);
     return async () => void (await runEncryptPipeline({ pcm }, MESSAGE, PASSWORD));
   },
+  "seal the longest song allowed": async () => {
+    const pcm = song(MAX_SAMPLE_COUNT);
+    return async () => void (await runEncryptPipeline({ pcm }, MESSAGE, PASSWORD));
+  },
   "open a 5-minute song": async () => {
     const wav = await sealedWav(FIVE_MINUTES);
     return async () => {
@@ -83,9 +111,17 @@ const cases: Record<string, () => Promise<() => Promise<void>>> = {
       if ((await extractMessage(decodeEncodedWavBytes(wav).samples, PASSWORD)) !== MESSAGE) throw new Error("Wrong message.");
     };
   },
-  "open a hostile song that claims to be full of message": async () => {
-    const wav = await hostileWav(FIVE_MINUTES);
+  "refuse a v4 song that claims to be full of message": async () => {
+    const wav = await hostileWav(FIVE_MINUTES, 4);
     return () => refuses(() => extractMessage(decodeEncodedWavBytes(wav).samples, PASSWORD), StegoError);
+  },
+  "refuse a v2 song that claims to be full of message": async () => {
+    const wav = await hostileWav(FIVE_MINUTES, 2);
+    return () => refuses(() => extractMessage(decodeEncodedWavBytes(wav).samples, PASSWORD), StegoError);
+  },
+  "refuse a v1 song that claims to be full of message, with any password": async () => {
+    const wav = await hostileWav(FIVE_MINUTES, 1);
+    return () => refuses(() => extractMessage(decodeEncodedWavBytes(wav).samples, "anything"), StegoError);
   },
   "refuse a WAV that claims more sound than it holds": async () => {
     const wav = header(8, 1, 0xfffffff0, 19_800_000);
