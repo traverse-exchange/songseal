@@ -47,7 +47,7 @@ Songs and the vault are in separate databases, so the single vault save is the c
 
 On **vault unlock**, reconciliation removes only audio with a `deleted` note. Audio nobody listed is set aside, and rows without audio are kept and marked. It reads keys, not audio, except to measure a song of unknown size. If the audio cannot be listed, nothing is changed and the vault still opens.
 
-`messenger.setAside` holds the notes: `{ kind, reason, at, item }`, where `reason` is `deleted`, `replaced` or `unlisted` and `item` is the original row. The user can put songs back or delete them under **Song storage** on the Password Vault tab. New rows also store the `sha256` of the exact WAV bytes.
+`messenger.setAside` holds the notes: `{ kind, reason, at, item }`, where `reason` is `deleted`, `replaced` or `unlisted` and `item` is the original row. The user can put songs back or delete them under **Song storage** on the Password Vault tab. New rows also store the `sha256` of the exact WAV bytes. It is compared before an outbox song is shared, and when an inbox song does not decrypt. A mismatch only warns: the audio is kept and the vault opens as usual.
 
 Browser storage estimates are only a hint. Chromium can report far more free space than there is, and reports a full disk by aborting the transaction **without** an `error` event, so `src/lib/idb.ts` waits for `abort`. Writes ask for `strict` durability.
 

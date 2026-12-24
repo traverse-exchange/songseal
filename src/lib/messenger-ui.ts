@@ -397,12 +397,14 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
           void (async () => {
             try {
               const vaultSession = deps.vaultSessionGeneration();
-              await deps.controller.shareOutboxItem(
+              const shared = await deps.controller.shareOutboxItem(
                 item.id,
                 vaultSession,
                 deps.getDesktopBridge(),
+                () => window.confirm("This song's stored audio has been damaged since you made it, so its message may not open. Share it anyway?"),
               );
-              deps.setStatus("outbox-status", "Share sheet or save dialog opened.", "ok");
+              if (shared) deps.setStatus("outbox-status", "Share sheet or save dialog opened.", "ok");
+              else deps.setStatus("outbox-status", "Not shared. The damaged song is still in your Outbox.");
             } catch (error) {
               deps.setStatus(
                 "outbox-status",
