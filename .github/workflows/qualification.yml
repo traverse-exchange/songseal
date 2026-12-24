@@ -207,7 +207,7 @@ jobs:
           if-no-files-found: error
   browsers:
     needs: dependency-audit
-    runs-on: macos-latest
+    runs-on: ${{ matrix.browser == 'safari' && 'macos-latest' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -230,9 +230,16 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p qa-evidence
-          sudo mkdir -p /etc/resolver
-          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/songseal-probe.test
-          if [ "${{ matrix.browser }}" = safari ]; then sudo safaridriver --enable; fi
+          # The system asks the probe's own name server for names under this domain, so lookups can be counted.
+          if [ "$RUNNER_OS" = macOS ]; then
+            sudo mkdir -p /etc/resolver
+            printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/songseal-probe.test
+            sudo safaridriver --enable
+          else
+            sudo mkdir -p /etc/systemd/resolved.conf.d
+            printf '[Resolve]\nDNS=127.0.0.1:53535\nDomains=~songseal-probe.test\n' | sudo tee /etc/systemd/resolved.conf.d/songseal-probe.conf
+            sudo systemctl restart systemd-resolved
+          fi
           node scripts/web-isolation-probe.mjs "${{ matrix.browser }}" | tee qa-evidence/web-isolation.json
       - name: Record exact build
         if: always()

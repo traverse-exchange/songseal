@@ -4,8 +4,8 @@
 //   page:    the app as any static host serves it.
 //   headers: the app with the headers in docs/web-headers.json.
 // Chromium must be 152 or later, the first with Connection-Allowlist. SONGSEAL_CHROMIUM names one to use instead of the installed Chrome.
-// Firefox and Safari need geckodriver or safaridriver, and macOS set to ask port 53535 for names under songseal-probe.test:
-//   printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/songseal-probe.test
+// Firefox and Safari need geckodriver or safaridriver, and a system that asks port 53535 for names under songseal-probe.test.
+// The browsers job in .github/workflows/qualification.yml sets that up.
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -67,7 +67,7 @@ const DRIVERS = {
     command: ["geckodriver", "--port"],
     // Automation normally switches off the hints under test. These are the settings people have.
     capabilities: { browserName: "firefox", "moz:firefoxOptions": { args: ["-headless"], prefs: {
-      "remote.prefs.recommended": false, "network.dns.disablePrefetch": false, "network.http.speculative-parallel-limit": 20, "network.prefetch-next": true,
+      "network.dns.disablePrefetch": false, "network.http.speculative-parallel-limit": 20, "network.prefetch-next": true,
       "network.trr.mode": 5, // Ask the system for names, so that the lookup can be counted.
     } } },
   },
@@ -87,7 +87,7 @@ async function openSession({ command: [program, flag], capabilities }) {
   for (let i = 0; ; i += 1) {
     try { await send("GET", "/status"); break; } catch (error) { if (i === 50) throw error; await pause(200); }
   }
-  const session = await send("POST", "/session", { capabilities: { alwaysMatch: capabilities } });
+  const session = await send("POST", "/session", { capabilities: { alwaysMatch: { ...capabilities, unhandledPromptBehavior: "accept" } } });
   const call = (method, path, body) => send(method, `/session/${session.sessionId}${path}`, body);
   return { version: session.capabilities.browserVersion, call, close: async () => { await call("DELETE", ""); driver.kill(); } };
 }
@@ -108,6 +108,7 @@ async function probeWithDriver(mode, session, dns) {
     await session.call("POST", `/element/${button}/click`, {}).catch((error) => console.error(mode, name, error.message.split("\n")[0]));
     for (let i = 0; i < 25 && !attempt.reached(); i += 1) await pause(200);
     results[name] = attempt.reached();
+    console.error(`${mode}, ${name}: ${results[name] ? "reached" : "blocked"}`);
     for (const handle of await session.call("GET", "/window/handles")) {
       if (handle !== home) { await session.call("POST", "/window", { handle }); await session.call("DELETE", "/window"); }
     }
