@@ -112,11 +112,11 @@ The encrypted backup format is a draft and no app code exists for it. Its restor
 
 | | Invariant |
 | --- | --- |
-| R1 | An interrupted restore leaves the complete old vault or the complete restored one |
+| R1 | An interrupted restore leaves the old vault or the restored one, never a mixture. If a power cut loses songs that were already stored, the restored vault names the missing ones |
 | R2 | Recovery removes only audio that the unfinished restore stored itself |
 | R3 | Adding the same backup again adds no items, so repeating it cannot create endless duplicates |
 | R4 | A failed restore leaves the previous restore point alone |
-| R5 | Going back removes no audio, and going back twice returns to the same rows and records |
-| R6 | A restore commits only if the vault, the restore point and its own journal are still the ones it planned with |
+| R5 | Going back itself removes no audio, and going back twice returns to the same rows, passwords, contacts and messages. The set-aside list may differ |
+| R6 | A restore commits only if the vault, the restore point and its own journal are still the ones it planned with, and that journal is still `prepared` |
 
 S1 changes then: audio from an unfinished restore may also be removed. The model and this page must be updated in the same pull request as the feature.
