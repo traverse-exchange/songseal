@@ -7,6 +7,10 @@ the process behind every system name lookup.
 macOS: packet capture on the pktap interface labels every packet with its process,
 and with the process a system service such as the DNS resolver is working for.
 
+A system service that does not say whom it works for is recorded under its own name.
+With --marker, traffic that carries a name only the application was given fails the
+check whichever process sent it. The control's own name shows that such names are seen.
+
 A control process first makes known local and outside connections. If any of them is
 missing from the record, or the record may be incomplete, the check fails. It also
 fails if the application under test reached anything but this machine.
@@ -64,6 +68,10 @@ PACKET = re.compile(r"^\S+ \((?P<meta>.*?)\) (?P<family>IP6?) (?P<source>\S+) > 
 OWNER = re.compile(r"(?:^|, )e?proc (?P<name>.*?):(?P<pid>\d+)(?=, |$)")
 
 
+ANY_OWNER = re.compile(r"\be?proc (?P<name>.*?):\d+")
+NO_PROCESS = "(no process recorded)"
+
+
 def split_endpoint(text, family):
     """tcpdump writes address.port, and leaves the port out for protocols without one."""
     parts = text.rsplit(".", 1)
@@ -93,9 +101,21 @@ def parse_pktap(lines):
         if is_local(remote) and not (is_local(source) and is_local(target)):
             remote, port = (target, target_port) if inbound else (source, source_port)
         kind = "dns" if 53 in (source_port, target_port) else "packet"
-        for name, pid in owners:
+        # Traffic the kernel ties to no process is still listed, so it shows up as unexplained.
+        for name, pid in owners or {(NO_PROCESS, 0)}:
             events.append(event(name, pid, kind, remote, port, packet["rest"][:200]))
     return events, unparsed
+
+
+def check_unreadable(lines, matches):
+    """An unreadable line about the application is a gap in its record. The rest are counted by kind."""
+    errors, others = [], Counter()
+    for line in lines:
+        if any(matches(m["name"]) for m in ANY_OWNER.finditer(line)):
+            errors.append("Unreadable capture line: " + line[:300])
+        else:
+            others[re.sub(r"^.*?\)\s*", "", line).split(",")[0].split(" ")[0][:20]] += 1
+    return errors, dict(others.most_common(20))
 
 
 BUFFER_LIMIT = "debug.bpf_maxbufsize"  # macOS quietly shrinks a larger capture buffer to this.
@@ -144,8 +164,7 @@ class MacObserver:
             problems.append("Capture totals missing or packets dropped: " + log.strip()[-300:])
         with self.capture.open(errors="replace") as lines:
             events, unparsed = parse_pktap(lines)
-        problems += ["Unreadable capture line: " + line[:300] for line in unparsed if "ongseal" in line]
-        return events, problems
+        return events, unparsed, problems
 
 
 # --- Windows ---------------------------------------------------------------
@@ -221,7 +240,7 @@ class WindowsObserver:
             problems.append("Audit records were lost or the log was cleared")
         security = self.query("Security", (4688, 5156, 5157), "security.xml")
         dns = self.query(DNS_LOG, (3006,), "dns.xml")
-        return parse_windows(security, dns), problems
+        return parse_windows(security, dns), [], problems
 
 
 # --- Shared ----------------------------------------------------------------
@@ -253,6 +272,12 @@ def check_application(events, matches, running=()):
     return own, errors
 
 
+def check_marker(events, marker):
+    """Traffic for a name that only the application was given, in any process."""
+    return [f"{e['process']}:{e['pid']} {e['remote']} {e['detail']}".strip()
+            for e in events if marker in e["remote"].lower() or marker in e["detail"].lower()]
+
+
 def run_and_watch(command):
     """Run the command, noting on macOS which programs were running meanwhile."""
     process, running = subprocess.Popen(command), set()
@@ -268,6 +293,7 @@ def run_and_watch(command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--application", required=True, action="append", help="Process name to check, or its start followed by *. Repeat for more")
+    parser.add_argument("--marker", help="Text, in lower case, that no process may look up")
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("command", nargs=argparse.REMAINDER)
     options = parser.parse_args()
@@ -285,20 +311,31 @@ def main():
                                  check=True, capture_output=True, text=True)
         status, running = run_and_watch(command)
     finally:
-        events, problems = observer.stop()
+        events, unparsed, problems = observer.stop()
 
     matches = name_matcher(options.application)
     own, errors = check_application(events, matches, running)
+    unreadable, other_unreadable = check_unreadable(unparsed, matches)
+    problems += unreadable
     problems += check_control(events, int(control.stdout), name)
+    marked = check_marker(events, options.marker) if options.marker else []
+    if options.marker and not check_marker(events, name):
+        problems.append("Control name not observed in any process")
     if status:
         problems.append(f"The command failed with status {status}")
     report = {
-        "passed": not errors and not problems,
+        "passed": not errors and not problems and not marked,
         "application_events": len(own),
         "application_seen_running": sorted(name for name in running if matches(name)),
         "application_processes": sorted({f"{e['process']}:{e['pid']}" for e in own}),
         "application_outside_activity": errors[:50],
+        # Mostly protocols without an address, such as ARP.
+        "other_unreadable_lines": other_unreadable,
+        "marker": options.marker,
+        "marked_activity_in_any_process": marked[:50],
         "problems": problems[:50],
+        # Nothing says who sent these, so they limit what a pass means.
+        "unattributed_outside_addresses": dict(Counter(e["remote"] for e in events if e["process"] == NO_PROCESS and not is_local(e["remote"])).most_common(20)),
         # Other programs on the machine, for context. They are not judged.
         "other_outside_activity": dict(Counter(e["process"] for e in events if not matches(e["process"]) and not is_local(e["remote"])).most_common(20)),
     }

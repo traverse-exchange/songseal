@@ -59,7 +59,7 @@ What is **enforced in repository config/code** (and covered by automated policy 
 | Layer | Enforcement |
 | --- | --- |
 | Web bundle CSP | `index.html` meta policy: `connect-src 'none'`, no frames, no remote script/style hosts; `offline-guard.js` removes WebRTC |
-| Desktop | Request filter limited to bundled files; browser traffic, including WebRTC, is sent to a proxy that cannot exist; the app only loads its packaged code, with integrity checks on Windows and macOS |
+| Desktop | Request filter limited to bundled files; browser traffic, including WebRTC, is sent to a proxy that cannot exist; the page gets no device permissions except copying text and keeping its storage; the app only loads its packaged code, with integrity checks on Windows and macOS |
 | Capacitor | `server.allowNavigation: []`, `cleartext: false`, `androidScheme: https` |
 | Android | No `INTERNET` permission, so the system refuses connections from the app's own process (not from system services or other apps it opens); `network_security_config.xml`: no cleartext, system CAs only; `MainActivity` `BridgeWebViewClient` blocks non-local `http://` / `https://` in `shouldInterceptRequest` and navigation |
 | iOS | ATS: no arbitrary loads / no arbitrary web content loads; `OfflineWebViewNavigation` cancels external WKWebView navigations; WebKit content rules block page loads from every `http`, `https`, `ws` and `wss` address, and the addresses where Capacitor serves stored files; WebTransport is stopped by the page policy, not by these rules; the page can make only the native calls listed in `OfflineIsolation.swift`, with files limited to the folder for sharing, because Capacitor's own HTTP client and file downloader ignore the page's rules; WebRTC is removed from the page |
@@ -84,7 +84,7 @@ Other mobile notes:
 The isolation above limits what Songseal and its page code can do. These are outside it:
 
 - **iPhone has no switch that denies an app the network.** Android has one, and Songseal uses it. On iPhone the protection is the set of blocks listed above, so a flaw in WebKit or in Apple's frameworks could still get past it.
-- **A web page cannot fully lock itself in.** Without the headers, or in Firefox and Safari, hostile code in the page can still use WebRTC through an empty frame, look up a name, or open another site. Use the desktop or phone app when this matters.
+- **A web page cannot fully lock itself in.** Without the headers, hostile code in the page can still use WebRTC through an empty frame, look up a name, or open another site. In Firefox and Safari it can do so even with them. Use the desktop or phone app when this matters. [Platform support](docs/PLATFORM_SUPPORT.md) sorts each platform and browser into a security tier and says what was tested.
 - **The operating system works on its own behalf.** Backups, clipboard sync, crash reports, certificate checks and app store services run in other processes. Blocking the app does not block them.
 - **Keyboards see what you type.** Songseal refuses third-party keyboards on iPhone, and turns off Apple's Writing Tools in the app on iOS 18 and later. Apple's own keyboard and dictation follow the settings of the device. Android has no way for an app to refuse a keyboard.
 - **Browsers have their own services.** The page asks browsers not to send its text to online spelling or writing services, and marks recovered messages as not for translation. Extensions, history sync and download checks are up to the browser.

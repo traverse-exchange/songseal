@@ -14,6 +14,7 @@ export const EXPECTED = {
   "Release qualification": [
     "dependency-audit",
     "offline-linux",
+    ...each("browsers", ["safari", "firefox"]),
     ...each("desktop", [
       "windows-latest, desktop:dist:win", "macos-latest, desktop:dist:mac", "ubuntu-24.04, desktop:dist:linux",
     ]),

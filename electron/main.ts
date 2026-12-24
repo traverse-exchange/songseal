@@ -28,6 +28,9 @@ app.commandLine.appendSwitch("proxy-server", "socks5://127.0.0.1:0");
 // name itself could carry data out, so no name resolves. Development needs its local server.
 app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1");
 
+/** What the page may use: copying a message, and asking that saved songs are not cleared when the disk is full. */
+const ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set(["clipboard-sanitized-write", "persistent-storage"]);
+
 let tray: Tray | null = null;
 
 function appRoot(): string {
@@ -96,6 +99,11 @@ function enforceOfflineSession(): void {
   // run on cold start; disable at the session level before any BrowserWindow exists.
   ses.setSpellCheckerEnabled(false);
   ses.setSpellCheckerLanguages([]);
+
+  // Without these handlers Electron grants everything a page asks for, the microphone and
+  // camera included.
+  ses.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)));
+  ses.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission));
 
   const csp = contentSecurityPolicy(isDev);
 
