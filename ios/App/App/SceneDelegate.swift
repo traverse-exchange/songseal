@@ -19,7 +19,7 @@ final class SecuredBridgeController: CAPBridgeViewController {
     private let popupGate = OfflinePopupGate()
     var rules: WKContentRuleList?
     override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
-        let configuration = super.webViewConfiguration(for: instanceConfiguration)
+        let configuration = OfflineWebViewConfiguration(like: super.webViewConfiguration(for: instanceConfiguration))
         if #available(iOS 18.0, *) {
             // Writing Tools can send the text of a message to Apple's servers.
             configuration.writingToolsBehavior = .none
