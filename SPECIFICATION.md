@@ -71,6 +71,8 @@ aesKey = PRK[0..31]
 stegoKey = PRK[32..63]
 ```
 
+Encoders use the password's UTF-8 bytes exactly as entered, without Unicode normalization. Because devices may enter "é" as one character or two, a decoder MAY, after an authentication failure, also try the NFC and NFD forms of the password.
+
 Implementations using WebCrypto import `aesKey` as a raw AES-GCM key.
 
 ---
@@ -358,7 +360,7 @@ Automated tests in `tests/spec-vectors.test.ts` verify:
 
 File: [`spec/v4-conformance.json`](./spec/v4-conformance.json)
 
-Holds a v4 known answer (inner plaintext, wire bytes and sample positions) and small WAV files that must open or must be refused. An [independent decoder](./spec/reference-decoder/README.md) builds it, and `tests/v4-conformance.test.ts` runs the app against it. Fields starting with `app` mark cases where the app is known to differ; those are open questions, not requirements.
+Holds a v4 known answer (inner plaintext, wire bytes and sample positions) and small WAV files that must open or must be refused. An [independent decoder](./spec/reference-decoder/README.md) builds it, and `tests/v4-conformance.test.ts` runs the app against it. Fields starting with `app` mark cases where the app does something else. The accented password cases are permitted by §3.1. The others are open questions, not requirements.
 
 Regenerate the v2 and v3 vectors (maintainers only):
 

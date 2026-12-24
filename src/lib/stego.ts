@@ -5,7 +5,6 @@ import {
   randomBytes,
   utf8Bytes,
   toArrayBuffer,
-  utf8Text,
   wipe,
 } from "./bytes";
 import {
@@ -300,6 +299,11 @@ function parseV4InnerPlaintext(bytes: Uint8Array): string {
   return parseWireInnerPlaintext(bytes, FORMAT_VERSION_V4);
 }
 
+/** Keeps a leading byte order mark, because it is part of the message. */
+function messageText(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+}
+
 function parseWireInnerPlaintext(bytes: Uint8Array, expectedVersion: number): string {
   if (bytes.length < V2_INNER_META_BYTES) {
     throw new StegoError("INVALID", "This Songseal message uses an unsupported format.");
@@ -313,7 +317,7 @@ function parseWireInnerPlaintext(bytes: Uint8Array, expectedVersion: number): st
   if (V2_INNER_META_BYTES + msgLen > bytes.length) {
     throw new StegoError("AUTH_FAILED", "Could not decrypt this file. The password may be wrong, or the audio may have been changed or re-compressed.");
   }
-  return utf8Text(bytes.subarray(V2_INNER_META_BYTES, V2_INNER_META_BYTES + msgLen));
+  return messageText(bytes.subarray(V2_INNER_META_BYTES, V2_INNER_META_BYTES + msgLen));
 }
 
 function parseV2InnerPlaintext(bytes: Uint8Array): string {
@@ -822,7 +826,7 @@ async function extractMessageV1(
       aesKey,
       toArrayBuffer(ciphertext),
     );
-    return utf8Text(new Uint8Array(plain));
+    return messageText(new Uint8Array(plain));
   } catch {
     throw new StegoError(
       "AUTH_FAILED",
@@ -1069,6 +1073,10 @@ export async function extractHeader(samples: Int16Array): Promise<StegoHeader> {
   return header;
 }
 
+/**
+ * Opens a sealed song. Devices can store an accented letter as one character or
+ * as a letter plus an accent, so if the password as typed fails, both forms are tried.
+ */
 export async function extractMessage(
   samples: Int16Array,
   password: string,
@@ -1077,6 +1085,23 @@ export async function extractMessage(
   if (!password) {
     throw new StegoError("INVALID", "A password is required.");
   }
+  let failure: unknown;
+  for (const form of new Set([password, password.normalize("NFC"), password.normalize("NFD")])) {
+    try {
+      return await extractWithExactPassword(samples, form, iterations);
+    } catch (error) {
+      if ((error as StegoError).code !== "AUTH_FAILED") throw error;
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
+async function extractWithExactPassword(
+  samples: Int16Array,
+  password: string,
+  iterations: number,
+): Promise<string> {
 
   const tryFormats: Array<() => Promise<string>> = [
     () => extractMessageV4(samples, password, iterations),

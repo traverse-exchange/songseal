@@ -1,6 +1,6 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { concatBytes, crc32, utf8Bytes, utf8Text } from "../../src/lib/bytes";
+import { concatBytes, crc32, utf8Bytes } from "../../src/lib/bytes";
 import { domainSeed, selectUniqueIndicesKeystream } from "../../src/lib/prng";
 import {
   embedMessage,
@@ -25,6 +25,8 @@ const song = (min: number, max: number) =>
       return state >> 16;
     });
   });
+/** What the app shows for these bytes, byte order mark included. */
+const shown = (bytes: Uint8Array) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 const text = (maxLength: number) => fc.string({ unit: "binary", minLength: 1, maxLength });
 
 async function outcome(samples: Int16Array, password: string): Promise<{ message: string } | { refused: string }> {
@@ -49,7 +51,7 @@ describe("fuzzing the hidden message format", () => {
           expect(fits).toBe(true);
           expect(samplesDifferOnlyInLsb(samples, sealed)).toBe(true);
           // What UTF-8 cannot carry comes back changed, and the app's own check then refuses to save it.
-          expect(await outcome(sealed, password)).toEqual({ message: utf8Text(utf8Bytes(message)) });
+          expect(await outcome(sealed, password)).toEqual({ message: shown(utf8Bytes(message)) });
         } catch (error) {
           if (!(error instanceof StegoError)) throw error;
           expect(error.code).toBe("CAPACITY");
@@ -76,7 +78,7 @@ describe("fuzzing the hidden message format", () => {
         const sealed = await embedMessage(samples, message, "pw", COST);
         for (const index of flips) if (index < sealed.length) sealed[index]! ^= 1;
         const result = await outcome(sealed.subarray(0, sealed.length - cut), "pw");
-        if ("message" in result) expect(result.message).toBe(utf8Text(utf8Bytes(message)));
+        if ("message" in result) expect(result.message).toBe(shown(utf8Bytes(message)));
         else expect(result.refused).toBe("AUTH_FAILED");
         if (cut > 0) expect(result).toHaveProperty("refused");
       }),
@@ -102,7 +104,7 @@ describe("fuzzing the hidden message format", () => {
         const length = new DataView(contents.buffer, contents.byteOffset).getUint32(2, true);
         expect([contents[0], contents[1]]).toEqual([version, 1]);
         expect(6 + length).toBeLessThanOrEqual(contents.length);
-        expect(result.message).toBe(utf8Text(contents.subarray(6, 6 + length)));
+        expect(result.message).toBe(shown(contents.subarray(6, 6 + length)));
       }),
       runs(400),
     );

@@ -161,9 +161,7 @@ func cases(t *testing.T) []Case {
 	opens("shortest song, empty message", pw, "", 1, minSamples)
 	opens("message fills every sample", pw, "exactly full song!", 1, minSamples+18*8)
 	opens("message fills the song, seven samples over", pw, "exactly full song!", 1, minSamples+18*8+7)
-	add(Case{Name: "message starts with a byte order mark", Password: pw, Message: hexOf("\ufeffhello"), AppMessage: hexOf("hello"),
-		Note: "The app drops the mark when it opens a message, so it cannot seal one that starts with it.",
-		WAV:  wav(1, seal(carrier(3000), pw, inner("\ufeffhello"), nil, -1))})
+	opens("message starts with a byte order mark", pw, "\ufeffhello", 1, 3000)
 
 	base := seal(carrier(3000), pw, inner(msg), nil, -1)
 	trace := &Trace{}
@@ -198,7 +196,15 @@ func cases(t *testing.T) []Case {
 	refuse("wrong password", "Conformance", base)
 	refuse("password with a trailing space", pw+" ", base)
 	refuse("never sealed", pw, carrier(3000))
-	refuse("password in the other Unicode normal form", "cafe\u0301", seal(carrier(3000), "caf\u00e9", inner(msg), nil, -1))
+	const forms = "The app also tries the composed and decomposed forms. This decoder uses the password only as typed."
+	for _, c := range [][3]string{
+		{"sealed composed, typed decomposed", "caf\u00e9", "cafe\u0301"},
+		{"sealed decomposed, typed composed", "cafe\u0301", "caf\u00e9"},
+	} {
+		add(Case{Name: "accented password " + c[0], Password: c[2], Error: "NOT_AUTHENTIC", AppMessage: hexOf(msg), Note: forms,
+			WAV: wav(1, seal(carrier(3000), c[1], inner(msg), nil, -1))})
+	}
+	refuse("wrong accented password", "caf\u00e9", base)
 	refuse("salt bit flipped", pw, flip(trace.SaltPositions[0]))
 	refuse("length bit flipped", pw, flip(trace.PayloadPositions[0]))
 	refuse("IV bit flipped", pw, flip(trace.PayloadPositions[32]))
