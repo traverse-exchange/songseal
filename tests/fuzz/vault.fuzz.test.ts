@@ -104,6 +104,26 @@ describe("fuzzing vault contents", () => {
     );
   }, FUZZ_TIMEOUT);
 
+  it("keeps every password and song in backups from older versions", async () => {
+    const old = goodContents.chain(({ entries, messenger }) => {
+      const { setAside: _, ...known } = messenger;
+      return fc.constantFrom<[unknown, object]>(
+        [entries, { entries }],
+        [{ entries }, { entries }],
+        [{ entries, messenger: { ...known } }, { entries, messenger: known }],
+        [{ schemaVersion: 1, entries, messenger: { contacts: known.contacts } }, { entries, messenger: { contacts: known.contacts } }],
+        [{ schemaVersion: 2, entries, messenger: known }, { entries, messenger: known }],
+      );
+    });
+    await fc.assert(
+      fc.property(old, async ([saved, expected]) => {
+        const opened = await openVault(MASTER, await sealAnything(saved));
+        expect(opened).toMatchObject(JSON.parse(JSON.stringify(expected)));
+      }),
+      runs(300),
+    );
+  }, FUZZ_TIMEOUT);
+
   /** The records the app would use, or null if it refuses the contents. */
   function read(value: unknown): VaultPayload | null {
     try {
