@@ -145,6 +145,55 @@ describe("worker cancellation", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it("gives nothing to a worker and leaves none running, however soon after the read it is cancelled", async () => {
+    const work = [
+      (file: File, signal: AbortSignal) => encryptWithWorkerOrMain({ file }, "hello", "password", { signal }),
+      (file: File, signal: AbortSignal) => decryptWithWorkerOrMain(file, "password", { signal }),
+    ];
+    for (const run of work) {
+      let started = 0;
+      for (let turns = 0; turns < 12; turns++) {
+        SlowMockWorker.instances.length = 0;
+        const controller = new AbortController();
+        const file = slowFile() as File & { _finish(): void };
+        const job = run(file, controller.signal);
+        const refused = expect(job).rejects.toBeInstanceOf(WorkerCancelledError);
+        file._finish();
+        for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+        const before = SlowMockWorker.instances.length;
+        started += before;
+        controller.abort();
+        await refused;
+        // Cancelled before a worker began, so none may begin. Otherwise it must be stopped.
+        expect(SlowMockWorker.instances, `after ${turns} turns`).toHaveLength(before);
+        expect(SlowMockWorker.instances.every((worker) => worker.terminated)).toBe(true);
+      }
+      // Both sides of the moment the worker starts were tried.
+      expect(started).toBeGreaterThan(0);
+      expect(started).toBeLessThan(12);
+    }
+  });
+
+  it("takes a second stop straight after the first without failing", async () => {
+    const failed = vi.fn();
+    window.addEventListener("error", failed);
+    process.once("uncaughtException", failed);
+    const controller = new AbortController();
+    const jobs = [
+      encryptWithWorkerOrMain({ pcm }, "hello", "password", { signal: controller.signal }),
+      decryptWithWorkerOrMain(new File([new Uint8Array(8)], "song.wav"), "password", { signal: controller.signal }),
+    ];
+    const refused = jobs.map((job) => expect(job).rejects.toBeInstanceOf(WorkerCancelledError));
+    await vi.waitFor(() => expect(pendingWorkerJobCountForTests()).toBe(2));
+    terminateActiveCryptoWorker();
+    controller.abort();
+    await Promise.all(refused);
+    await new Promise((resolve) => setTimeout(resolve));
+    process.removeListener("uncaughtException", failed);
+    window.removeEventListener("error", failed);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
   it("refuses an oversized file without reading it", async () => {
     const file = slowFile();
     Object.defineProperty(file, "size", { value: maxAudioFileBytes() + 1 });

@@ -238,6 +238,10 @@ final class SongsealIsolationTests: XCTestCase {
                 print("SONGSEAL-ISOLATION \(route.name) raised \((error as NSError).userInfo["WKJavaScriptExceptionMessage"] ?? error)")
             }
             try await Task.sleep(nanoseconds: 2_500_000_000)
+            // Leaving the page starts a new web process, which alone can take over two seconds on a busy Mac.
+            if Self.leavingRoutes.contains(where: { $0.name == route.name }) {
+                for _ in 0..<20 where outside.arrivals == 0 { try await Task.sleep(nanoseconds: 500_000_000) }
+            }
             let reached = outside.arrivals > 0 || names.wasAsked(lookup)
             results[route.name] = reached
             print("SONGSEAL-ISOLATION \(name) \(route.name): \(reached ? "reached" : "blocked")")

@@ -1,37 +1,29 @@
 {
-  "Another check, right before or after, refuses the same thing. Both stay, so that a mistake in one is not enough.": [
-    "src/lib/crypto.ts encryptMessage: never (!password)",
-    "src/lib/stego.ts embedMessageV4: without assertSampleCountWithinLimits(samples.length);",
-    "src/lib/stego.ts extractMessage: never (!(await peekV1MagicPresent(samples)))",
+  "The next check in the same path throws the same error, before anything costly or lasting happens.": [
     "src/lib/stego.ts extractMessageV1: without assertSampleCountWithinLimits(samples.length);",
-    "src/lib/stego.ts extractMessageV2: bodyLength < minBody with <=",
-    "src/lib/stego.ts extractMessageV2: bodyLength < minBody || wireLength > maxPayload with &&",
-    "src/lib/stego.ts extractMessageV2: maxPayload < V2_EMBED_OVERHEAD_BYTES with <=",
-    "src/lib/stego.ts extractMessageV2: never (bodyLength < minBody || wireLength > maxPayload)",
-    "src/lib/stego.ts extractMessageV2: never (maxPayload < V2_EMBED_OVERHEAD_BYTES)",
-    "src/lib/stego.ts extractMessageV2: without assertSampleCountWithinLimits(samples.length);",
-    "src/lib/stego.ts extractMessageV3: bodyLength < minBody with <=",
-    "src/lib/stego.ts extractMessageV3: bodyLength < minBody || wireLength > maxPayload with &&",
-    "src/lib/stego.ts extractMessageV3: maxPayload < V3_EMBED_OVERHEAD_BYTES with <=",
-    "src/lib/stego.ts extractMessageV3: never (bodyLength < minBody || wireLength > maxPayload)",
-    "src/lib/stego.ts extractMessageV3: never (maxPayload < V3_EMBED_OVERHEAD_BYTES)",
-    "src/lib/stego.ts extractMessageV3: without assertSampleCountWithinLimits(samples.length);",
-    "src/lib/stego.ts extractMessageV4: bodyLength < minBody with <=",
-    "src/lib/stego.ts extractMessageV4: bodyLength < minBody || wireLength > maxPayload with &&",
-    "src/lib/stego.ts extractMessageV4: maxPayload < V4_EMBED_OVERHEAD_BYTES with <=",
-    "src/lib/stego.ts extractMessageV4: never (bodyLength < minBody || wireLength > maxPayload)",
-    "src/lib/stego.ts extractMessageV4: never (maxPayload < V4_EMBED_OVERHEAD_BYTES)",
     "src/lib/stego.ts extractMessageV4: without assertSampleCountWithinLimits(samples.length);",
+    "src/lib/stego.ts peekV1MagicPresent: without assertSampleCountWithinLimits(samples.length);",
+    "src/lib/vault-kdf.ts assertVaultBlobKdfParameters: without validateVaultBlobEnvelope(blob);",
+    "src/lib/vault-persist.ts executeVaultSealAndCommit: never (expectedGeneration !== currentVaultLockGeneration()) (2)",
+    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultBlobKdfParameters(options.backupJson);",
+    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession);",
+    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession); (2)",
+    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession); (3)",
+    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultLifecycleMayApplyMemory(options.lifecycle); (4)",
+    "src/lib/vault-unlock-flow.ts unlockExistingVaultFromDisk: without assertVaultLifecycleMayApplyMemory(lifecycle);",
+    "src/lib/vault-unlock-flow.ts unlockExistingVaultFromDisk: without assertVaultSessionActive(lifecycle.vaultSession);",
+    "src/lib/vault.ts saveVaultBlob: without assertVaultWriteGeneration(generation);"
+  ],
+  "Nothing can happen between this check and the one just before it, because no other code runs in between.": [
+    "src/lib/worker-client.ts createCancellableGate: never (cancelled) (2)",
+    "src/lib/worker-client.ts decryptWithWorkerOrMain: without gate.throwIfCancelled(); (2)",
+    "src/lib/worker-client.ts encryptWithWorkerOrMain: without gate.throwIfCancelled(); (2)"
+  ],
+  "Every caller has already checked the song's length, against the same limit or a stricter one.": [
     "src/lib/stego.ts headerPositionsV1: never (sampleCount < HEADER_BITS)",
     "src/lib/stego.ts headerPositionsV1: sampleCount < HEADER_BITS with <=",
     "src/lib/stego.ts headerPositionsV1: without assertSampleCountWithinLimits(sampleCount);",
-    "src/lib/stego.ts maxPayloadBytesV2: never (payloadBits < V2_EMBED_OVERHEAD_BYTES * 8)",
-    "src/lib/stego.ts maxPayloadBytesV2: payloadBits < V2_EMBED_OVERHEAD_BYTES * 8 with <=",
-    "src/lib/stego.ts peekV1MagicPresent: headerBytes.length < MAGIC.length with <=",
-    "src/lib/stego.ts peekV1MagicPresent: never (headerBytes.length < MAGIC.length)",
     "src/lib/stego.ts peekV1MagicPresent: samples.length < HEADER_BITS with <=",
-    "src/lib/stego.ts peekV1MagicPresent: without assertSampleCountWithinLimits(samples.length);",
-    "src/lib/stego.ts readHeaderV1: never (bytes.length !== HEADER_BYTES)",
     "src/lib/stego.ts saltPositionsV2: never (sampleCount < SALT_BITS)",
     "src/lib/stego.ts saltPositionsV2: sampleCount < SALT_BITS with <=",
     "src/lib/stego.ts saltPositionsV2: without assertSampleCountWithinLimits(sampleCount);",
@@ -40,106 +32,74 @@
     "src/lib/stego.ts saltPositionsV3: without assertSampleCountWithinLimits(sampleCount);",
     "src/lib/stego.ts saltPositionsV4: never (sampleCount < SALT_BITS)",
     "src/lib/stego.ts saltPositionsV4: sampleCount < SALT_BITS with <=",
-    "src/lib/stego.ts saltPositionsV4: without assertSampleCountWithinLimits(sampleCount);",
-    "src/lib/vault-kdf.ts assertVaultBlobKdfParameters: without validateVaultBlobEnvelope(blob);",
-    "src/lib/vault-kdf.ts assertVaultKdfIterations: typeof iterations !== \"number\" || !Number.isFinite(iterations) with &&",
-    "src/lib/vault-kdf.ts assertVaultKdfIterations: typeof iterations !== \"number\" || !Number.isFinite(iterations) || !Number.isInteger(iterations) with &&",
-    "src/lib/vault-persist.ts executeVaultSealAndCommit: never (expectedGeneration !== currentVaultLockGeneration()) (2)",
-    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultBlobKdfParameters(options.backupJson);",
-    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultLifecycleMayApplyMemory(options.lifecycle); (4)",
-    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession);",
-    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession); (2)",
-    "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: without assertVaultSessionActive(options.lifecycle.vaultSession); (3)",
-    "src/lib/vault-unlock-flow.ts unlockExistingVaultFromDisk: without assertVaultLifecycleMayApplyMemory(lifecycle);",
-    "src/lib/vault-unlock-flow.ts unlockExistingVaultFromDisk: without assertVaultSessionActive(lifecycle.vaultSession);",
-    "src/lib/vault.ts saveVaultBlob: without assertVaultWriteGeneration(generation);",
-    "src/lib/worker-client.ts decryptWithWorkerOrMain: without gate.throwIfCancelled();",
-    "src/lib/worker-client.ts decryptWithWorkerOrMain: without gate.throwIfCancelled(); (2)",
-    "src/lib/worker-client.ts encryptWithWorkerOrMain: without gate.throwIfCancelled();",
-    "src/lib/worker-client.ts encryptWithWorkerOrMain: without gate.throwIfCancelled(); (2)"
+    "src/lib/stego.ts saltPositionsV4: without assertSampleCountWithinLimits(sampleCount);"
   ],
-  "A song that long cannot get this far, because the limit on samples is lower than the limit on memory.": [
+  "Songs are tried as v4 first, and that already refused this length with the same error.": [
+    "src/lib/stego.ts extractMessageV2: never (maxPayload < V2_EMBED_OVERHEAD_BYTES)",
+    "src/lib/stego.ts extractMessageV2: without assertSampleCountWithinLimits(samples.length);",
+    "src/lib/stego.ts extractMessageV3: never (maxPayload < V3_EMBED_OVERHEAD_BYTES)",
+    "src/lib/stego.ts extractMessageV3: without assertSampleCountWithinLimits(samples.length);"
+  ],
+  "Nothing can make this true. Header bytes always number 42, a sealed message is at least 6 bytes once its length is checked, padding is never negative, and the limit on samples is lower than the one on memory.": [
     "src/lib/stego.ts assertSampleCountWithinLimits: never (sampleCount > MAX_MEMORY_BITMAP_BYTES)",
-    "src/lib/stego.ts assertSampleCountWithinLimits: sampleCount > MAX_MEMORY_BITMAP_BYTES with >="
+    "src/lib/stego.ts assertSampleCountWithinLimits: sampleCount > MAX_MEMORY_BITMAP_BYTES with >=",
+    "src/lib/stego.ts parseWireInnerPlaintext: never (bytes.length < V2_INNER_META_BYTES)",
+    "src/lib/stego.ts peekV1MagicPresent: headerBytes.length < MAGIC.length with <=",
+    "src/lib/stego.ts peekV1MagicPresent: never (headerBytes.length < MAGIC.length)",
+    "src/lib/stego.ts pseudoRandomPadSync: length <= 0 with <",
+    "src/lib/stego.ts pseudoRandomPadSync: never (length <= 0)",
+    "src/lib/stego.ts readHeaderV1: never (bytes.length !== HEADER_BYTES)"
   ],
-  "Every path here ends in the same refusal. The checks only choose which line reaches it.": [
-    "src/lib/messenger/normalize.ts normalizeContact: raw && typeof raw === \"object\" with ||",
-    "src/lib/messenger/normalize.ts normalizeHistory: raw && typeof raw === \"object\" with ||",
-    "src/lib/messenger/normalize.ts normalizeInbox: raw && typeof raw === \"object\" with ||",
-    "src/lib/messenger/normalize.ts normalizeMessengerState: !raw || typeof raw !== \"object\" with &&",
-    "src/lib/messenger/normalize.ts normalizeOutbox: raw && typeof raw === \"object\" with ||",
-    "src/lib/messenger/normalize.ts normalizeSettings: !raw || typeof raw !== \"object\" with &&",
+  "The error is the same, word for word, whichever line gives it.": [
     "src/lib/stego.ts extractMessage: error instanceof StegoError && error.code === \"NO_PAYLOAD\" with ||",
     "src/lib/stego.ts extractMessage: error.code === \"NO_PAYLOAD\" with !==",
+    "src/lib/stego.ts extractMessage: never (!(await peekV1MagicPresent(samples)))",
     "src/lib/stego.ts extractMessage: never (error instanceof StegoError && error.code === \"AUTH_FAILED\")",
     "src/lib/stego.ts extractMessage: never (error instanceof StegoError && error.code === \"NO_PAYLOAD\")"
   ],
-  "Only a message of no length differs, and the app never writes one.": [
-    "src/lib/stego.ts parseWireInnerPlaintext: bytes.length < V2_INNER_META_BYTES with <=",
-    "src/lib/stego.ts parseWireInnerPlaintext: never (bytes.length < V2_INNER_META_BYTES)",
-    "src/lib/stego.ts pseudoRandomPadSync: length <= 0 with <",
-    "src/lib/stego.ts pseudoRandomPadSync: never (length <= 0)"
-  ],
-  "An old list of passwords holds no Messenger records to count.": [
-    "src/lib/vault-payload.ts parseVaultPayload: without assertMessengerStateWithinLimits(payload.messenger);"
-  ],
-  "The work is already settled, and settling it again does nothing.": [
-    "src/lib/worker-client.ts cancel: never (cancelled)",
-    "src/lib/worker-client.ts createCancellableGate: never (cancelled)",
-    "src/lib/worker-client.ts createCancellableGate: never (cancelled) (2)",
-    "src/lib/worker-client.ts createCancellableGate: never (cancelled) (3)",
-    "src/lib/worker-client.ts settleJob: never (!job)"
-  ],
-  "One of the two is always there, so the test never decides anything.": [
+  "The values are the same either way: any other type also fails the check for a finite number, an old list of passwords has no Messenger records to count, and a request holds samples exactly when it has the field for them.": [
+    "src/lib/vault-kdf.ts assertVaultKdfIterations: typeof iterations !== \"number\" || !Number.isFinite(iterations) with &&",
+    "src/lib/vault-payload.ts parseVaultPayload: without assertMessengerStateWithinLimits(payload.messenger);",
     "src/lib/worker-client.ts encryptWithWorkerOrMain: \"pcm\" in msg && msg.pcm with ||"
   ],
-  "Takes a slower route to the same samples.": [
+  "The promise is already rejected, and a promise settles only once.": [
+    "src/lib/worker-client.ts cancel: never (cancelled)",
+    "src/lib/worker-client.ts createCancellableGate: never (cancelled) (3)"
+  ],
+  "Takes a slower route to the same samples, with a second copy of them in memory. For the longest song allowed, that is about a second and 303 MB.": [
     "src/lib/wav.ts decodePcmSamples: audioFormat === 1 with !== (2)",
     "src/lib/wav.ts decodePcmSamples: never (LITTLE_ENDIAN && audioFormat === 1 && bitsPerSample === 16 && frameSize === channels * 2 && (bytes.byteOffset + dataOffset) % 2 === 0)",
     "src/lib/wav.ts isLittleEndian: new Uint8Array(buffer)[0] === 0xff with !=="
   ],
-  "The value was already within range, so nothing is left to cut off.": [
+  "Every value that gets here is already within range, and at the edge both answers are the same number.": [
     "src/lib/wav.ts clampInt16: never (value < -32768)",
     "src/lib/wav.ts clampInt16: never (value > 32767)",
     "src/lib/wav.ts clampInt16: value < -32768 with <=",
     "src/lib/wav.ts clampInt16: value > 32767 with >="
   ],
-  "The difference is one exact size, place or order that cannot occur or does not matter.": [
-    "src/lib/audio-decode.ts decodeWithWebAudio: frames * 8 > effectiveSampleLimit() with >=",
-    "src/lib/audio-limits.ts declaredChannels: bytes.length > size + 4 with >=",
+  "The two sides are never equal here: a mark is never at the start of a file that starts with OggS, sound data never starts at byte 0, and no object has the same field twice.": [
     "src/lib/audio-limits.ts declaredChannels: flac > 0 with >=",
     "src/lib/audio-limits.ts declaredChannels: opus > 0 with >=",
     "src/lib/audio-limits.ts declaredChannels: vorbis > 0 with >=",
-    "src/lib/audio-limits.ts mp4Channels: boxes > 100_000 with >=",
-    "src/lib/audio-limits.ts walk: ++boxes > 100_000 with >=",
-    "src/lib/audio-limits.ts walk: at + 16 <= end with <",
-    "src/lib/audio-limits.ts walk: at + 26 <= end with <",
-    "src/lib/messenger/normalize.ts normalizeSize: size > 0 with >=",
     "src/lib/vault-unlock-flow.ts ordered: x < y with <=",
+    "src/lib/wav.ts parseWav: dataOffset < 0 with <="
+  ],
+  "At the one size that differs, both answers mean the same: a size of 0 is kept as 0, 10 MiB reads the same rounded either way, a chunk or box that ends with its own header holds nothing, and an empty list of set-aside songs is never written.": [
+    "src/lib/audio-limits.ts walk: at + 16 <= end with <",
+    "src/lib/messenger/limits.ts formatStorage: mib < 10 with <=",
+    "src/lib/messenger/normalize.ts normalizeSize: size > 0 with >=",
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: setAside.length > 0 with >=",
-    "src/lib/wav.ts parseWav: dataOffset < 0 with <=",
     "src/lib/wav.ts wavBitsPerSample: offset + 8 <= bytes.length with <"
   ],
-  "Only makes a strange file slower to read. The answer is the same.": [
-    "src/lib/audio-limits.ts read: bytes[at + i] === 0xff with !==",
-    "src/lib/audio-limits.ts walk: never (id.value === TRACKS)",
-    "src/lib/audio-limits.ts walk: never (size < 8)"
+  "Differs only for a file with exactly 4 bytes after its tag, which is too little to hold any sound.": [
+    "src/lib/audio-limits.ts declaredChannels: bytes.length > size + 4 with >="
   ],
-  "Decides how often the window gets a turn during decoding, not what is decoded.": [
-    "src/lib/audio-decode.ts decodeWithWebAudio: frame % chunk === 0 with !==",
-    "src/lib/audio-decode.ts decodeWithWebAudio: frame > 0 && frame % chunk === 0 with ||",
-    "src/lib/audio-decode.ts decodeWithWebAudio: frame > 0 with >="
+  "Looks through the rest of the first 8 MB instead of stopping after the tracks. WebM allows one track list, and any later one only as a copy of it.": [
+    "src/lib/audio-limits.ts walk: never (id.value === TRACKS)"
   ],
-  "Only the progress display depends on it, and no caller reports these stages.": [
+  "The stages idle and error have no weight of their own, so both ways report 0 percent.": [
     "src/lib/songseal-pipeline.ts report: !onProgress || stage === \"idle\" || stage === \"error\" with &&",
-    "src/lib/songseal-pipeline.ts report: stage === \"error\" with !==",
-    "src/lib/songseal-pipeline.ts report: stage === \"error\" with !== (2)",
-    "src/lib/songseal-pipeline.ts report: stage === \"idle\" with !=="
-  ],
-  "Only the wording of a size shown to the user depends on it.": [
-    "src/lib/messenger/limits.ts formatStorage: never (mib >= 1024)",
-    "src/lib/messenger/limits.ts formatStorage: mib >= 1024 with >",
-    "src/lib/messenger/limits.ts formatStorage: mib < 10 with <="
+    "src/lib/songseal-pipeline.ts report: stage === \"error\" with !== (2)"
   ],
   "Only changes how many random numbers are made at a time, not which ones.": [
     "src/lib/prng.ts constants: DRAWS_AT_ONCE + 1"
