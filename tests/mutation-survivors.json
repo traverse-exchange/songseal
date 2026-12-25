@@ -51,11 +51,11 @@
     "src/lib/stego.ts readHeaderV1: never (bytes.length !== HEADER_BYTES)"
   ],
   "The error is the same, word for word, whichever line gives it.": [
-    "src/lib/stego.ts extractMessage: error instanceof StegoError && error.code === \"NO_PAYLOAD\" with ||",
-    "src/lib/stego.ts extractMessage: error.code === \"NO_PAYLOAD\" with !==",
-    "src/lib/stego.ts extractMessage: never (!(await peekV1MagicPresent(samples)))",
-    "src/lib/stego.ts extractMessage: never (error instanceof StegoError && error.code === \"AUTH_FAILED\")",
-    "src/lib/stego.ts extractMessage: never (error instanceof StegoError && error.code === \"NO_PAYLOAD\")"
+    "src/lib/stego.ts extractWithExactPassword: error instanceof StegoError && error.code === \"NO_PAYLOAD\" with ||",
+    "src/lib/stego.ts extractWithExactPassword: error.code === \"NO_PAYLOAD\" with !==",
+    "src/lib/stego.ts extractWithExactPassword: never (!(await peekV1MagicPresent(samples)))",
+    "src/lib/stego.ts extractWithExactPassword: never (error instanceof StegoError && error.code === \"AUTH_FAILED\")",
+    "src/lib/stego.ts extractWithExactPassword: never (error instanceof StegoError && error.code === \"NO_PAYLOAD\")"
   ],
   "The values are the same either way: any other type also fails the check for a finite number, an old list of passwords has no Messenger records to count, and a request holds samples exactly when it has the field for them.": [
     "src/lib/vault-kdf.ts assertVaultKdfIterations: typeof iterations !== \"number\" || !Number.isFinite(iterations) with &&",
