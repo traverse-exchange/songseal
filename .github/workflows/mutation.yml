@@ -7,6 +7,8 @@ on:
       - "src/lib/**"
       - "tests/**"
       - "scripts/mutation-test.mjs"
+      - "scripts/vitest-mutant.mjs"
+      - "assurance/mutation.mjs"
       - "vitest.mutation.config.ts"
       - "package-lock.json"
       - ".github/workflows/mutation.yml"

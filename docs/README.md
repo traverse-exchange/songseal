@@ -20,6 +20,7 @@
 - [`../research/`](../research/) — optional local experiments and benchmarks (not part of the shipped app)
 - [`../electron/`](../electron/) — offline desktop shell and network policy
 - [`../src/lib/`](../src/lib/) — implementation source
+- [`../assurance/`](../assurance/) — what the checking tools in `scripts/` have to know about Songseal: expected jobs, limits, and which code the mutation test changes
 ## Completion and qualification
 
 - [Master roadmap](ROADMAP.md)

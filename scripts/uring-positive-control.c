@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
         (void)complete(&ring);
         close(fd);
     } else {
-        char name[] = "/tmp/songseal-uring-control-XXXXXX";
+        char name[] = "/tmp/network-trace-uring-control-XXXXXX";
         int fd = mkstemp(name);
         if (fd < 0) return 1;
         const char message[] = "synthetic";

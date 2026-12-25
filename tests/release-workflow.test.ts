@@ -71,7 +71,7 @@ describe("release and qualification workflow boundaries", () => {
     expect(text).toMatch(/BPFTRACE_SHA256: [a-f0-9]{64}\n/);
     expect(text).toContain("sha256sum --check --strict");
     expect(text).not.toMatch(/apt-get install[^\n]*\bbpftrace\b/);
-    expect(collector).toContain("SONGSEAL_BPFTRACE");
+    expect(collector).toContain("NETWORK_TRACE_BPFTRACE");
     expect(collector).not.toContain("BPFTRACE_STRLEN");
   });
   it("waits for the KVM device rule before checking emulator access", () => {

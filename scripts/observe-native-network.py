@@ -304,7 +304,7 @@ def main():
     observer = {"darwin": MacObserver, "win32": WindowsObserver}[sys.platform](options.evidence)
 
     observer.start()
-    name = f"songseal-{uuid.uuid4().hex}.example.com"
+    name = f"control-{uuid.uuid4().hex}.example.com"
     try:
         # The interpreter's own path avoids launcher processes with a different ID.
         control = subprocess.run([getattr(sys, "_base_executable", sys.executable), "-c", CONTROL_PROGRAM, name, CONTROL_ADDRESS, str(CONTROL_PORT)],
