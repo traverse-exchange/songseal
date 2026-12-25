@@ -33,7 +33,8 @@ See [THREAT_MODEL.md](../THREAT_MODEL.md) (Messenger section) for the full table
 | Inbox / outbox item count | 200 each |
 | Contacts | 200 |
 | Opt-in history entries | 500 |
-| Vault backup JSON import | 8 MiB |
+| Vault backup JSON, when adding something | 8 MiB (`MAX_VAULT_BACKUP_BYTES`) |
+| Vault backup JSON import | 64 MiB (`MAX_VAULT_BACKUP_IMPORT_BYTES`) |
 | Free space kept for the vault | 16 MiB, when the browser reports free space |
 | Vault inner JSON `schemaVersion` | `2` or `3` (see below) |
 
@@ -68,6 +69,8 @@ The plaintext inside the vault ciphertext is JSON (`VaultPayload`):
 **Persist safety:** Vault restore, unlock, create, and UI mutations share one operation queue (`runVaultOperationExclusive`). Password and Messenger changes run via `runVaultSessionMutation` / `persistMessengerChange` so in-memory updates and IndexedDB commits happen inside the queue (after an in-flight restore finishes, not before it starts). Vault import holds the queue for file read + restore core. It begins its lifecycle slot only when its turn comes, so choosing another backup cannot leave the open vault different from the one just saved. End-to-end saves still run snapshot → PBKDF2 seal → IndexedDB commit so concurrent saves cannot commit out-of-order KDF results. `sealVault` snapshots payload before PBKDF2; writes are gated on the vault **lock generation** (re-checked after IndexedDB `open()`, before `put`, and on transaction `complete`). A generation mismatch **before commit** aborts the transaction and leaves the previous ciphertext unchanged (`VaultPersistNotCommittedError`). A mismatch **after commit** reports that storage **did** update while the session locked (`VaultPersistCommittedButSessionEndedError`). Unlock/create/restore run inside `runVaultLifecycleExclusive` with a monotonic lifecycle slot; decrypted memory and unlocked UI apply only after `assertVaultLifecycleMayApplyMemory`. First-time vault creation uses `persistInitialVaultBlob`. Backup import commits the encrypted vault before reconciliation; reconcile runs only after successful memory commit guards.
 
 **Accented passphrases:** Unlocking and importing a backup try the master passphrase as typed and, if that is wrong, with its accents composed (NFC) and decomposed (NFD). Later saves keep the form that opened the vault. How keys are derived and how vaults are stored is unchanged.
+
+**Backup size:** a change that would take the vault's backup past 8 MiB is refused, and the saved vault stays as it was. The limit never blocks deleting. If a decrypted message does not fit in history, it is shown but not kept. Builds from before this limit could save larger vaults: those still open, can be changed if they do not grow, and can be restored up to 64 MiB. Above that, exporting still writes the file and warns that it cannot be imported. Nothing is ever shortened or deleted to make a vault fit.
 
 **Restore validation:** `saveMessageHistory` must be JSON boolean `true` (string `"false"` is treated as off). Restored messenger metadata is checked against the limits table; vault backup KDF iteration counts are validated **before** PBKDF2 runs.
 

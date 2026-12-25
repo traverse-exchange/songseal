@@ -16,14 +16,15 @@ import {
 } from "./messenger/types";
 import type { SongsealDesktopSave } from "./save-wav";
 import type { TabId } from "./ui-a11y";
-import { VaultPersistNotCommittedError } from "./vault-persist-errors";
+import { VaultPersistNotCommittedError, VaultTooLargeError } from "./vault-persist-errors";
+import type { VaultCommitOptions } from "./vault-session-mutation";
 import { currentVaultLockGeneration } from "./vault-session";
 
 export type MessengerUiDeps = {
   controller: MessengerController;
   isVaultUnlocked: () => boolean;
   bumpVaultActivity: () => void;
-  commitVaultToDisk: () => Promise<void>;
+  commitVaultToDisk: (options?: VaultCommitOptions) => Promise<void>;
   switchTab: (tab: TabId) => void;
   setStatus: (id: string, message: string, kind?: "ok" | "error" | "") => void;
   formatBytes: (bytes: number) => string;
@@ -88,7 +89,7 @@ async function changeStoredSongs(
       const snapshot = cloneMessengerState(deps.controller.state);
       ctx.registerMemoryRollback(() => deps.controller.replaceState(snapshot));
       change(ctx, vaultSession);
-      await deps.commitVaultToDisk();
+      await deps.commitVaultToDisk({ addsNothing: true });
     },
     setStatus: (message, kind) => deps.setStatus("song-storage-status", message, kind),
     successMessage,
@@ -248,7 +249,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
                 const snapshot = cloneMessengerState(deps.controller.state);
                 registerMemoryRollback(() => deps.controller.replaceState(snapshot));
                 deps.controller.deleteContact(contact.id);
-                await deps.commitVaultToDisk();
+                await deps.commitVaultToDisk({ addsNothing: true });
               },
               setStatus: (message, kind) => deps.setStatus("contacts-status", message, kind),
               successMessage: "Contact deleted.",
@@ -346,7 +347,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
                 schedulePostCommitAttachmentPurge(() =>
                   deps.controller.purgeInboxAttachmentBlob(inboxItemId, vaultSession),
                 );
-                await deps.commitVaultToDisk();
+                await deps.commitVaultToDisk({ addsNothing: true });
               },
               setStatus: (message, kind) => deps.setStatus("inbox-status", message, kind),
               successMessage: "Inbox item and audio removed.",
@@ -434,7 +435,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
                   throw new VaultPersistNotCommittedError("Outbox item no longer exists.");
                 }
                 current.markedSent = markAsSent;
-                await deps.commitVaultToDisk();
+                await deps.commitVaultToDisk({ addsNothing: true });
               },
               setStatus: (message, kind) => deps.setStatus("outbox-status", message, kind),
               successMessage: markAsSent ? "Marked as sent." : "Marked as not sent.",
@@ -465,7 +466,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
                 schedulePostCommitAttachmentPurge(() =>
                   deps.controller.purgeOutboxAttachmentBlob(outboxDeleteId, vaultSession),
                 );
-                await deps.commitVaultToDisk();
+                await deps.commitVaultToDisk({ addsNothing: true });
               },
               setStatus: (message, kind) => deps.setStatus("outbox-status", message, kind),
               successMessage: "Outbox item and audio removed.",
@@ -527,7 +528,7 @@ export function renderMessengerPanels(deps: MessengerUiDeps): void {
                 const snapshot = cloneMessengerState(deps.controller.state);
                 registerMemoryRollback(() => deps.controller.replaceState(snapshot));
                 deps.controller.deleteHistoryItem(item.id);
-                await deps.commitVaultToDisk();
+                await deps.commitVaultToDisk({ addsNothing: true });
               },
               setStatus: (message, kind) => deps.setStatus("history-status", message, kind),
               successMessage: "History entry removed.",
@@ -694,6 +695,7 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
       const movedOn = () => signal.aborted && vaultSession === currentVaultLockGeneration();
       try {
         let messageBody = "";
+        let historyNotSaved = "";
         const outcome = await persistMessengerChange({
           vaultSession,
           mutateAndCommit: async ({ registerMemoryRollback }) => {
@@ -708,7 +710,15 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
               signal,
             });
             messageBody = result.message;
-            await deps.commitVaultToDisk();
+            try {
+              await deps.commitVaultToDisk({ addsNothing: !deps.controller.state.settings.saveMessageHistory });
+            } catch (error) {
+              if (!(error instanceof VaultTooLargeError)) throw error;
+              // The message is the point of opening the song, so show it even if it cannot be kept.
+              deps.controller.state.history = snapshot.history;
+              await deps.commitVaultToDisk({ addsNothing: true });
+              historyNotSaved = `Message recovered, but history could not be saved: ${error.message}`;
+            }
           },
           setStatus: (message, kind) => {
             if (!movedOn()) deps.setStatus("inbox-status", message, kind);
@@ -731,7 +741,10 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
             renderMessengerPanels(deps);
           },
         });
-        if (outcome.saved) return;
+        if (outcome.saved) {
+          if (historyNotSaved && !outcome.sessionEnded && !movedOn()) deps.setStatus("inbox-status", historyNotSaved, "error");
+          return;
+        }
         if (!isCancelled(outcome.error)) {
           // Always say so, even if the user has moved on to another song.
           deps.setStatus("inbox-status", formatPersistenceFailure(outcome.error), "error");
@@ -761,7 +774,7 @@ export function bindMessengerUi(deps: MessengerUiDeps): void {
           checkbox.checked = snapshot.settings.saveMessageHistory;
         });
         deps.controller.setHistoryOptIn(enabled);
-        await deps.commitVaultToDisk();
+        await deps.commitVaultToDisk({ addsNothing: true });
       },
       setStatus: (message, kind) => deps.setStatus("history-status", message, kind),
       successMessage: enabled

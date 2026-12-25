@@ -83,6 +83,11 @@ export async function sealVault(
   };
 }
 
+/** The exact text of a backup file. It is all ASCII, so its length is the file's size. */
+export function serializeVaultBackup(blob: VaultBlob): string {
+  return JSON.stringify(blob, null, 2);
+}
+
 export class WrongPassphraseError extends Error {
   constructor() {
     super("Could not unlock the vault. Check the master passphrase.");

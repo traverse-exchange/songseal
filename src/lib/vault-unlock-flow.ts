@@ -11,8 +11,8 @@ import { executeVaultSealAndCommit } from "./vault-persist";
 import { sealVaultPayloadShape } from "./vault-payload";
 import { assertVaultSessionActive, currentVaultLockGeneration } from "./vault-session";
 import type { VaultBlob, VaultEntry, VaultPayload } from "./vault";
-import { loadVaultBlob, openVault, sealVault, WrongPassphraseError } from "./vault";
-import { assertVaultBackupImportSize } from "./messenger/limits";
+import { loadVaultBlob, openVault, sealVault, serializeVaultBackup, WrongPassphraseError } from "./vault";
+import { assertRestoredVaultSize, assertVaultBackupImportSize } from "./messenger/limits";
 
 export type VaultMemorySnapshot = {
   entries: VaultEntry[];
@@ -155,12 +155,14 @@ export async function restoreVaultBackupFromFileCore(
   const setAside = setAsideAfterRestore(options.readMemory().messenger, payload.messenger);
   if (setAside.length > 0) payload.messenger.setAside = setAside;
   else delete payload.messenger.setAside;
-  await executeVaultSealAndCommit(generation, async () =>
-    sealVault(
+  await executeVaultSealAndCommit(generation, async () => {
+    const sealed = await sealVault(
       options.masterPassphrase,
       sealVaultPayloadShape(payload.entries, payload.messenger),
-    ),
-  );
+    );
+    assertRestoredVaultSize(serializeVaultBackup(sealed).length);
+    return sealed;
+  });
   assertVaultSessionActive(options.lifecycle.vaultSession);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
   const snapshot: VaultMemorySnapshot = {

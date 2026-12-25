@@ -1,11 +1,21 @@
 import { MAX_MEMORY_BITMAP_BYTES } from "../stego";
+import { VaultTooLargeError } from "../vault-persist-errors";
 import type { MessengerState } from "./types";
 
 /** Per attachment — aligned with hardened `main` PCM/memory ceiling (`MAX_MEMORY_BITMAP_BYTES`). */
 export const MAX_MESSENGER_ATTACHMENT_BYTES = MAX_MEMORY_BITMAP_BYTES;
 
-/** Metadata-only encrypted vault backup JSON (WAV blobs are not embedded). */
-export const MAX_VAULT_BACKUP_IMPORT_BYTES = 8 * 1024 * 1024;
+/**
+ * Largest backup file that adding something may lead to. Builds from before there was one
+ * import no more than this. Backups hold no audio.
+ */
+export const MAX_VAULT_BACKUP_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Largest backup file that can be imported. Far above the limit for saving, because earlier versions
+ * saved and exported vaults of any size.
+ */
+export const MAX_VAULT_BACKUP_IMPORT_BYTES = 64 * 1024 * 1024;
 
 export const MAX_MESSENGER_ITEMS_PER_MAILBOX = 200;
 export const MAX_MESSENGER_CONTACTS = 200;
@@ -129,6 +139,27 @@ export function assertVaultBackupImportSize(sizeBytes: number): void {
   if (sizeBytes > MAX_VAULT_BACKUP_IMPORT_BYTES) {
     throw new Error(
       `This vault backup file is too large (maximum ${MAX_VAULT_BACKUP_IMPORT_BYTES / (1024 * 1024)} MiB).`,
+    );
+  }
+}
+
+/**
+ * Refuse a save that would make the backup larger than allowed. Vaults from builds without this limit
+ * can be over it already, and may still be changed as long as they do not grow.
+ */
+export function assertVaultMayBeSaved(backupBytes: number, savedBackupBytes: number): void {
+  if (backupBytes > Math.max(MAX_VAULT_BACKUP_BYTES, savedBackupBytes)) {
+    throw new VaultTooLargeError(
+      `Not saved: your vault would be too large to back up (maximum ${formatStorage(MAX_VAULT_BACKUP_BYTES)}). Everything saved before is unchanged. Delete old messages from your history, or other entries you no longer need, and try again.`,
+    );
+  }
+}
+
+/** Songs set aside while restoring can take a backup that was just small enough over the limit. */
+export function assertRestoredVaultSize(backupBytes: number): void {
+  if (backupBytes > MAX_VAULT_BACKUP_IMPORT_BYTES) {
+    throw new VaultTooLargeError(
+      `Not imported: this backup, together with any songs set aside on this device, is too large (maximum ${formatStorage(MAX_VAULT_BACKUP_IMPORT_BYTES)}). Your vault is unchanged.`,
     );
   }
 }

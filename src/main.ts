@@ -41,9 +41,10 @@ import {
 import { VaultPersistNotCommittedError } from "./lib/vault-persist";
 import {
   commitVaultPayloadToDisk,
+  type VaultCommitOptions,
   runVaultSessionMutation,
 } from "./lib/vault-session-mutation";
-import { assertVaultBackupImportSize } from "./lib/messenger/limits";
+import { assertVaultBackupImportSize, formatStorage, MAX_VAULT_BACKUP_IMPORT_BYTES } from "./lib/messenger/limits";
 import {
   bindMessengerUi,
   clearMessengerUiOnLock,
@@ -55,6 +56,7 @@ import {
   clearVaultEntries,
   createEntryId,
   loadVaultBlob,
+  serializeVaultBackup,
   type VaultBlob,
   type VaultEntry,
 } from "./lib/vault";
@@ -859,11 +861,11 @@ function vaultCommitPayload() {
   };
 }
 
-async function commitUnlockedVaultToDisk(): Promise<void> {
+async function commitUnlockedVaultToDisk(options?: VaultCommitOptions): Promise<void> {
   if (!vaultUnlocked) {
     throw new VaultPersistNotCommittedError("Vault is locked; changes were not saved to disk.");
   }
-  await commitVaultPayloadToDisk(vaultCommitPayload());
+  await commitVaultPayloadToDisk(vaultCommitPayload(), options);
 }
 
 function unlockedStatus(check?: MessengerAudioCheck): string {
@@ -998,7 +1000,7 @@ async function deleteVaultEntry(id: string): Promise<void> {
       const previous = vaultEntries;
       vaultEntries = vaultEntries.filter((entry) => entry.id !== id);
       try {
-        await commitUnlockedVaultToDisk();
+        await commitUnlockedVaultToDisk({ addsNothing: true });
       } catch (error) {
         if (shouldRevertMemoryAfterMutationFailure(error)) {
           runRollbackIfVaultSessionMatches(vaultSession, () => {
@@ -1027,12 +1029,18 @@ async function exportVault(): Promise<void> {
     setStatus("vault-status", "Nothing to export yet.", "error");
     return;
   }
-  const file = new Blob([JSON.stringify(blob, null, 2)], { type: "application/json" });
+  const file = new Blob([serializeVaultBackup(blob)], { type: "application/json" });
+  // Only a vault from an earlier version can be this large. The file is still worth having.
+  const tooLarge =
+    file.size > MAX_VAULT_BACKUP_IMPORT_BYTES
+      ? `This backup is too large to import again (maximum ${formatStorage(MAX_VAULT_BACKUP_IMPORT_BYTES)}), so do not rely on it. Delete old messages from your history, then export again.`
+      : null;
   const fileName = "songseal-vault-backup.json";
   if (isCapacitorNativePlatform()) {
     try {
       const result = await saveVaultBackupViaCapacitor(file, fileName);
-      if (result === "saved") setStatus("vault-status", "Encrypted vault backup shared. It does not include inbox or outbox audio.", "ok");
+      if (result === "saved" && tooLarge) setStatus("vault-status", tooLarge, "error");
+      else if (result === "saved") setStatus("vault-status", "Encrypted vault backup shared. It does not include inbox or outbox audio.", "ok");
       else setStatus("vault-status", "Sharing was cancelled, so the backup may not have been saved.");
     } catch {
       setStatus("vault-status", "Could not export the backup.", "error");
@@ -1045,7 +1053,8 @@ async function exportVault(): Promise<void> {
   link.download = fileName;
   link.click();
   URL.revokeObjectURL(url);
-  setStatus("vault-status", "Encrypted vault backup downloaded. It does not include inbox or outbox audio.", "ok");
+  if (tooLarge) setStatus("vault-status", tooLarge, "error");
+  else setStatus("vault-status", "Encrypted vault backup downloaded. It does not include inbox or outbox audio.", "ok");
 }
 
 function confirmVaultReplace(loss: VaultRestoreLoss): boolean {

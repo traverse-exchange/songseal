@@ -21,6 +21,14 @@ export class VaultPersistCommittedButSessionEndedError extends Error {
   }
 }
 
+/** The change would make the vault's backup too large, so nothing was saved. */
+export class VaultTooLargeError extends VaultPersistNotCommittedError {
+  constructor(message: string) {
+    super(message);
+    this.name = "VaultTooLargeError";
+  }
+}
+
 export class VaultStorageError extends Error {
   constructor(
     message = "Could not save the encrypted vault, so your last saved vault is unchanged. This device may be full. Free some space, restart Songseal and try again.",
