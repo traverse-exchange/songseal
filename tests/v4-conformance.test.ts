@@ -3,8 +3,10 @@
  * Its README explains each case where the app is expected to differ.
  */
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { base64ToBytes, utf8Bytes } from "../src/lib/bytes";
+import { deriveMessageKeys } from "../src/lib/crypto";
+import { domainSeed, selectUniqueIndicesKeystream } from "../src/lib/prng";
 import { bytesToHex, hexToBytes } from "../src/lib/spec-bytes";
 import { buildV4WirePayload, embedMessage, extractMessage, saltPositionsV4, StegoError } from "../src/lib/stego";
 import { encodeWav, parseWav, WavError } from "../src/lib/wav";
@@ -18,6 +20,7 @@ interface Case {
   appError?: string;
   wavBase64: string;
   resealable?: boolean;
+  decrypts?: boolean;
 }
 
 const { cases, knownAnswer } = JSON.parse(
@@ -32,6 +35,7 @@ const { cases, knownAnswer } = JSON.parse(
     innerPlaintextHex: string;
     wireHex: string;
     saltPositions: number[];
+    payloadPositions: number[];
   };
 };
 const entropy = () => ({ salt: hexToBytes(knownAnswer.saltHex), iv: hexToBytes(knownAnswer.ivHex) });
@@ -55,9 +59,14 @@ async function open(c: Case): Promise<{ message: string } | { error: string }> {
 }
 
 describe("v4 conformance cases from the independent decoder", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it.each(cases)("$name", async (c) => {
+    const decrypt = vi.spyOn(crypto.subtle, "decrypt");
     const message = c.appMessageHex ?? (c.appError ? undefined : c.messageHex);
     expect(await open(c)).toEqual(message === undefined ? { error: c.appError ?? c.error } : { message });
+    // Only the length check can tell these apart, because a wrong length also fails to decrypt.
+    if (c.decrypts !== undefined) expect(decrypt).toHaveBeenCalledTimes(c.decrypts ? 1 : 0);
   }, 30_000);
 
   it.each(cases.filter((c) => c.resealable))("the app seals the same bytes: $name", async (c) => {
@@ -73,5 +82,9 @@ describe("v4 conformance cases from the independent decoder", () => {
     expect(bytesToHex(built.innerPlaintext)).toBe(knownAnswer.innerPlaintextHex);
     expect(bytesToHex(built.payload)).toBe(knownAnswer.wireHex);
     expect([...(await saltPositionsV4(knownAnswer.sampleCount))]).toEqual(knownAnswer.saltPositions);
+    const { stegoKey } = await deriveMessageKeys(c.password, hexToBytes(knownAnswer.saltHex));
+    const seed = await domainSeed("songseal.payload.v4", stegoKey);
+    const { sampleCount, saltPositions, payloadPositions } = knownAnswer;
+    expect([...selectUniqueIndicesKeystream(sampleCount, payloadPositions.length, seed, new Set(saltPositions))]).toEqual(payloadPositions);
   });
 });

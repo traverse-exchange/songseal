@@ -13,7 +13,7 @@ It opens v4 only. The [Python codec](../../research/scripts/songseal_ref.py) als
 - **Written by Claude (Opus 5.6), not by an independent person.** It does not replace a review or an implementation by a human. Claude also wrote parts of the app and the Python codec, so all three may share the same blind spots.
 - **Written without reading the implementation.** Before writing it, this session had read the specification, `docs/PROTOCOL.md`, the fixture and vector files, the interoperability and speed sections of the measurements report, and the Python codec's docstring and function names. It had not opened any app source or the body of the Python codec. Commit [`a7424fb`](https://github.com/traverse-exchange/songseal/commit/a7424fb) holds the decoder and the list below as they were at that point.
 - **More independent than the Python codec,** whose author had already read the app's source.
-- **The test cases have the same author.** Their expected results were written by hand from the specification. The fields for known app differences were written after reading the app.
+- **The test cases have the same author.** What must happen to each file was written by hand from the specification. The known answer is this decoder's own output, which the app must reproduce. The fields for known app differences were written after reading the app.
 
 ## Results
 

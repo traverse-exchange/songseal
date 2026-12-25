@@ -21,7 +21,8 @@ var update = flag.Bool("update", false, "rewrite ../v4-conformance.json")
 const conformanceFile = "../v4-conformance.json"
 
 // Case is one file and what must happen when it is opened. Expected values are
-// written by hand below, never copied from a decoder's output.
+// written by hand below, never copied from a decoder's output. The known answer is
+// different: it is this decoder's own trace of the first case.
 type Case struct {
 	Name     string `json:"name"`
 	Password string `json:"password"`
@@ -35,6 +36,8 @@ type Case struct {
 	WAV        []byte  `json:"wavBase64"`
 	// Resealable cases must come out of the app's own encoder byte for byte.
 	Resealable bool `json:"resealable,omitempty"`
+	// Decrypts says whether the stored length must let the decoder try to decrypt.
+	Decrypts *bool `json:"decrypts,omitempty"`
 }
 
 type KnownAnswer struct {
@@ -206,10 +209,13 @@ func cases(t *testing.T) []Case {
 	refuse("additional authenticated data", pw, seal(carrier(3000), pw, inner(msg), []byte("x"), -1))
 	maxBody := int64(3000-saltBits)/8 - wirePrefix
 	for _, l := range []struct {
-		name string
-		v    int64
-	}{{"zero", 0}, {"one below the minimum", 33}, {"largest that fits", maxBody}, {"one above the maximum", maxBody + 1}, {"all ones", 0xffffffff}} {
+		name     string
+		v        int64
+		decrypts bool
+	}{{"zero", 0, false}, {"one below the minimum", 33, false}, {"the minimum", 34, true}, {"largest that fits", maxBody, true},
+		{"one above the maximum", maxBody + 1, false}, {"all ones", 0xffffffff, false}} {
 		refuse("stored length: "+l.name, pw, seal(carrier(3000), pw, inner(msg), nil, l.v))
+		all[len(all)-1].Decrypts = &l.decrypts
 	}
 	add(Case{Name: "one sample too short", Password: pw, Error: "CAPACITY", WAV: wav(1, carrier(minSamples-1))})
 
@@ -311,7 +317,11 @@ func check(t *testing.T, c Case) {
 	samples, err := ParseWAV(c.WAV)
 	var message []byte
 	if err == nil {
-		message, err = Decode(samples, c.Password, nil)
+		trace := &Trace{}
+		message, err = Decode(samples, c.Password, trace)
+		if c.Decrypts != nil && (trace.Wire != nil) != *c.Decrypts {
+			t.Errorf("tried to decrypt: %v, want %v", trace.Wire != nil, *c.Decrypts)
+		}
 	}
 	if c.Message != nil {
 		if err != nil || hex.EncodeToString(message) != *c.Message {
