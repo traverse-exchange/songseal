@@ -2,14 +2,7 @@ name: Mutation tests
 on:
   push:
     branches: [main]
-  pull_request:
-    paths:
-      - "src/lib/**"
-      - "tests/**"
-      - "scripts/mutation-test.mjs"
-      - "vitest.mutation.config.ts"
-      - "package-lock.json"
-      - ".github/workflows/mutation.yml"
+  pull_request: # On every one: main requires these checks, and a check that never starts blocks the merge.
   workflow_dispatch:
 permissions:
   contents: read
