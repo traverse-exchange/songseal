@@ -22,7 +22,7 @@ This records that the owner agreed. It is not an independent review. Once a seco
 
 The order matters, because a required check that does not exist blocks every merge.
 
-1. In [Settings, Environments](https://github.com/traverse-exchange/songseal/settings/environments), create `sensitive-change`. Turn on **Required reviewers** and add the owner. Leave **Prevent self-review** off, and turn off **Allow administrators to bypass configured protection rules**.
+1. In [Settings, Environments](https://github.com/traverse-exchange/songseal/settings/environments), create `sensitive-change`. Turn on **Required reviewers** and add the owner. Leave **Prevent self-review** off, and turn off **Allow administrators to bypass configured protection rules**. Check that `public-beta`, which guards publishing, has the same three settings.
 2. Merge the pull request that adds this page.
 3. In [Settings, Rules](https://github.com/traverse-exchange/songseal/settings/rules), choose **New ruleset**, **Import a ruleset**, and import `main.json`. Do the same with `release-tags.json`.
 4. Delete the old `Protectmain` ruleset. `main` replaces it.
