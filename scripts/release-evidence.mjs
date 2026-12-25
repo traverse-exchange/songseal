@@ -47,6 +47,7 @@ export const NOT_COVERED = [
 export const LEFT_OUT = {
   "Signed Apple builds": "makes different files, only when the owner starts it",
   "Research interoperability": "tries other audio tools, for research",
+  "BarSeal (advisory)": "gives advice from outside, which nothing here depends on",
 };
 const BUDGETS = fs.readFileSync(new URL("check-budgets.mjs", import.meta.url), "utf8").match(/\{ mb: [\d.]+, seconds: [\d.]+ \}/g).length;
 /** What a job's log has to say, and how often. A job that passed without saying it did not do its work. */
