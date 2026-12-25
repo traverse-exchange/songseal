@@ -22,7 +22,7 @@ describe("v3 padding CSPRNG", () => {
   it("produces high-entropy pad bytes distinct from legacy 32-bit PRNG", async () => {
     const seed = await domainSeed("songseal.pad.v3", new Uint8Array(32).fill(7));
     const legacy = legacyMulberryPad(64, seed);
-    const csprng = await pseudoRandomPadDrbg(64, seed);
+    const csprng = pseudoRandomPadDrbg(64, seed);
     expect(csprng).not.toEqual(legacy);
     expect(new Set(csprng).size).toBeGreaterThan(40);
   });

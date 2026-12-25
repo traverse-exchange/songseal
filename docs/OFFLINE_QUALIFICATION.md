@@ -23,7 +23,7 @@ scripts/observe-native-network.py runs a command while the operating system reco
 - Windows: Filtering Platform audit events (allowed and blocked connections), process creation events, and the DNS client log.
 - macOS and the iPhone simulator: tcpdump on every interface, with the kernel's own label for the process behind each packet. For the simulator this includes WebKit's separate processes.
 
-Before the application runs, a control process makes known local and outside connections and a name lookup. If any of them is missing from the record, or packets were dropped, the check fails. Work that the application asks a system service to do is recorded under that service's name, in a separate list that does not affect the result.
+Before the application runs, a control process makes known local and outside connections and a name lookup. If any of them is missing from the record, or packets were dropped, the check fails. An unreadable capture line about the application also fails the check. Until December 2026 this only worked for programs with Songseal in their name, so earlier iPhone runs could have skipped such a line without saying so. In the first run with the fix, the only unreadable lines were four ARP messages, which name no program. Work that the application asks a system service to do is recorded under that service's name, in a separate list that does not affect the result. The iPhone check is stricter: it also fails if any process looks up a name that only the test used.
 
 The first Windows run failed: the application looked up `wpad`, which is Chromium's automatic proxy search, before any page loaded. Proxy search is now turned off, and the lookup did not appear in the next run. Versions up to e059854 make this lookup.
 
@@ -37,15 +37,21 @@ The first Android run failed: about two seconds after launch, the app's process 
 
 ## Hostile page code
 
-These checks run code in the page that tries to get out, and count what reaches a listener on the same machine. An unprotected page runs the same code first, and the check fails if a route does not work there. This control covers all 11 web routes. For iPhone it covers the routes that need no app-specific setup.
+These checks run code in the page that tries to get out, and count what reaches a listener on the same machine. An unprotected page runs the same code first, and the check fails if a route does not work there. This control covers every web route. For iPhone it covers all but six: the framed app file, the new window, the native HTTP client, the native proxy path, and two spellings of a stored file's address, whose results are only logged.
 
-**Web build.** `scripts/web-isolation-probe.mjs` tries 11 routes in Chromium. On Chromium 159, the page's own policy leaves six open: preconnect and name lookup links, code inside a worker script, WebRTC from an empty frame, a new window, and leaving the page. With the headers in [web-headers.json](web-headers.json), none is open. The `Connection-Allowlist` header does most of this and needs Chromium 152 or later. Firefox and Safari have no equivalent and were not tested. The headers must come with every response, error pages included. One page on the same site without them is enough for WebRTC to get out through a new window. Without the headers, variants of the six open routes work too, such as submitting a form, a service worker, a refresh tag, or a blank window.
+**Web build.** `scripts/web-isolation-probe.mjs` tries 17 routes in Chromium, Firefox and Safari. With the headers in [web-headers.json](web-headers.json), nothing gets out of Chromium 158. In Firefox 161 and Safari 27.2, seven routes stay open even with them. [Platform support](PLATFORM_SUPPORT.md) lists the routes. The `Connection-Allowlist` header does most of this and needs Chromium 152 or later. Firefox and Safari have no equivalent. The headers must come with every response, error pages included, and `scripts/check-web-headers.mjs` checks a host for that.
 
-**iPhone app.** `scripts/SongsealIsolationTests.swift` runs inside the app on the simulator, while the network observer records WebKit's processes. It tries 17 routes, three of them through Capacitor's native code. Commit 206e301 passed on the iOS 26.4 simulator with the first 13: nothing arrived, and the observer saw no network use by the app or WebKit. A review then pointed out that a page could save a script and run it from Capacitor's file address, where the page's policy does not apply. That address is now blocked, and the test tries it in three spellings, along with WebTransport.
+**iPhone app.** `scripts/SongsealIsolationTests.swift` runs inside the app on the simulator, while the network observer records WebKit's processes. It tries 28 routes, six of them from inside a worker script that ships with the app. It also makes 18 native calls that the app never makes, and checks that Writing Tools are off on the live page. At commit 28e954a, on iOS 26.4, nothing arrived, none of the 18 calls got an answer, and the observer saw no network use by the app or WebKit.
 
-The same test on the version before (99a981a) got out by preconnect, by WebRTC in three ways, and through Capacitor's HTTP client and file downloader. The observer also recorded a name lookup by WebKit. All other routes tried before WebRTC were already blocked. The results for the proxy path, new windows and leaving the page are not usable for that version, because its repeated WebRTC packets were counted against them. Each route now has its own listener.
+Earlier versions had these gaps:
 
-Not covered: iOS versions other than the one tested, code inside a worker script on iPhone, and whether Writing Tools stay hidden. A simulator uses the Mac's network stack and does not stand in for a real iPhone. No iPhone build exists to test yet.
+- Commit 929cf48 and before: code inside the app's own worker script got out with WebTransport. A worker takes its policy from its own file's response, and Capacitor sent none. The app now sends the policy with every file.
+- Before PR 31, page code could save a script and run it from Capacitor's file address. That address is now blocked, and the test tries it in three spellings.
+- Commit 99a981a: page code got out by preconnect, by WebRTC in three ways, and through Capacitor's HTTP client and file downloader. The observer also recorded a name lookup by WebKit. The results for the proxy path, new windows and leaving the page are not usable for that version, because its repeated WebRTC packets were counted against them. Each route now has its own listener.
+
+**Desktop app.** Until PR 36, Electron granted page code any permission it asked for. In a Linux build with fake devices, page code got the microphone and camera, read the clipboard, and recorded the screen without a prompt. The app now grants only copying text and keeping its storage, and the packaged check asks for the rest on every desktop system.
+
+Not covered: iOS versions other than the one tested, and a real iPhone. A simulator uses the Mac's network stack. No iPhone build exists to test yet.
 
 ## Required evidence
 

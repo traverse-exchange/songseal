@@ -52,13 +52,18 @@ export function durationSeconds(audio: PcmAudio): number {
   return audio.samples.length / audio.channels / audio.sampleRate;
 }
 
+/** The size of the file `encodeWav` makes, without making it. */
+export function wavByteLength(audio: PcmAudio): number {
+  return 44 + audio.samples.length * 2;
+}
+
 export function encodeWav(audio: PcmAudio): Uint8Array<ArrayBuffer> {
   const { sampleRate, channels, samples } = audio;
   if (channels < 1 || channels > MAX_CHANNELS) {
     throw new WavError("Unsupported channel count.");
   }
   const dataSize = samples.length * 2;
-  const buffer = new ArrayBuffer(44 + dataSize);
+  const buffer = new ArrayBuffer(wavByteLength(audio));
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
 
@@ -154,8 +159,6 @@ function decodePcmSamples(
 
   const frameCount = Math.floor(dataSize / frameSize);
   checkSize(frameCount * channels);
-  const samples = new Int16Array(frameCount * channels);
-
   if (
     LITTLE_ENDIAN &&
     audioFormat === 1 &&
@@ -163,9 +166,9 @@ function decodePcmSamples(
     frameSize === channels * 2 &&
     (bytes.byteOffset + dataOffset) % 2 === 0
   ) {
-    samples.set(new Int16Array(bytes.buffer, bytes.byteOffset + dataOffset, samples.length));
-    return samples;
+    return new Int16Array(bytes.buffer, bytes.byteOffset + dataOffset, frameCount * channels);
   }
+  const samples = new Int16Array(frameCount * channels);
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
@@ -196,7 +199,10 @@ function decodePcmSamples(
   return samples;
 }
 
-/** `checkSize` runs before memory is set aside for the samples, and throws to refuse them. */
+/**
+ * `checkSize` runs before memory is set aside for the samples, and throws to refuse them.
+ * An ordinary 16-bit file already holds its samples as they are used, so the result shares the memory of `buffer`.
+ */
 export function parseWav(
   buffer: ArrayBuffer | Uint8Array,
   checkSize: (sampleCount: number) => void = () => {},

@@ -127,6 +127,8 @@ let decryptFile: File | null = null;
 let vaultEntries: VaultEntry[] = [];
 const messengerController = new MessengerController();
 let vaultUnlocked = false;
+/** The passphrase that opened the vault. Never read again from its box, which can change meanwhile. */
+let vaultMaster = "";
 let vaultExists = false;
 let lockCountdownTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -483,7 +485,7 @@ async function encryptAndSave(): Promise<void> {
     throwIfStopped(abort.signal);
     // The verified bytes themselves are saved, played and kept in the Outbox, never a rebuilt copy.
     const sealedWav = new Blob([result.encodedWav], { type: "audio/wav" });
-    encodedAudio = clonePcm(result.encoded);
+    encodedAudio = result.encoded;
     encodedBlob = sealedWav;
     setStatus("encrypt-status", "Writing the encoded WAV…");
     await refreshPlayers("encoded");
@@ -621,16 +623,25 @@ async function decryptCurrent(): Promise<void> {
     $("decrypt-result").classList.remove("hidden");
     if (vaultUnlocked && messengerController.state.settings.saveMessageHistory) {
       try {
+        const historyId = createEntryId();
         await runVaultSessionMutation(vaultSession, async () => {
           messengerController.addHistoryItem({
-            id: createEntryId(),
+            id: historyId,
             body: message,
             contactId: contactId || null,
             sourceFilename: file.name,
             recoveredAt: Date.now(),
             inboxItemId: null,
           });
-          await commitUnlockedVaultToDisk();
+          try {
+            await commitUnlockedVaultToDisk();
+          } catch (error) {
+            // Otherwise the next save would store a message the user was told is not saved.
+            if (shouldRevertMemoryAfterMutationFailure(error)) {
+              runRollbackIfVaultSessionMatches(vaultSession, () => messengerController.deleteHistoryItem(historyId));
+            }
+            throw error;
+          }
         });
         renderMessengerPanels(messengerUiDeps());
       } catch (persistError) {
@@ -842,7 +853,7 @@ function renderVaultList(): void {
 
 function vaultCommitPayload() {
   return {
-    masterPassphrase: $<HTMLInputElement>("vault-master").value,
+    masterPassphrase: vaultMaster,
     entries: vaultEntries,
     messenger: messengerController.state,
   };
@@ -881,6 +892,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
   const lifecycle = beginVaultLifecycle();
   const claim = nextVaultClaim();
   let audioCheck: MessengerAudioCheck | undefined;
+  let masterPassphrase = master;
   try {
     await claimVaultForThisWindow();
     if (create) {
@@ -889,7 +901,7 @@ async function unlockOrCreate(create: boolean): Promise<void> {
       await createNewVaultOnDevice(master, messengerController.state, lifecycle);
       vaultExists = true;
     } else {
-      ({ audioCheck } = await unlockExistingVaultFromDisk(master, lifecycle, (snapshot) => {
+      ({ audioCheck, masterPassphrase } = await unlockExistingVaultFromDisk(master, lifecycle, (snapshot) => {
         vaultEntries = snapshot.entries;
         messengerController.replaceState(snapshot.messenger);
       }));
@@ -897,6 +909,8 @@ async function unlockOrCreate(create: boolean): Promise<void> {
     }
     assertVaultLifecycleUiTransition(lifecycle);
     vaultUnlocked = true;
+    vaultMaster = masterPassphrase;
+    $<HTMLInputElement>("vault-master").value = "";
     $("vault-locked").classList.add("hidden");
     $("vault-unlocked").classList.remove("hidden");
     fillVaultSelects();
@@ -956,6 +970,7 @@ function lockVault(fromAutoLock = false): void {
   cancelAllCryptoWork();
   stopVaultLockWatch();
   vaultUnlocked = false;
+  vaultMaster = "";
   void releaseVaultClaim();
   clearVaultEntries(vaultEntries);
   clearMessengerMemory(messengerController.state);
@@ -1055,10 +1070,12 @@ function confirmVaultReplace(loss: VaultRestoreLoss): boolean {
 }
 
 async function importVault(file: File): Promise<void> {
-  const lifecycle = beginVaultLifecycle();
   try {
-    const master = $<HTMLInputElement>("vault-master").value;
     const result = await runVaultOperationExclusive(async () => {
+      // Begun only when its turn comes: it must not stop an earlier import that is already saved.
+      if (!vaultUnlocked) throw new Error("The vault was locked before the backup was imported. Your vault is unchanged.");
+      const lifecycle = beginVaultLifecycle();
+      const master = vaultMaster;
       assertVaultBackupImportSize(file.size);
       const parsed = JSON.parse(await file.text()) as VaultBlob;
       const outcome = await restoreVaultBackupFromFileCore({

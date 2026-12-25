@@ -2,8 +2,8 @@ import { drainVaultOperationQueue } from "./vault-lifecycle";
 
 /**
  * Only one window may have the vault open. Each window keeps its own decrypted copy and saves
- * all of it, so a second one would overwrite the first one's changes, and the next unlock would
- * then delete songs that the overwritten vault no longer lists.
+ * all of it, so a second one would overwrite the first one's changes. Songs that the overwritten
+ * vault no longer lists would be set aside, and their names lost.
  *
  * The browser drops the claim by itself when the window closes or crashes.
  */

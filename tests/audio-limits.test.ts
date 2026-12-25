@@ -121,4 +121,103 @@ describe("limits on what is read into memory", () => {
       expect(declaredChannels(new Uint8Array(readFileSync(`tests/fixtures/import/tone.${type}`))), type).toBe(2);
     }
   });
+
+  const box = (type: string, ...parts: Uint8Array[]) => {
+    const body = Buffer.concat(parts);
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(8 + body.length);
+    head.write(type, 4, "latin1");
+    return Buffer.concat([head, body]);
+  };
+  /** A sound description that ends right after its channel count, unless given more. */
+  const entry = (channels: number, more = 0) => {
+    const body = Buffer.alloc(18 + more);
+    body.writeUInt16BE(channels, 16);
+    return box("mp4a", body);
+  };
+  const track = (...entries: Uint8Array[]) => box("trak", box("mdia", box("minf", box("stbl", box("stsd", Buffer.alloc(8), ...entries)))));
+  const mp4 = (...parts: Uint8Array[]) => new Uint8Array(Buffer.concat([box("ftyp"), ...parts]));
+
+  it("counts the channels of every MP4 track, up to the last byte", () => {
+    expect(declaredChannels(mp4(box("moov", track(entry(2, 10)), track(entry(6, 10)))))).toBe(6);
+    expect(declaredChannels(mp4(box("moov", track(entry(2)), track(entry(6)))))).toBe(6);
+  });
+
+  it("trusts no count from an MP4 with too many boxes to look through", () => {
+    // ftyp, and for each track moov, trak, mdia, minf, stbl, stsd and mp4a.
+    const first = box("moov", track(entry(1)));
+    const last = box("moov", track(entry(8)));
+    const filler = (count: number) => Buffer.concat(Array.from({ length: count }, () => box("free")));
+    expect(declaredChannels(mp4(first, filler(100_000 - 15), last))).toBe(8);
+    // A mono track in plain sight must not hide a larger one behind the limit.
+    for (const extra of [1, 2, 7, 8, 100]) expect(declaredChannels(mp4(first, filler(100_000 - 15 + extra), last)), `${extra}`).toBeNull();
+  });
+
+  it("stops at an MP4 box of an impossible size instead of guessing where the next one is", () => {
+    for (const size of [2, 4, 7]) {
+      const broken = Buffer.concat([Buffer.from([0, 0, 0, size]), Buffer.alloc(size - 4 > 0 ? size - 4 : 0), entry(1)]);
+      expect(declaredChannels(mp4(box("moov", track(broken)))), `${size}`).toBeNull();
+    }
+  });
+
+  it("finds the tracks of a WebM after an element whose size begins like an unknown one", () => {
+    // 0x7f01 is 16,129 bytes. Only 0x7fff means unknown.
+    const filler = Buffer.concat([Buffer.from([0xec, 0x7f, 0x01]), Buffer.alloc(0x3f01)]);
+    const tracks = Buffer.from([0x16, 0x54, 0xae, 0x6b, 0x87, 0xae, 0x85, 0xe1, 0x83, 0x9f, 0x81, 0x06]);
+    const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x80, 0x18, 0x53, 0x80, 0x67, 0xff]), filler, tracks]);
+    expect(declaredChannels(new Uint8Array(webm))).toBe(6);
+  });
+
+  describe("with a stand-in for the browser's decoder", () => {
+    const FRAMES = 65_536 * 2 + 1;
+    const yields = vi.fn();
+
+    function stubDecoder(duration: number) {
+      const decodeAudioData = vi.fn(async () => ({
+        length: FRAMES,
+        numberOfChannels: 1,
+        sampleRate: 48_000,
+        getChannelData: () => new Float32Array(FRAMES).fill(1),
+      }));
+      vi.stubGlobal("AudioContext", class {
+        sampleRate = 48_000;
+        decodeAudioData = decodeAudioData;
+        close = async () => {};
+      });
+      vi.stubGlobal("document", {
+        createElement: () => ({
+          duration,
+          set src(_: string) {
+            queueMicrotask(() => (this as { onloadedmetadata?: () => void }).onloadedmetadata?.());
+          },
+          removeAttribute() {},
+        }),
+      });
+      vi.stubGlobal("setTimeout", (run: () => void, delay: number) => {
+        if (delay > 0) return;
+        yields();
+        queueMicrotask(run);
+      });
+      return decodeAudioData;
+    }
+
+    it("lets the window respond now and then, not after every sample, which would take hours", async () => {
+      yields.mockClear();
+      stubDecoder(3);
+      const { samples } = await decodeAudioFile(new File([new Uint8Array(readFileSync("tests/fixtures/import/tone.mp3"))], "song.mp3"));
+      expect(samples).toHaveLength(FRAMES);
+      expect(samples.every((sample) => sample === 32_767)).toBe(true);
+      expect(yields).toHaveBeenCalledTimes(2);
+    });
+
+    it("allows a song of unknown channels up to the length that eight would allow, and no more", async () => {
+      const longest = MAX_SAMPLE_COUNT / 8 / 48_000;
+      const unknown = new File([new Uint8Array(64)], "song.xyz");
+      stubDecoder(longest);
+      await expect(decodeAudioFile(unknown)).resolves.toMatchObject({ channels: 1 });
+      const decode = stubDecoder(longest + 1 / 48_000);
+      await expect(decodeAudioFile(unknown)).rejects.toThrow("how many channels");
+      expect(decode).not.toHaveBeenCalled();
+    });
+  });
 });
