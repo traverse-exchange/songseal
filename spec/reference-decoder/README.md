@@ -11,7 +11,7 @@ It opens v4 only. The [Python codec](../../research/scripts/songseal_ref.py) als
 ## How independent it is
 
 - **Written by Claude (Opus 5.6), not by an independent person.** It does not replace a review or an implementation by a human. Claude also wrote parts of the app and the Python codec, so all three may share the same blind spots.
-- **Written without reading the implementation.** Before writing it, this session had read the specification, `docs/PROTOCOL.md`, the fixture and vector files, the interoperability and speed sections of the measurements report, and the Python codec's docstring and function names. It had not opened any app source or the body of the Python codec. Commit `a7424fb` holds the decoder and the list below as they were at that point.
+- **Written without reading the implementation.** Before writing it, this session had read the specification, `docs/PROTOCOL.md`, the fixture and vector files, the interoperability and speed sections of the measurements report, and the Python codec's docstring and function names. It had not opened any app source or the body of the Python codec. Commit [`a7424fb`](https://github.com/traverse-exchange/songseal/commit/a7424fb) holds the decoder and the list below as they were at that point.
 - **More independent than the Python codec,** whose author had already read the app's source.
 - **The test cases have the same author.** Their expected results were written by hand from the specification. The fields for known app differences were written after reading the app.
 
@@ -22,13 +22,15 @@ The decoder opened the app's frozen v4 file on the first run, and it needed no c
 | Check | Result |
 |---|---|
 | [`v4-conformance.json`](../v4-conformance.json), run by both on every pull request | Agree, apart from the marked differences below |
+| Frozen v1 to v3 files, on every pull request | Opened by the app and the Python codec. This decoder refuses them, as a v4-only decoder should. |
 | Sealing the ordinary cases with the app, fixed salt and IV | Byte-identical files |
 | 210 random songs sealed by the app, half with three random samples altered (run once, 2026-12-24) | Same result for all 210 |
+| The same comparison again with candidate `8a18250`, which rewrote how samples are chosen (run once) | Same result for all 210. It also gave the same result as `4db0792` on every song `4db0792` had sealed. |
 | 5-minute stereo song, and a song filled to capacity (run once) | Opened |
 | Converted with ffmpeg to FLAC, ALAC, AIFF or 24-bit WAV and back, or retagged (run once) | Opened |
 | Converted to 320 kbps MP3 and back, or volume changed (run once) | Refused |
 
-`go test .` runs the cases. `go test -run TestConformance -update .` rebuilds the file.
+The `conformance` job in [`ci.yml`](../../.github/workflows/ci.yml) runs the first three rows on every pull request. The others were run by hand. `go test .` runs the cases on their own. `go test -run TestConformance -update .` rebuilds the file.
 
 ## Points where the specification had to be interpreted
 

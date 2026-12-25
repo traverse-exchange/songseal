@@ -22,10 +22,33 @@ jobs:
       - run: npm test
       - run: npm run test:budgets
       - run: python3 -B -m unittest discover -s tests/python -v
+      - run: npm run desktop:build
+      - run: git diff --exit-code -- package.json package-lock.json
+  # The app, the Go decoder and the Python codec must agree on the published files.
+  # Branch protection refers to this job by name.
+  conformance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.21.0"
+          cache: npm
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version: "1.27.5"
           cache: false
-      - run: go -C spec/reference-decoder test ./...
-      - run: npm run desktop:build
-      - run: git diff --exit-code -- package.json package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: "App: frozen v1 to v4 files, v2 and v3 golden vectors, v4 cases"
+        run: npx vitest run tests/format-fixtures.test.ts tests/spec-vectors.test.ts tests/v4-conformance.test.ts
+      - name: "Go decoder: frozen v4 file, v4 cases"
+        run: go -C spec/reference-decoder test ./...
+      - name: "Python codec: frozen v1 to v4 files"
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install --only-binary :all: numpy==2.5.5 cryptography==51.0.1
+          .venv/bin/python research/scripts/songseal_ref.py check .

@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 const each = (name, values) => values.map((value) => `${name} (${value})`);
 /** Every job that must have run. A test keeps this in step with the workflow files. */
 export const EXPECTED = {
-  CI: ["test"],
+  CI: ["test", "conformance"],
   "Release qualification": [
     "dependency-audit",
     "offline-linux",
@@ -51,7 +51,7 @@ export const LEFT_OUT = {
 const BUDGETS = fs.readFileSync(new URL("check-budgets.mjs", import.meta.url), "utf8").match(/\{ mb: [\d.]+, seconds: [\d.]+ \}/g).length;
 /** What a job's log has to say, and how often. A job that passed without saying it did not do its work. */
 const requiredOf = (workflow, job) => ({
-  CI: { test: { tests: 1, budgets: BUDGETS } },
+  CI: { test: { tests: 1, budgets: BUDGETS }, conformance: { tests: 1 } },
   "Release qualification": {
     "dependency-audit": { audit: 2 },
     "offline-linux": { network: 3 },

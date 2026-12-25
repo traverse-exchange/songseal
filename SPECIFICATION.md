@@ -2,7 +2,7 @@
 
 **Normative specification for format v4** (current default encodings), **format v3** (read-only compatibility), **format v2** (read-only compatibility), and **legacy format v1** (read-only compatibility).
 
-Independent implementations MUST produce bit-identical LSB embeddings and successful decryption for the golden vectors in [`spec/test-vectors.json`](./spec/test-vectors.json) (v2 and v3) and [`spec/v4-conformance.json`](./spec/v4-conformance.json) (v4). Security limitations are defined in [`THREAT_MODEL.md`](./THREAT_MODEL.md).
+Independent implementations MUST produce bit-identical LSB embeddings and successful decryption for the golden vectors in [`spec/test-vectors.json`](./spec/test-vectors.json) (v2 and v3) and for the known answer in [`spec/v4-conformance.json`](./spec/v4-conformance.json) (v4). Security limitations are defined in [`THREAT_MODEL.md`](./THREAT_MODEL.md).
 
 ---
 
