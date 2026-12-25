@@ -12,9 +12,17 @@ The remaining temp -> rimraf 2 -> glob 7 path is replaced with a committed, MIT-
 
 ## Property-list parser remediation
 
-On 2026-12-21 the audit began reporting [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), uncontrolled recursion in the binary parser of plist before 5.0.1. The affected copies come from electron-builder and the Capacitor CLI. The CLI is listed as a production dependency, so npm audit --omit=dev also reports its copy. Neither copy is shipped in the desktop app: the electron-builder files list in package.json excludes node_modules, and the application code does not load plist. Neither tool has a release that uses a fixed version, so plist is overridden to 5.0.1, the first fixed release.
+On 2026-12-21 the audit began reporting [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), uncontrolled recursion in the binary parser of plist before 5.0.1. The affected copies come from electron-builder and the Capacitor CLI. The CLI is listed as a production dependency, so npm audit --omit=dev also reports its copy. Neither copy is shipped in the desktop app (see [What the desktop packages contain](#what-the-desktop-packages-contain)), and the application code does not load plist. Neither tool has a release that uses a fixed version, so plist is overridden to 5.0.1, the first fixed release.
 
 plist 5 is an ES module, which Node 24 can load from the CommonJS build tools. It returns binary data as Uint8Array instead of Buffer. That can affect native-run when it deploys to a connected iPhone; this project does not use that path. Remove the override when the build tools adopt a fixed version.
+
+## What the desktop packages contain
+
+The electron-builder files list in package.json admits only dist, dist-electron and package.json, and excludes node_modules. Third-party code therefore reaches the app in two ways only: Electron itself, and what Vite bundles into dist. The bundle takes code from qrcode-generator, @capacitor/core, @capacitor/synapse, @capacitor/filesystem and @capacitor/share, and font files from @fontsource/outfit and @fontsource/fraunces. A package listed as a production dependency in package.json is not shipped unless it is in that bundle.
+
+Checked on 2026-12-25 by building unpacked x64 packages for Linux, Windows and macOS from commit 8a18250 on Linux. The app.asar was byte-identical in all three, with 38 entries, no node_modules and no plist library. There was no node_modules directory or loose JavaScript file beside it. The Info.plist files in the macOS app are Apple property lists, not the library. The macOS build stopped after the files were packaged, so its signing step did not run. The installers that CI produced were not opened, and arm64 packages were not checked.
+
+To repeat the check on an unpacked package, run `npx asar list <resources folder>/app.asar`.
 
 ## Acceptance evidence
 
