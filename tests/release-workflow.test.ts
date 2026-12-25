@@ -23,16 +23,32 @@ describe("release and qualification workflow boundaries", () => {
     expect(runs).toContain("npx --no-install cyclonedx-npm");
     expect(source).toContain("SHA256SUMS.txt");
   });
-  it("limits write credentials to provenance and an explicitly authorized release job", () => {
+  it("limits write credentials to provenance, and cannot publish what it builds", () => {
     const workflow = doc.toJS();
     expect(workflow.permissions).toEqual({contents:"read"});
     expect(workflow.jobs["supply-chain"].permissions).toEqual({contents:"read", "id-token":"write", attestations:"write"});
-    expect(workflow.jobs.release.permissions).toEqual({contents:"write"});
-    expect(workflow.jobs.release.environment).toBe("public-beta");
-    expect(workflow.on.workflow_dispatch.inputs.publish_release.default).toBe(false);
-    expect(workflow.jobs.release.if).toContain("inputs.publish_release");
-    expect(workflow.jobs.release.if).toContain("github.event_name == 'workflow_dispatch'");
-    expect(workflow.jobs.release.if).toContain("startsWith(github.ref, 'refs/tags/v')");
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.on.workflow_dispatch.inputs.sign_mac.default).toBe(false);
+  });
+  it("lets only the publishing workflow write releases, without building anything", () => {
+    for (const name of readdirSync(".github/workflows").filter(name => name !== "publish-release.yml")) {
+      expect(readFileSync(".github/workflows/" + name, "utf8"), name).not.toMatch(/contents: write|write-all|gh release|action-gh-release/);
+    }
+    const text = readFileSync(".github/workflows/publish-release.yml", "utf8");
+    const { on, permissions, jobs } = parseDocument(text).toJS();
+    expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
+    expect(permissions).toEqual({contents:"read"});
+    expect(jobs.check.permissions).toEqual({contents:"read", actions:"read", attestations:"read"});
+    expect(jobs.publish.permissions).toEqual({contents:"write", actions:"read", attestations:"read"});
+    expect(jobs.publish.environment).toBe("public-beta");
+    expect(jobs.publish.needs).toBe("check");
+    for (const job of Object.values(jobs) as {if: string}[]) expect(job.if).toBe("github.ref == 'refs/heads/main'");
+    expect(text).not.toMatch(/npm |electron-builder|run: .*\$\{\{/);
+    const runs = jobs.publish.steps.map((step: {run?: string}) => step.run ?? "").join("\n");
+    const order = ["release-manifest.mjs check", "gh release create", "release-manifest.mjs uploaded", "--draft=false"].map(part => runs.indexOf(part));
+    expect(order.every((at, index) => at > (order[index - 1] ?? -1))).toBe(true);
+    const recheck = jobs.publish.steps.find((step: {run?: string}) => step.run?.includes("release-manifest.mjs check"));
+    expect(Object.keys(recheck.env).sort()).toEqual(["COMMIT", "EXPECTED_DIGEST", "GH_TOKEN", "PUBLISHING_RUN"]);
   });
   it("disables publishing during all installer builds", () => {
     const workflow = doc.toJS();
@@ -45,16 +61,17 @@ describe("release and qualification workflow boundaries", () => {
     const paths = upload.with.path.trim().split(/\s+/);
     expect(paths.sort()).toEqual(["release/*.deb", "release/*.dmg", "release/*.exe", "release/*.zip"]);
   });
-  it("tests the installed app before any release", () => {
+  it("tests the installed app before the manifest is written", () => {
     const { jobs } = doc.toJS();
-    expect(jobs.release.needs).toEqual(["supply-chain", "installed-app", "exchange", "evidence"]);
+    expect(jobs.evidence.needs).toEqual(["gate", "build", "supply-chain", "installed-app", "exchange"]);
+    expect(jobs.evidence.steps.some((step: {run?: string}) => step.run?.includes("release-manifest.mjs create"))).toBe(true);
     expect(jobs["installed-app"].permissions).toEqual({contents:"read", attestations:"read", actions:"read"});
     const steps = jobs["installed-app"].steps as {name?: string; run?: string; if?: string}[];
     expect(steps.some(step => step.run?.includes("SHA256SUMS.txt"))).toBe(true);
     expect(steps.some(step => step.run?.includes("scripts/test-installed-app.sh"))).toBe(true);
     const attest = jobs["supply-chain"].steps.find((step: {name?: string}) => step.name === "Attest release artifacts");
     const verify = steps.find(step => step.run?.includes("gh attestation verify"));
-    expect(attest.if).toBe("github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')");
+    expect(attest.if).toBe("github.ref == 'refs/heads/main'");
     expect(verify?.if).toBe(attest.if);
   });
   it("qualifies checked-in dependencies without downloading candidate manifests", () => {
@@ -89,10 +106,26 @@ describe("release and qualification workflow boundaries", () => {
       expect(job.env).toBeUndefined();
       expect(job.permissions).toBeUndefined();
     }
-    expect(text).toContain("--publish never");
     expect(text).not.toMatch(/altool|destination -string upload|cache: npm/);
-    for (const name of readdirSync(".github/workflows").filter(name => name !== "apple-signed.yml")) {
+    for (const name of readdirSync(".github/workflows").filter(name => !["apple-signed.yml", "release-desktop.yml"].includes(name))) {
       expect(readFileSync(".github/workflows/" + name, "utf8"), name).not.toMatch(/secrets\.(CSC_|APPLE_)/);
     }
+  });
+  it("signs the Mac app where it is tested, only on request and with the keys in two steps", () => {
+    const { jobs } = doc.toJS();
+    const mac = "inputs.sign_mac && matrix.artifact_name == 'songseal-macos'";
+    expect(jobs.build.environment).toBe("${{ " + mac + " && 'apple-signing' || '' }}");
+    for (const [name, job] of Object.entries(jobs) as [string, {steps: {if?: string}[]}][]) {
+      const withKeys = job.steps.filter(step => /secrets\./.test(JSON.stringify(step)));
+      expect(withKeys.map(step => step.if), name).toEqual(name === "build" ? [mac, mac] : []);
+    }
+    const sign = jobs.build.steps.find((step: {run?: string}) => step.run?.includes("forceCodeSigning=true"));
+    expect(sign.run).toContain("--publish never");
+    expect(sign.run).not.toContain("npm run");
+  });
+  it("reads signatures from the files that were attested", () => {
+    const steps = doc.toJS().jobs["installed-app"].steps as {run?: string}[];
+    const at = (part: string) => steps.findIndex(step => step.run?.includes(part));
+    expect(at("record-signatures.mjs")).toBeGreaterThan(at("SHA256SUMS.txt"));
   });
 });

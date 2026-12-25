@@ -130,8 +130,7 @@ case "$(uname -s)" in
     MSYS2_ARG_CONV_EXCL='*' diskpart /s "$(cygpath -w "$scratch/disk.txt")"
     full=/q
     everything "$windows_app" ${exchange:+--exchange "$(cygpath -w "$exchange")"}
-    portable=$(find "$installers" -name 'Songseal *.exe' ! -name '*Setup*')
-    portable=$(only "$portable")
+    portable=$(only "$installers"/*Portable*.exe)
     # The portable file unpacks itself, starts the app and tidies up after it closes. Test that,
     # then run the same tests on a copy of what it unpacked.
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-portable-app.ps1 \

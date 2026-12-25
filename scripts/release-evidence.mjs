@@ -34,7 +34,7 @@ export const EXPECTED = {
   ],
 };
 export const WORKFLOWS = Object.keys(EXPECTED);
-/** In Release desktop, this record itself and the job that publishes. */
+/** In Release desktop, this record itself, and the job that used to publish. Older runs still list it. */
 export const NOT_CHECKS = ["evidence record", "release"];
 export const NOT_COVERED = [
   "Physical Windows, Linux, Mac, iPhone and Android devices",
@@ -45,7 +45,8 @@ export const NOT_COVERED = [
 ];
 /** Workflows that say nothing about whether a commit is ready, and why. A test refuses any other. */
 export const LEFT_OUT = {
-  "Signed Apple builds": "makes different files, only when the owner starts it",
+  "Signed iPhone build": "makes a file for the App Store, only when the owner starts it",
+  "Publish release": "publishes files that were already built and tested",
   "Research interoperability": "tries other audio tools, for research",
 };
 const BUDGETS = fs.readFileSync(new URL("check-budgets.mjs", import.meta.url), "utf8").match(/\{ mb: [\d.]+, seconds: [\d.]+ \}/g).length;

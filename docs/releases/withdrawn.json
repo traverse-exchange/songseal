@@ -1,0 +1,22 @@
+[
+  {
+    "commit": "4db0792ce6035d86ecf37397ffcac8adab756272",
+    "reason": "Typing in the passphrase box during unlock can lock the user out of the vault (#34)"
+  },
+  {
+    "commit": "fed60661c8653f2d353c0f449a2e6229ca902002",
+    "reason": "Superseded, and has the same passphrase bug as 4db0792"
+  },
+  {
+    "commit": "b0a30ca5c9d16253db9d5fa9e5e88c5c8aae89f3",
+    "reason": "Superseded, and has the same passphrase bug as 4db0792. Kept only as the starting point for upgrade tests"
+  },
+  {
+    "commit": "e0598541594707e96c6746a6aafaf213e6d2b94b",
+    "reason": "Withdrawn, see issue 13"
+  },
+  {
+    "commit": "64ae14f6e8c59535d3d31bc0cb0dc7751db24174",
+    "reason": "The first frozen baseline, superseded"
+  }
+]

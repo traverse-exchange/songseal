@@ -1,13 +1,11 @@
 name: Release desktop
+# Builds and tests the installers. It cannot publish: publish-release.yml does that, with these same files.
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
-      publish_release:
-        description: "Publish this exact v-tag after explicit beta sign-off"
+      sign_mac:
+        description: "Sign and notarize the Mac apps (main only, needs the Apple secrets)"
         type: boolean
         default: false
 
@@ -65,6 +63,8 @@ jobs:
             artifact_name: songseal-linux
 
     runs-on: ${{ matrix.os }}
+    # Holds the Apple keys. Only main may use it. An empty name means no environment.
+    environment: ${{ inputs.sign_mac && matrix.artifact_name == 'songseal-macos' && 'apple-signing' || '' }}
 
     steps:
       - name: Checkout
@@ -77,7 +77,8 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "24.21.0"
-          cache: npm
+          # Nothing that other jobs can write goes into a signed app.
+          cache: ${{ !inputs.sign_mac && 'npm' || '' }}
 
       - name: Install dependencies
         run: npm ci
@@ -94,9 +95,45 @@ jobs:
         run: npm run icons
 
       - name: Build desktop packages
+        if: ${{ !inputs.sign_mac || matrix.artifact_name != 'songseal-macos' }}
         run: npm run ${{ matrix.npm_script }} -- --publish never
         env:
           CI: true
+
+      - name: Build the Mac app before any key is present
+        if: inputs.sign_mac && matrix.artifact_name == 'songseal-macos'
+        run: npm run desktop:build
+      - name: Package, sign and notarize the Mac app
+        if: inputs.sign_mac && matrix.artifact_name == 'songseal-macos'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [ -z "${!name}" ]; then echo "Missing secret: $name" >&2; exit 1; fi
+          done
+          export APPLE_API_KEY="$RUNNER_TEMP/songseal-api-key.p8"
+          (umask 077; printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY")
+          unset APPLE_API_KEY_P8
+          npx --no-install electron-builder --mac --publish never -c.forceCodeSigning=true
+      - name: Verify signature, notarization and team
+        if: inputs.sign_mac && matrix.artifact_name == 'songseal-macos'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          test -n "$APPLE_TEAM_ID"
+          for app in release/mac-arm64/Songseal.app release/mac/Songseal.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign --display --verbose=2 "$app" 2>&1 | grep -qx "TeamIdentifier=$APPLE_TEAM_ID"
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+          done
+      - name: Remove key file
+        if: always() && inputs.sign_mac && matrix.artifact_name == 'songseal-macos'
+        run: rm -f "$RUNNER_TEMP/songseal-api-key.p8"
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -156,7 +193,7 @@ jobs:
 
       - name: Attest release artifacts
         # Provenance is public and permanent, so test builds from other branches get none.
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
         with:
           subject-path: |
@@ -203,7 +240,7 @@ jobs:
         run: |
           if command -v sha256sum > /dev/null; then sha256sum --check --strict SHA256SUMS.txt; else shasum -a 256 --check SHA256SUMS.txt; fi
       - name: Verify build provenance
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -211,6 +248,15 @@ jobs:
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-desktop.yml"
           done
+      - name: Record who signed the installers
+        if: matrix.os == 'windows-latest' || matrix.os == 'macos-latest'
+        run: node scripts/record-signatures.mjs installers "signatures/$RUNNER_OS.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.os == 'windows-latest' || matrix.os == 'macos-latest'
+        with:
+          name: signatures-${{ matrix.os }}
+          path: signatures/
+          if-no-files-found: error
       - name: Download the older candidate
         if: runner.os != 'macOS'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -301,6 +347,11 @@ jobs:
         with:
           name: songseal-release-supply-chain
           path: installers
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: signatures-*
+          path: signatures
+          merge-multiple: true
       # Run this job again once the other workflows finish, if they take longer than this one.
       - name: Record what is known about this commit
         env:
@@ -318,31 +369,23 @@ jobs:
           path: release-evidence/
           if-no-files-found: error
           overwrite: true # So this job can run again.
-      - name: Stop before publishing unless everything passed
-        if: inputs.publish_release
+      - name: Write the release manifest, not yet approved
+        if: needs.supply-chain.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          result=$(jq -r .automatedChecks release-evidence/evidence.json)
-          if [ "$result" != passed ]; then
-            echo "The evidence record says $result. Finish or fix those checks, then run this job again." >&2
-            exit 1
-          fi
-
-  release:
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')
-    environment: public-beta
-    permissions:
-      contents: write
-    needs: [supply-chain, installed-app, exchange, evidence]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download supply-chain bundle
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+          mkdir -p downloads
+          mv installers downloads/installers
+          mv signatures downloads/signatures || true # A failed job leaves none.
+          cp -r release-evidence downloads/evidence
+          node scripts/release-manifest.mjs create downloads release-manifest.json
+          echo "::group::release-manifest.json"
+          cat release-manifest.json
+          echo "::endgroup::"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: needs.supply-chain.result == 'success'
         with:
-          name: songseal-release-supply-chain
-          path: release-upload
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
-        with:
-          files: release-upload/**
-          generate_release_notes: true
+          name: songseal-release-manifest
+          path: release-manifest.json
+          if-no-files-found: error
+          overwrite: true

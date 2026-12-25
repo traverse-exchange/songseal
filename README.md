@@ -85,7 +85,7 @@ Artifacts land in `release/`. `dist-electron/` holds compiled main/preload sourc
 
 ### Download pre-built installers
 
-Push a version tag (for example `v1.0.1`) or run the **Release desktop** workflow manually. GitHub Actions builds on macOS, Windows, and Linux, uploads artifacts, and attaches them to the GitHub Release for that tag.
+None are published yet. The **Release desktop** workflow builds and tests installers for macOS, Windows, and Linux, and **Publish release** uploads those same files once the owner approves them. See [publishing a release](docs/releases/README.md).
 
 | Platform | Outputs |
 | --- | --- |

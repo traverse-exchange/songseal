@@ -17,7 +17,7 @@ Reference workflow: [`.github/workflows/release-desktop.yml`](../.github/workflo
 - [ ] **gate** job: test + build on clean runner
 - [ ] **build** matrix: macOS (arm64 + x64), Windows, Linux artifacts
 - [ ] **supply-chain** job: `SHA256SUMS.txt`, CycloneDX SBOM (`songseal-sbom.cdx.json`), Sigstore/GitHub attestations
-- [ ] **evidence record** job: `songseal-release-evidence` lists every check, earlier failure and file hash for the exact commit. Re-run it if another workflow was still going. It is not an approval to publish
+- [ ] **evidence record** job: `songseal-release-evidence` lists every check, earlier failure and file hash for the exact commit. Re-run it if another workflow was still going. It is not an approval to publish. The same job writes `songseal-release-manifest`
 - [ ] Maintainer verification per [SECURITY.md](../SECURITY.md) (`sha256sum -c`, optional `gh attestation verify`)
 
 Local packaging (current OS):
@@ -62,6 +62,7 @@ Reference workflow: [`.github/workflows/`](../.github/workflows/) — **Build mo
 - Publishing a `v*` git tag or GitHub Release
 - Promoting a qualification candidate without evidence review
 - Changing normative crypto/stego engine files (`crypto.ts`, `stego.ts`, `prng.ts`, `wav.ts`)
+
 ## Release authorization
 
-The desktop publishing job runs only for an explicit workflow dispatch on a v-tag with publish_release=true. Protect the public-beta environment with an authorized human reviewer and signing credentials before using it. The environment declaration in YAML does not create reviewer protection. Confirm the approved commit, artifact checksums, test scope, residual risks and signing identity before authorization.
+Only "Publish release" can publish, and only the exact files that were tested and approved. [Publishing a release](releases/README.md) has the steps, the checks and the settings that the owner must make first.
