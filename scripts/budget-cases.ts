@@ -3,7 +3,7 @@ import { bytesToBits, crc32 } from "../src/lib/bytes";
 import { decodeEncodedWavBytes } from "../src/lib/audio-decode";
 import { deriveMessageKeys } from "../src/lib/crypto";
 import { defaultMessengerState } from "../src/lib/messenger/defaults";
-import { MAX_VAULT_BACKUP_IMPORT_BYTES } from "../src/lib/messenger/limits";
+import { MAX_VAULT_BACKUP_BYTES } from "../src/lib/messenger/limits";
 import { domainSeed, selectUniqueIndicesKeystream, selectUniqueIndicesSync } from "../src/lib/prng";
 import { runEncryptPipeline } from "../src/lib/songseal-pipeline";
 import {
@@ -134,12 +134,12 @@ const cases: Record<string, () => Promise<() => Promise<void>>> = {
   "seal and open the largest vault allowed": async () => {
     const entry = (i: number) => ({ id: `${i}`, label: "l".repeat(100), password: "p".repeat(100), note: "n".repeat(800), createdAt: i });
     // Base64 makes the sealed file a third larger than its contents.
-    const count = Math.floor((MAX_VAULT_BACKUP_IMPORT_BYTES * 0.74) / JSON.stringify(entry(9_999)).length);
+    const count = Math.floor((MAX_VAULT_BACKUP_BYTES * 0.74) / JSON.stringify(entry(9_999)).length);
     const entries = Array.from({ length: count }, (_, i) => entry(i));
     return async () => {
       const blob = await sealVault(PASSWORD, sealVaultPayloadShape(entries, defaultMessengerState()));
       const size = JSON.stringify(blob).length;
-      if (size > MAX_VAULT_BACKUP_IMPORT_BYTES || size < MAX_VAULT_BACKUP_IMPORT_BYTES * 0.9) throw new Error(`Not the largest: ${size}`);
+      if (size > MAX_VAULT_BACKUP_BYTES || size < MAX_VAULT_BACKUP_BYTES * 0.9) throw new Error(`Not the largest: ${size}`);
       if ((await openVault(PASSWORD, blob)).entries.length !== count) throw new Error("Lost entries.");
     };
   },

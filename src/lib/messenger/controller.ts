@@ -1,6 +1,6 @@
 import { createEntryId } from "../vault";
 import { assertVaultSessionActive } from "../vault-session";
-import { decryptWithWorkerOrMain } from "../worker-client";
+import { decryptWithWorkerOrMain, isCancelled } from "../worker-client";
 import {
   deleteMessengerBlob,
   getMessengerBlob,
@@ -20,6 +20,7 @@ import { dropSetAside, recoverableSongs, toSetAside } from "./set-aside";
 import { defaultMessengerState } from "./defaults";
 import { cloneMessengerState } from "./memory";
 import { shareOrSaveWavBlob } from "./share";
+import { sha256Hex } from "../spec-bytes";
 import type {
   InboxItemMeta,
   MessageHistoryItem,
@@ -45,6 +46,19 @@ function defaultInboxDecrypt(file: File, password: string, signal?: AbortSignal)
 
 function assertSession(token: VaultSessionToken): void {
   assertVaultSessionActive(token);
+}
+
+/**
+ * Whether stored audio is known to differ from what was saved. Rows from older versions have no hash to
+ * compare. A check that fails says nothing about the song, so it must not get in the way.
+ */
+async function hasChanged(blob: Blob, meta: { sha256?: string }): Promise<boolean> {
+  if (meta.sha256 === undefined) return false;
+  try {
+    return (await sha256Hex(new Uint8Array(await blob.arrayBuffer()))) !== meta.sha256;
+  } catch {
+    return false;
+  }
 }
 
 export class MessengerController {
@@ -278,15 +292,21 @@ export class MessengerController {
   async shareOutboxItem(
     id: string,
     vaultSession: VaultSessionToken,
-    desktop?: SongsealDesktopSave | null,
-  ): Promise<void> {
+    desktop: SongsealDesktopSave | null | undefined,
+    /** Asked when the stored audio is damaged. Returning false cancels. The audio is kept either way. */
+    shareDamaged: () => boolean,
+  ): Promise<boolean> {
     assertSession(vaultSession);
     const meta = this.state.outbox.find((item) => item.id === id);
     if (!meta) throw new Error("Outbox item not found.");
     const blob = await getMessengerBlob("outbox", id);
     assertSession(vaultSession);
     if (!blob) throw new Error("Audio file is missing from local storage.");
+    const damaged = await hasChanged(blob, meta);
+    assertSession(vaultSession);
+    if (damaged && !shareDamaged()) return false;
     await shareOrSaveWavBlob(blob, meta.filename, desktop);
+    return true;
   }
 
   setHistoryOptIn(enabled: boolean): void {
@@ -343,8 +363,15 @@ export class MessengerController {
       assertSession(options.vaultSession);
       return { message, meta };
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
+      if (isCancelled(error)) {
         throw error;
+      }
+      // Whatever the error, because damage to the header makes the file unreadable as a WAV.
+      if (await hasChanged(blob, meta)) {
+        assertSession(options.vaultSession);
+        throw new Error(
+          "Could not decrypt: this song's stored audio has been damaged since you imported it. Import the original file again. The stored copy was kept.",
+        );
       }
       if (error instanceof StegoError && error.code === "NO_PAYLOAD") {
         throw new Error("This file does not contain a Songseal message.");

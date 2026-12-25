@@ -49,6 +49,7 @@ Each step ends where the app waits. The vault can lock, the app can die, or anot
 | V2 | An operation that reports failure while the vault stays open has changed neither | `persistMessengerChange`, `importVault` |
 | V3 | The vault opens only with the passphrase that opened or created it | `vaultMaster` in `main.ts` |
 | V4 | A save never overwrites a change it did not know about | Queue and claim |
+| V5 | Adding something never takes the backup past 8 MiB, or past its saved size if that is larger. Backups up to 64 MiB can be imported with the same passphrase, unless this device's set-aside songs take the result past that. Exporting a larger one says so | `assertVaultMayBeSaved`, `assertRestoredVaultSize` |
 | L1 | After a lock, work begun before it writes nothing new to the vault, and memory stays empty. A write already handed to storage may still finish | `assertVaultSessionActive`, `saveVaultBlob` |
 | L2 | Work begun before a restore is not saved in the restored vault | `bumpVaultLockGeneration` in `importVault` |
 | L3 | At most one window has the vault open | `claimVaultForThisWindow` |

@@ -3,6 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listMessengerBlobIds, putMessengerBlob } from "../src/lib/messenger/blob-store";
 import { defaultMessengerState } from "../src/lib/messenger/defaults";
+import * as vaultModule from "../src/lib/vault";
 import { __test_setOnVaultBlobPut, loadVaultBlob, openVault, saveVaultBlob, sealVault } from "../src/lib/vault";
 import { assertVaultLifecycleMayApplyMemory, assertVaultLifecycleUiTransition, beginVaultLifecycle } from "../src/lib/vault-lifecycle";
 import { executeVaultSealAndCommit, VaultPersistNotCommittedError } from "../src/lib/vault-persist";
@@ -285,6 +286,27 @@ describe("creating and restoring", () => {
     await expect(unlockExistingVaultFromDisk("master", beginVaultLifecycle(), () => {})).rejects.toThrow("No vault found");
   });
 
+  it("changes nothing if the songs it sets aside would make the vault too large to restore again", async () => {
+    const existing = await sealVault("master", empty());
+    await saveVaultBlob(existing);
+    const size = vi.spyOn(vaultModule, "serializeVaultBackup").mockReturnValue("x".repeat(64 * 1024 * 1024 + 1));
+    const applyMemory = vi.fn();
+    await expect(
+      restoreVaultBackupFromFile({
+        masterPassphrase: "master",
+        backupJson: await sealVault("master", empty()),
+        fileSizeBytes: 1,
+        lifecycle: beginVaultLifecycle(),
+        readMemory: () => ({ entries: [], messenger: defaultMessengerState() }),
+        applyMemory,
+        confirmReplace: () => true,
+      }),
+    ).rejects.toThrow("Not imported");
+    size.mockRestore();
+    expect(applyMemory).not.toHaveBeenCalled();
+    expect(await loadVaultBlob()).toEqual(existing);
+  });
+
   it("refuses an oversized backup before the password step", async () => {
     const backupJson = await sealVault("master", empty());
     const { deriveBitsFromPassword } = await import("./fuzz/fast-kdf");
@@ -293,7 +315,7 @@ describe("creating and restoring", () => {
       restoreVaultBackupFromFile({
         masterPassphrase: "master",
         backupJson,
-        fileSizeBytes: 8 * 1024 * 1024 + 1,
+        fileSizeBytes: 64 * 1024 * 1024 + 1,
         lifecycle: beginVaultLifecycle(),
         readMemory: () => ({ entries: [], messenger: defaultMessengerState() }),
         applyMemory: () => {},

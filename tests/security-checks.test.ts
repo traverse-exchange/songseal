@@ -10,13 +10,16 @@ import {
   assertMailboxHasCapacity,
   assertMessengerAggregateAttachmentBytes,
   assertMessengerAttachmentSize,
+  assertRestoredVaultSize,
   assertVaultBackupImportSize,
+  assertVaultMayBeSaved,
   formatStorage,
   MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES,
   MAX_MESSENGER_ATTACHMENT_BYTES,
   MAX_MESSENGER_CONTACTS,
   MAX_MESSENGER_HISTORY_ITEMS,
   MAX_MESSENGER_ITEMS_PER_MAILBOX,
+  MAX_VAULT_BACKUP_BYTES,
   MAX_VAULT_BACKUP_IMPORT_BYTES,
 } from "../src/lib/messenger/limits";
 import { domainSeed, forEachScatterIndexKeystream, forEachScatterIndexV2, selectUniqueIndicesKeystream } from "../src/lib/prng";
@@ -61,6 +64,9 @@ describe("limits, exactly at the edge", () => {
     ["attachment", assertMessengerAttachmentSize, MAX_MESSENGER_ATTACHMENT_BYTES],
     ["attachments together", (size: number) => assertMessengerAggregateAttachmentBytes(size - 1, 1), MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES],
     ["backup file", assertVaultBackupImportSize, MAX_VAULT_BACKUP_IMPORT_BYTES],
+    ["restored vault", assertRestoredVaultSize, MAX_VAULT_BACKUP_IMPORT_BYTES],
+    ["saved vault", (size: number) => assertVaultMayBeSaved(size, 0), MAX_VAULT_BACKUP_BYTES],
+    ["saved vault that was too large already", (size: number) => assertVaultMayBeSaved(size, MAX_VAULT_BACKUP_BYTES + 9), MAX_VAULT_BACKUP_BYTES + 9],
     ["inbox", (count: number) => assertMailboxHasCapacity(count - 1, "Inbox"), MAX_MESSENGER_ITEMS_PER_MAILBOX],
     ["contacts", (count: number) => assertContactCapacity(count - 1), MAX_MESSENGER_CONTACTS],
     ["history", (count: number) => assertHistoryCapacity(count - 1), MAX_MESSENGER_HISTORY_ITEMS],
@@ -104,7 +110,7 @@ describe("security settings", () => {
     expect([stego.HEADER_VERSION, stego.HEADER_BYTES, stego.GCM_TAG_BYTES]).toEqual([1, 42, 16]);
     expect([MIN_VAULT_PBKDF2_ITERATIONS, MAX_VAULT_PBKDF2_ITERATIONS, MIN_VAULT_CIPHERTEXT_BYTES]).toEqual([100_000, 2_000_000, 16]);
     expect([MAX_MESSENGER_CONTACTS, MAX_MESSENGER_HISTORY_ITEMS, MAX_MESSENGER_ITEMS_PER_MAILBOX]).toEqual([200, 500, 200]);
-    expect(MAX_VAULT_BACKUP_IMPORT_BYTES).toBe(8 * 1024 * 1024);
+    expect([MAX_VAULT_BACKUP_BYTES, MAX_VAULT_BACKUP_IMPORT_BYTES]).toEqual([8 * 1024 * 1024, 64 * 1024 * 1024]);
     expect(MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES).toBe(4 * 1024 ** 3);
   });
 });

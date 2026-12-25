@@ -124,7 +124,7 @@ Aligned with hardened `main` audio memory policy (`MAX_MEMORY_BITMAP_BYTES`):
 | Max inbox or outbox items | 200 each |
 | Max contacts / history entries | 200 / 500 |
 | Max combined inbox + outbox attachment bytes | 4 GiB, set-aside songs included (`MAX_MESSENGER_AGGREGATE_ATTACHMENT_BYTES`). A device can run out sooner |
-| Max encrypted vault **backup JSON** import size | 8 MiB (metadata only; WAV blobs stay in separate IndexedDB) |
+| Max encrypted vault **backup JSON** size | 8 MiB for a change that adds something, 64 MiB for an import (metadata only; WAV blobs stay in separate IndexedDB) |
 | Vault inner JSON `schemaVersion` | `2`, or `3` when the vault has set-aside songs; absent/`1` = legacy vault array or early messenger payloads |
 
 Deleting an inbox/outbox entry first saves the vault without the row, with a note that the song was deleted, and then removes its audio. If the app stops in between, the next unlock finishes the deletion.

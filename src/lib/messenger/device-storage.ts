@@ -1,8 +1,8 @@
 import { StorageFullError } from "../idb";
-import { formatStorage, MAX_VAULT_BACKUP_IMPORT_BYTES } from "./limits";
+import { formatStorage, MAX_VAULT_BACKUP_BYTES } from "./limits";
 
 /** Kept free so the vault itself can always be saved again, even while the old copy still exists. */
-export const VAULT_STORAGE_RESERVE_BYTES = 2 * MAX_VAULT_BACKUP_IMPORT_BYTES;
+export const VAULT_STORAGE_RESERVE_BYTES = 2 * MAX_VAULT_BACKUP_BYTES;
 
 /**
  * Free space as the browser reports it, or null if it does not say. This is a hint: Chromium can
