@@ -1,6 +1,6 @@
 # Public beta prerelease checklist (Phase 1 Messenger)
 
-Use this list before tagging a **public beta** release. **Do not** create a git tag or GitHub Release until product sign-off. Issue #13 tracks the frozen RC and release evidence. Qualification candidates do not authorize distribution.
+Use this list before tagging a **public beta** release. **Do not** create a git tag or GitHub Release until product sign-off, and never a `v*` tag, because older commits still publish on one ([why](releases/README.md)). Issue #13 tracks the frozen RC and release evidence. Qualification candidates do not authorize distribution.
 
 ## Automated gates (CI / local)
 
@@ -59,7 +59,7 @@ Reference workflow: [`.github/workflows/`](../.github/workflows/) — **Build mo
 
 ## Explicitly out of scope until GA
 
-- Publishing a `v*` git tag or GitHub Release
+- Publishing a `release-*` git tag or GitHub Release
 - Promoting a qualification candidate without evidence review
 - Changing normative crypto/stego engine files (`crypto.ts`, `stego.ts`, `prng.ts`, `wav.ts`)
 

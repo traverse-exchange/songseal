@@ -120,7 +120,7 @@ npm run mobile:android # open Android Studio
 
 ### Download a test APK (no Android Studio)
 
-Push a version tag (`v*`) or run the **Build mobile** workflow manually on GitHub Actions. The **android** job uploads a debug `.apk` artifact (`songseal-android-debug-apk`) you can sideload for testing.
+Run the **Build mobile** workflow manually on GitHub Actions. The **android** job uploads a debug `.apk` artifact (`songseal-android-debug-apk`) you can sideload for testing.
 
 ### Store release signing
 
