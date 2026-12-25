@@ -1,9 +1,10 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteMessengerBlob, getMessengerBlob, listMessengerBlobIds, putMessengerBlob } from "../src/lib/messenger/blob-store";
 import { MessengerController } from "../src/lib/messenger/controller";
 import { defaultMessengerState } from "../src/lib/messenger/defaults";
+import * as share from "../src/lib/messenger/share";
 import { reconcileMessengerAttachments } from "../src/lib/messenger/reconcile";
 import { StegoError } from "../src/lib/stego";
 import { bumpVaultLockGeneration, currentVaultLockGeneration } from "../src/lib/vault-session";
@@ -54,7 +55,42 @@ describe("sharing an outbox song", () => {
   });
 });
 
+describe("when the check itself fails", () => {
+  /** Reading the stored audio a second time fails, as it can when memory runs out. */
+  const failToRead = () => vi.spyOn(Blob.prototype, "arrayBuffer").mockRejectedValue(new Error("out of memory"));
+  afterEach(() => vi.restoreAllMocks());
+
+  it("still shares the song, without asking", async () => {
+    const controller = new MessengerController();
+    const { id } = await controller.addOutboxBlob(song(1, 2, 3), "song.wav", null, session());
+    failToRead();
+    const save = vi.spyOn(share, "shareOrSaveWavBlob").mockResolvedValue("saved");
+    const ask = vi.fn(() => false);
+    expect(await controller.shareOutboxItem(id, session(), null, ask)).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("still says why decryption failed", async () => {
+    const controller = new MessengerController(defaultMessengerState(), wrongPassword);
+    const { id } = await controller.importInboxFile(song(1, 2, 3), null, session());
+    failToRead();
+    await expect(controller.decryptInboxItem(id, "pw", { vaultSession: session() })).rejects.toThrow("The password may be wrong");
+  });
+});
+
 describe("opening an inbox song", () => {
+  it("says so when the damage makes the file unreadable as a WAV", async () => {
+    const controller = new MessengerController(defaultMessengerState(), async () => {
+      throw new Error("Please upload the encoded WAV file.");
+    });
+    const { id } = await controller.importInboxFile(song(1, 2, 3), null, session());
+    const open = () => controller.decryptInboxItem(id, "pw", { vaultSession: session() });
+    await expect(open()).rejects.toThrow("Please upload the encoded WAV file.");
+    await damage("inbox", id);
+    await expect(open()).rejects.toThrow("stored audio has been damaged");
+  });
+
   it("says so when decryption fails because the stored audio is damaged", async () => {
     const controller = new MessengerController(defaultMessengerState(), wrongPassword);
     const { id } = await controller.importInboxFile(song(1, 2, 3), null, session());

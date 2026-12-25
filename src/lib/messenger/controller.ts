@@ -1,6 +1,6 @@
 import { createEntryId } from "../vault";
 import { assertVaultSessionActive } from "../vault-session";
-import { decryptWithWorkerOrMain } from "../worker-client";
+import { decryptWithWorkerOrMain, isCancelled } from "../worker-client";
 import {
   deleteMessengerBlob,
   getMessengerBlob,
@@ -48,9 +48,17 @@ function assertSession(token: VaultSessionToken): void {
   assertVaultSessionActive(token);
 }
 
-/** Whether stored audio is no longer what was saved. Rows from older versions have no hash to compare. */
+/**
+ * Whether stored audio is known to differ from what was saved. Rows from older versions have no hash to
+ * compare. A check that fails says nothing about the song, so it must not get in the way.
+ */
 async function hasChanged(blob: Blob, meta: { sha256?: string }): Promise<boolean> {
-  return meta.sha256 !== undefined && (await sha256Hex(new Uint8Array(await blob.arrayBuffer()))) !== meta.sha256;
+  if (meta.sha256 === undefined) return false;
+  try {
+    return (await sha256Hex(new Uint8Array(await blob.arrayBuffer()))) !== meta.sha256;
+  } catch {
+    return false;
+  }
 }
 
 export class MessengerController {
@@ -355,10 +363,11 @@ export class MessengerController {
       assertSession(options.vaultSession);
       return { message, meta };
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
+      if (isCancelled(error)) {
         throw error;
       }
-      if (error instanceof StegoError && (await hasChanged(blob, meta))) {
+      // Whatever the error, because damage to the header makes the file unreadable as a WAV.
+      if (await hasChanged(blob, meta)) {
         assertSession(options.vaultSession);
         throw new Error(
           "Could not decrypt: this song's stored audio has been damaged since you imported it. Import the original file again. The stored copy was kept.",
