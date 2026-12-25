@@ -83,6 +83,13 @@ export async function sealVault(
   };
 }
 
+export class WrongPassphraseError extends Error {
+  constructor() {
+    super("Could not unlock the vault. Check the master passphrase.");
+    this.name = "WrongPassphraseError";
+  }
+}
+
 export async function openVault(
   masterPassphrase: string,
   blob: VaultBlob,
@@ -107,7 +114,7 @@ export async function openVault(
       toArrayBuffer(ciphertext),
     );
   } catch {
-    throw new Error("Could not unlock the vault. Check the master passphrase.");
+    throw new WrongPassphraseError();
   }
   // The passphrase was right, so problems from here on are about the contents.
   let parsed: unknown;

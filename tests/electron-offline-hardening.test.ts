@@ -48,6 +48,13 @@ describe("Electron offline hardening (RC-P0-001)", () => {
     expect(source).toContain('win.webContents.on("will-navigate"');
   });
 
+  // The packaged app check asks for the microphone and the rest for real.
+  it("grants the page only the permissions the app uses", () => {
+    expect(source).toContain('ALLOWED_PERMISSIONS: ReadonlySet<string> = new Set(["clipboard-sanitized-write", "persistent-storage"])');
+    expect(source).toContain("callback(ALLOWED_PERMISSIONS.has(permission))");
+    expect(source).toContain("ses.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission))");
+  });
+
   it("installs session hardening before the first main window in app.whenReady", () => {
     const whenReadyIdx = source.indexOf("app.whenReady()");
     expect(whenReadyIdx).toBeGreaterThan(-1);

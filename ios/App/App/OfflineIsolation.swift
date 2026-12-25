@@ -22,6 +22,77 @@ enum OfflineContentRules {
     }
 }
 
+/// Sends the page's own policy with every file of the app.
+/// A worker script takes its policy from its own response, not from the page. Without one, code in a
+/// worker could open a WebTransport connection, which the rules above do not cover.
+enum OfflineResponsePolicy {
+    static let value = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+}
+
+/// Puts the policy handler in front of the one Capacitor registers for the app's files.
+final class OfflineWebViewConfiguration: WKWebViewConfiguration {
+    override func setURLSchemeHandler(_ handler: WKURLSchemeHandler?, forURLScheme scheme: String) {
+        super.setURLSchemeHandler(handler.map { OfflineSchemeHandler(original: $0) }, forURLScheme: scheme)
+    }
+
+    /// Capacitor's settings, in a configuration that adds the policy.
+    convenience init(like base: WKWebViewConfiguration) {
+        self.init()
+        websiteDataStore = base.websiteDataStore
+        preferences = base.preferences
+        defaultWebpagePreferences = base.defaultWebpagePreferences
+        applicationNameForUserAgent = base.applicationNameForUserAgent
+        allowsInlineMediaPlayback = base.allowsInlineMediaPlayback
+        allowsAirPlayForMediaPlayback = base.allowsAirPlayForMediaPlayback
+        suppressesIncrementalRendering = base.suppressesIncrementalRendering
+        mediaTypesRequiringUserActionForPlayback = base.mediaTypesRequiringUserActionForPlayback
+        limitsNavigationsToAppBoundDomains = base.limitsNavigationsToAppBoundDomains
+    }
+}
+
+final class OfflineSchemeHandler: NSObject, WKURLSchemeHandler {
+    private let original: WKURLSchemeHandler
+
+    init(original: WKURLSchemeHandler) { self.original = original }
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        // Capacitor's addresses for stored files and its web proxy. The rules above block them first.
+        if task.request.url?.path.contains("/_capacitor_") != false {
+            return task.didFailWithError(URLError(.unsupportedURL))
+        }
+        original.webView(webView, start: PolicyTask(original: task))
+    }
+
+    /// Capacitor answers a file request before it returns, so there is nothing left to stop.
+    /// Only its proxy answers later, and that is refused above.
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+}
+
+private final class PolicyTask: NSObject, WKURLSchemeTask {
+    private let original: WKURLSchemeTask
+
+    init(original: WKURLSchemeTask) { self.original = original }
+
+    var request: URLRequest { original.request }
+
+    func didReceive(_ response: URLResponse) {
+        guard let url = response.url else { return original.didFailWithError(URLError(.badServerResponse)) }
+        let http = response as? HTTPURLResponse
+        var headers = http?.allHeaderFields as? [String: String] ?? [:]
+        if headers["Content-Type"] == nil { headers["Content-Type"] = response.mimeType }
+        // Two policies joined by a comma both apply.
+        headers["Content-Security-Policy"] = [headers["Content-Security-Policy"], OfflineResponsePolicy.value].compactMap { $0 }.joined(separator: ", ")
+        guard let answer = HTTPURLResponse(url: url, statusCode: http?.statusCode ?? 200, httpVersion: nil, headerFields: headers) else {
+            return original.didFailWithError(URLError(.badServerResponse))
+        }
+        original.didReceive(answer)
+    }
+
+    func didReceive(_ data: Data) { original.didReceive(data) }
+    func didFinish() { original.didFinish() }
+    func didFailWithError(_ error: Error) { original.didFailWithError(error) }
+}
+
 /// The only native calls the page may make.
 /// Capacitor adds an HTTP client, and its file plugin a downloader. Both use the network from the
 /// app's own process, where neither the page policy nor the rules above apply.

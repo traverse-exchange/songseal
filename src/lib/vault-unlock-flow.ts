@@ -10,14 +10,34 @@ import {
 import { executeVaultSealAndCommit } from "./vault-persist";
 import { sealVaultPayloadShape } from "./vault-payload";
 import { assertVaultSessionActive, currentVaultLockGeneration } from "./vault-session";
-import type { VaultBlob, VaultEntry } from "./vault";
-import { loadVaultBlob, openVault, sealVault } from "./vault";
+import type { VaultBlob, VaultEntry, VaultPayload } from "./vault";
+import { loadVaultBlob, openVault, sealVault, WrongPassphraseError } from "./vault";
 import { assertVaultBackupImportSize } from "./messenger/limits";
 
 export type VaultMemorySnapshot = {
   entries: VaultEntry[];
   messenger: MessengerState;
 };
+
+/**
+ * Open a vault with the passphrase as typed or, if that is wrong, with its accents in the other form.
+ * Devices differ in whether they type "é" as one character or two. Returns the form that worked,
+ * which later saves must use, so that every device can still open the vault.
+ */
+async function openVaultInAnyForm(
+  typed: string,
+  blob: VaultBlob,
+): Promise<{ payload: VaultPayload; masterPassphrase: string }> {
+  const forms = new Set([typed, typed.normalize("NFC"), typed.normalize("NFD")]);
+  for (const masterPassphrase of forms) {
+    try {
+      return { payload: await openVault(masterPassphrase, blob), masterPassphrase };
+    } catch (error) {
+      if (!(error instanceof WrongPassphraseError)) throw error;
+    }
+  }
+  throw new WrongPassphraseError();
+}
 
 /**
  * Commit/lock ordering for brand-new vault creation (see vault-persist.ts).
@@ -122,7 +142,7 @@ export async function restoreVaultBackupFromFileCore(
 ): Promise<RestoreVaultBackupResult> {
   assertVaultBackupImportSize(options.fileSizeBytes);
   assertVaultBlobKdfParameters(options.backupJson);
-  const payload = await openVault(options.masterPassphrase, options.backupJson);
+  const { payload } = await openVaultInAnyForm(options.masterPassphrase, options.backupJson);
   assertVaultSessionActive(options.lifecycle.vaultSession);
   assertVaultLifecycleMayApplyMemory(options.lifecycle);
   if (!options.confirmReplace(vaultRestoreLoss(options.readMemory(), payload))) {
@@ -163,16 +183,16 @@ export async function restoreVaultBackupFromFile(
 }
 
 export async function unlockExistingVaultFromDisk(
-  masterPassphrase: string,
+  typedPassphrase: string,
   lifecycle: VaultLifecycleTicket,
   applyMemory: (snapshot: VaultMemorySnapshot) => void,
-): Promise<VaultMemorySnapshot & { audioCheck: MessengerAudioCheck }> {
+): Promise<VaultMemorySnapshot & { audioCheck: MessengerAudioCheck; masterPassphrase: string }> {
   return runVaultOperationExclusive(async () => {
     const existing = await loadVaultBlob();
     if (!existing) {
       throw new Error("No vault found yet. Create one with a master passphrase.");
     }
-    const payload = await openVault(masterPassphrase, existing);
+    const { payload, masterPassphrase } = await openVaultInAnyForm(typedPassphrase, existing);
     assertVaultSessionActive(lifecycle.vaultSession);
     assertVaultLifecycleMayApplyMemory(lifecycle);
     const snapshot: VaultMemorySnapshot = {
@@ -185,6 +205,6 @@ export async function unlockExistingVaultFromDisk(
     );
     applyMemory(snapshot);
     assertVaultLifecycleMayApplyMemory(lifecycle);
-    return { ...snapshot, audioCheck };
+    return { ...snapshot, audioCheck, masterPassphrase };
   });
 }

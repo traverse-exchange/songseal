@@ -19,7 +19,7 @@ Review a specific commit and record it. [Issue #13](https://github.com/traverse-
 ## Design choices worth challenging
 
 - One PBKDF2-SHA256 run (600,000 iterations) produces 512 bits, split into the AES-256-GCM key and the key that chooses where bits go.
-- Bit positions come from a SHA-256 counter generator written for this project ([`prng.ts`](../src/lib/prng.ts)). It does not encrypt anything.
+- Bit positions come from a SHA-256 counter generator written for this project ([`prng.ts`](../src/lib/prng.ts)). It does not encrypt anything. Its SHA-256 is also written for this project ([`sha256-counter.ts`](../src/lib/sha256-counter.ts)), because asking WebCrypto for each block took minutes on a full song. Passwords and encryption use WebCrypto.
 - Decryption tries formats v4, v3, v2 and then v1, so an attacker can choose which decoder reads a file.
 - Songs in the inbox and outbox are stored unencrypted.
 - A shared password does not prove who sent a message.
@@ -31,6 +31,7 @@ Review a specific commit and record it. [Issue #13](https://github.com/traverse-
 - The desktop app still accepts Node's `--inspect` option, because the packaged-app tests need it. Someone who can start the app with options can already run code as that user.
 - Phone builds have only been tested on an emulator and a simulator.
 - An iPhone device backup may include Songseal's storage. Android backups are turned off.
+- Someone can make a five-minute song that takes about 40 seconds to refuse, or longer on a phone. With the old v1 format they need no password. It uses little memory, runs outside the window's own thread, and stops when the password or file changes. See [memory and time](RESOURCE_USE.md).
 - The app does not claim to resist specialist steganalysis. See the [threat model](../THREAT_MODEL.md).
 
 ## Reproducing the tests

@@ -90,5 +90,31 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(len(module.check_control(events[:index] + events[index + 1:], 9, "name.example.com")), 1)
         self.assertEqual(len(module.check_control(events, 10, "name.example.com")), 4)
 
+class UnreadableLineTests(unittest.TestCase):
+    matches = staticmethod(module.name_matcher(["App", "com.apple.WebKit*"]))
+
+    def test_lines_about_the_application_fail(self):
+        lines = ["10:00:00.1 (en0, proc App:12, out) IP garbled", "10:00:00.1 (en0, proc nehelper:3, eproc App:12, out) ???",
+                 "10:00:00.1 (en0, proc com.apple.WebKit.Networking:13, out) IP6 garbled", "10:00:00.1 (en0, proc AppStore:14, out) IP garbled",
+                 "10:00:00.1 (en0, out) ARP, Request who-has 10.0.0.1 tell 10.0.0.2, length 28"]
+        errors, others = module.check_unreadable(module.parse_pktap(lines)[1], self.matches)
+        self.assertEqual(len(errors), 3)
+        self.assertEqual(others, {"IP": 1, "ARP": 1})
+
+    def test_traffic_without_a_process_is_listed(self):
+        events, unparsed = module.parse_pktap(["10:00:00.1 (en0, out) IP 10.0.0.5.5000 > 192.0.2.1.443: UDP, length 1"])
+        self.assertEqual(unparsed, [])
+        self.assertEqual([(e["process"], e["remote"]) for e in events], [(module.NO_PROCESS, "192.0.2.1")])
+
+class MarkerTests(unittest.TestCase):
+    def test_marked_name_is_found_in_any_process(self):
+        events = [
+            module.event("mDNSResponder", 3, "dns", "10.0.0.1", 53, "1+ A? Probe-7.example.com. (31)"),
+            module.event("svchost.exe", 4, "dns", "probe-8.example.com", 53, "lookup"),
+            module.event("mDNSResponder", 3, "dns", "10.0.0.1", 53, "1+ A? apple.com. (31)"),
+        ]
+        self.assertEqual(len(module.check_marker(events, "probe-")), 2)
+        self.assertEqual(module.check_marker(events, "other-"), [])
+
 if __name__ == "__main__":
     unittest.main()

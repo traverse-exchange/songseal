@@ -10,11 +10,13 @@ export function concatBytes(...parts: Uint8Array[]): Uint8Array {
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
+  // Joining one character at a time takes about 32 bytes of memory for each. A multiple of 3 leaves no padding between parts.
+  const step = 3 * 4096;
+  let out = "";
+  for (let i = 0; i < bytes.length; i += step) {
+    out += btoa(String.fromCharCode(...bytes.subarray(i, i + step)));
   }
-  return btoa(binary);
+  return out;
 }
 
 export function base64ToBytes(value: string): Uint8Array {

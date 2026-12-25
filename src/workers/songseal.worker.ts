@@ -5,6 +5,7 @@ import {
   type PipelineProgress,
 } from "../lib/songseal-pipeline";
 import { StegoError } from "../lib/stego";
+import type { PcmAudio } from "../lib/wav";
 
 export type WorkerRequest =
   | {
@@ -46,24 +47,11 @@ function pcmFromTransfer(pcm: {
   sampleRate: number;
   channels: number;
   samples: ArrayBuffer;
-}): import("../lib/wav").PcmAudio {
+}): PcmAudio {
   return {
     sampleRate: pcm.sampleRate,
     channels: pcm.channels,
     samples: new Int16Array(pcm.samples),
-  };
-}
-
-function pcmToTransfer(pcm: import("../lib/wav").PcmAudio): {
-  sampleRate: number;
-  channels: number;
-  samples: ArrayBuffer;
-} {
-  const copy = pcm.samples.slice();
-  return {
-    sampleRate: pcm.sampleRate,
-    channels: pcm.channels,
-    samples: copy.buffer,
   };
 }
 
@@ -104,16 +92,21 @@ self.addEventListener("message", (event: MessageEvent<WorkerRequest | { type: "c
           },
         });
 
-        const wavCopy = result.encodedWav.slice();
+        // Handed over rather than copied, because this worker is finished with them. Samples read from a file can be
+        // part of the file's memory, and those are copied.
+        const handOver = ({ samples, ...pcm }: PcmAudio) => ({
+          ...pcm,
+          samples: (samples.byteLength === samples.buffer.byteLength ? samples : samples.slice()).buffer as ArrayBuffer,
+        });
         const response: WorkerResponse = {
           id: request.id,
           type: "encrypt-result",
-          encodedWav: wavCopy.buffer,
-          original: pcmToTransfer(result.original),
-          encoded: pcmToTransfer(result.encoded),
+          encodedWav: result.encodedWav.buffer,
+          original: handOver(result.original),
+          encoded: handOver(result.encoded),
           integrity: result.integrity,
         };
-        self.postMessage(response, [wavCopy.buffer, response.original.samples, response.encoded.samples]);
+        self.postMessage(response, [response.encodedWav, response.original.samples, response.encoded.samples]);
       } else {
         const file = new File([request.file], request.fileName, {
           type: request.fileType,

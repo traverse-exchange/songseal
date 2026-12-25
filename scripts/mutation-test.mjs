@@ -14,12 +14,15 @@ import { parseSync } from "vite";
 /** Quick tests come first, because they notice most changes and the rest then need not run. */
 const VAULT_TESTS = ["vault-security-checks", "fuzz/vault", "vault-restore-loss", "vault-operation-ordering"];
 const FORMAT_TESTS = ["tests/security-checks", "fuzz/stego", "extract-message-capacity", "spec-vectors"];
+const STORAGE_TESTS = ["messenger-storage-audit", "messenger-storage-faults", "vault-security-checks", "vault-restore-loss", "model/storage-conformance", "tests/messenger.test"];
 const TARGETS = {
   "src/lib/wav.ts": ["tests/security-checks", "fuzz/wav", "audio-limits"],
   "src/lib/audio-limits.ts": ["audio-limits", "fuzz/import-header", "tests/security-checks"],
   "src/lib/audio-decode.ts": ["audio-limits", "fuzz/wav", "tests/security-checks"],
   "src/lib/crypto.ts": FORMAT_TESTS,
   "src/lib/stego.ts": FORMAT_TESTS,
+  "src/lib/prng.ts": ["fuzz/scatter", ...FORMAT_TESTS],
+  "src/lib/index-bitmap.ts": ["fuzz/scatter"],
   "src/lib/songseal-pipeline.ts": ["tests/security-checks", "encode-fail-closed"],
   "src/lib/worker-client.ts": ["fuzz/worker-client", "worker-cancel", "audio-limits", "tests/security-checks"],
   "src/lib/vault-kdf.ts": VAULT_TESTS,
@@ -30,6 +33,10 @@ const TARGETS = {
   "src/lib/vault-session.ts": VAULT_TESTS,
   "src/lib/vault-unlock-flow.ts": VAULT_TESTS,
   "src/lib/messenger/limits.ts": ["tests/security-checks", "fuzz/vault", "messenger.test", "messenger-storage-faults"],
+  "src/lib/idb.ts": STORAGE_TESTS,
+  "src/lib/messenger/blob-store.ts": STORAGE_TESTS,
+  "src/lib/messenger/reconcile.ts": STORAGE_TESTS,
+  "src/lib/messenger/set-aside.ts": STORAGE_TESTS,
   "src/lib/messenger/normalize.ts": ["vault-security-checks", "fuzz/vault", "messenger-storage-faults"],
 };
 /** Only tests use these: writers for old formats, builders for the published test vectors, and helpers. */
@@ -58,8 +65,8 @@ function mutantsOf(file) {
     // Loop ends are left alone: one step too far reads nothing, and one too few breaks every test.
     if (node.type === "ForStatement") return visit(node.body, scope);
 
-    // Delays that only tests turn on.
-    if (node.type === "IfStatement" && /DelayMs/.test(text(node.test))) return visit(node.consequent, scope);
+    // Delays and failures that only tests turn on.
+    if (node.type === "IfStatement" && /DelayMs|BlobFailure/.test(text(node.test))) return visit(node.consequent, scope);
 
     if (node.type === "IfStatement" && leaves(node.consequent)) {
       add(scope, node.test.start, node.test.end, "false", `never (${text(node.test)})`);
@@ -68,7 +75,7 @@ function mutantsOf(file) {
       const between = source.indexOf(node.operator, node.left.end);
       add(scope, between, between + node.operator.length, SWAPS[node.operator], `${text(node)} with ${SWAPS[node.operator]}`);
     }
-    if (node.type === "ExpressionStatement" && /^(await )?(assert|validate|throwIf|checkSize|gate\.throwIf)\w*\(/.test(text(node))) {
+    if (node.type === "ExpressionStatement" && /^(await )?(assert|validate|throwIf|checkSize|mayApply|gate\.throwIf)\w*\(/.test(text(node))) {
       add(scope, node.start, node.end, ";", `without ${text(node)}`);
     }
     // Limits and costs, which are named in capitals.

@@ -147,8 +147,19 @@ jobs:
           # Simulator apps run as ordinary Mac processes, so the Mac observer covers them.
           python3 -B scripts/observe-native-network.py --application App --application 'com.apple.WebKit*' --evidence simulator/network -- \
             xcodebuild -project ios/App/App.xcodeproj -scheme SongsealAccessibility -destination "platform=iOS Simulator,id=$device" -resultBundlePath simulator/accessibility.xcresult CODE_SIGNING_ALLOWED=NO test
+      - name: Archive simulator application
+        run: |
+          mkdir -p simulator
+          app=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Build/Products/Debug-iphonesimulator/App.app' -type d -print -quit)
+          test -n "$app"
+          ditto -c -k --keepParent "$app" simulator/Songseal-simulator.zip
       - name: Hostile page code inside the iOS app
         run: |
+          # This Mac asks the test's own name server for names under this domain, so lookups made by system services count too.
+          sudo mkdir -p /etc/resolver
+          printf 'nameserver 127.0.0.1\nport 53535\n' | sudo tee /etc/resolver/songseal-probe.test
+          # Only this test build contains the worker. The app was archived above.
+          cp scripts/ios-probe-worker.js ios/App/App/public/probe-worker.js
           ruby scripts/configure-ios-isolation-tests.rb
           device=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds))')
           run() {
@@ -159,14 +170,10 @@ jobs:
           run -resultBundlePath simulator/isolation-control.xcresult \
             -only-testing:SongsealIsolationTests/SongsealIsolationTests/testControlRoutesWorkWithoutProtection \
             -only-testing:SongsealIsolationTests/SongsealIsolationTests/testControlNativeDownloadWorksWithoutProtection test
-          python3 -B scripts/observe-native-network.py --application App --application 'com.apple.WebKit*' --evidence simulator/isolation-network -- \
-            bash -c 'run -resultBundlePath simulator/isolation.xcresult -only-testing:SongsealIsolationTests/SongsealIsolationTests/testAppReachesNothing -only-testing:SongsealIsolationTests/SongsealIsolationTests/testCustomKeyboardsAreRefused test'
-      - name: Archive simulator application
-        run: |
-          mkdir -p simulator
-          app=$(find "$HOME/Library/Developer/Xcode/DerivedData" -path '*/Build/Products/Debug-iphonesimulator/App.app' -type d -print -quit)
-          test -n "$app"
-          ditto -c -k --keepParent "$app" simulator/Songseal-simulator.zip
+          # Reinstalling over the first run can launch the old copy, whose tests are already gone.
+          xcrun simctl uninstall "$device" app.songseal.mobile
+          python3 -B scripts/observe-native-network.py --application App --application 'com.apple.WebKit*' --marker isolation-probe- --evidence simulator/isolation-network -- \
+            bash -c 'run -resultBundlePath simulator/isolation.xcresult -only-testing:SongsealIsolationTests/SongsealIsolationTests/testAppReachesNothing -only-testing:SongsealIsolationTests/SongsealIsolationTests/testCustomKeyboardsAreRefused -only-testing:SongsealIsolationTests/SongsealIsolationTests/testNativeBridgePassesOnlyTheCallsTheAppMakes -only-testing:SongsealIsolationTests/SongsealIsolationTests/testWritingToolsAreOff test'
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
