@@ -103,6 +103,7 @@ describe("the release evidence record", () => {
         " \u001b[32m✓\u001b[39m tests/format-fixtures.test.ts (7 tests | 1 skipped) 1700ms",
         ...Array.from({ length: budgets }, (_, index) => `ok    case ${index}: 55 of 70 MB, 0.2 of 2 s`)],
       gate: [tests],
+      conformance: [tests],
       android: [tests, observed],
       ios: [tests, observed, observed],
       "offline-linux": [observed, '  "passed": false,', observed, observed],
@@ -134,7 +135,7 @@ describe("the release evidence record", () => {
     });
 
     it.each([
-      "test", "gate", "dependency-audit", "mutation (2)", "android", "ios", "offline-linux",
+      "test", "conformance", "gate", "dependency-audit", "mutation (2)", "android", "ios", "offline-linux",
       "desktop (macos-latest, desktop:dist:mac)", "installed app (windows-latest)", "songs from other systems (ubuntu-latest)",
     ])("does not pass when %s says nothing, or leaves something out", (name) => {
       expect(overall(withLog(name, []), installers)).toBe("incomplete");
