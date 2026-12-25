@@ -294,7 +294,8 @@ final class SongsealIsolationTests: XCTestCase {
     }
 
     private func waitFor(_ view: WKWebView, _ condition: String) async throws {
-        for _ in 0..<60 {
+        // Starting a web process has taken 23 seconds on a busy Mac, and the page loads after that.
+        for _ in 0..<180 {
             if try await view.callAsyncJavaScript("return !!(\(condition))", contentWorld: .page) as? Bool == true { return }
             try await Task.sleep(nanoseconds: 500_000_000)
         }
