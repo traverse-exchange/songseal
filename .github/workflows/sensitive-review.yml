@@ -1,0 +1,61 @@
+name: Sensitive change review
+# Asks the owner to approve pull requests that touch the files in .github/sensitive-files.json.
+# pull_request_target runs this file, the script and the list as they are on main, so a pull
+# request cannot change them for itself. Never check out or run the pull request's code here.
+on:
+  pull_request_target:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: sensitive-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      sensitive: ${{ steps.files.outputs.sensitive }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: node scripts/merge-rules.mjs sensitive "$NUMBER"
+  approval:
+    needs: classify
+    if: needs.classify.outputs.sensitive == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: sensitive-change
+    permissions: {}
+    steps:
+      - run: echo "Approved for this commit only. A new push asks again."
+  # The check that main requires. GitHub counts a skipped job as passed, so this one always runs.
+  sensitive-review:
+    needs: [classify, approval]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      SENSITIVE: ${{ needs.classify.outputs.sensitive }}
+      CLASSIFY: ${{ needs.classify.result }}
+      APPROVAL: ${{ needs.approval.result }}
+    steps:
+      - run: |
+          echo "sensitive: $SENSITIVE, classify: $CLASSIFY, approval: $APPROVAL"
+          test "$CLASSIFY" = success
+          case "$SENSITIVE" in
+            true) test "$APPROVAL" = success ;;
+            false) test "$APPROVAL" = skipped ;;
+            *) exit 1 ;;
+          esac
