@@ -17,7 +17,7 @@ The candidate is `8a18250`. Its automated checks passed ([record](evidence/8a182
 1. **Test on real devices.** Those exact files on Windows and Ubuntu first, then iPhone, Mac and Android. None has been tested yet.
 2. **Build one replacement.** It takes the fixes already waiting (accented song passwords, messages that start with a byte order mark, and a warning for damaged stored songs) and anything the device tests find. It needs new evidence, and the affected device tests again.
 3. **Human security review.** No reviewer has been chosen. Every review so far was by Claude. App fixes that come out of it mean another candidate.
-4. **Signing.** Choose how to sign on Windows, add the Apple signing secrets, run "Release desktop" with `sign_mac` and "Signed iPhone build" for the first time, and decide who holds the Android key.
+4. **Signing.** Set up Azure Artifact Signing for Windows, add the Apple signing secrets, run "Release desktop" with `sign_mac` and `sign_windows`, and "Signed iPhone build", each for the first time, and decide who holds the Android key.
 5. **The owner approves or refuses the beta.**
 
 Encrypted backups come after the beta. Their format is not frozen: it needs a human cryptographer and the owner's approval first. v5 comes after backups.

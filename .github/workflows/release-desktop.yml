@@ -8,6 +8,10 @@ on:
         description: "Sign and notarize the Mac apps (main only, needs the Apple secrets)"
         type: boolean
         default: false
+      sign_windows:
+        description: "Sign the Windows installers (main only, needs Azure Artifact Signing)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,8 +67,11 @@ jobs:
             artifact_name: songseal-linux
 
     runs-on: ${{ matrix.os }}
-    # Holds the Apple keys. Only main may use it. An empty name means no environment.
-    environment: ${{ inputs.sign_mac && matrix.artifact_name == 'songseal-macos' && 'apple-signing' || '' }}
+    permissions:
+      contents: read
+      id-token: write # Azure accepts this only from the windows-signing environment.
+    # These hold the Apple keys and the Azure names. Only main may use them. An empty name means no environment.
+    environment: ${{ inputs.sign_mac && matrix.artifact_name == 'songseal-macos' && 'apple-signing' || inputs.sign_windows && matrix.artifact_name == 'songseal-windows' && 'windows-signing' || '' }}
 
     steps:
       - name: Checkout
@@ -78,7 +85,7 @@ jobs:
         with:
           node-version: "24.21.0"
           # Nothing that other jobs can write goes into a signed app.
-          cache: ${{ !inputs.sign_mac && 'npm' || '' }}
+          cache: ${{ !inputs.sign_mac && !inputs.sign_windows && 'npm' || '' }}
 
       - name: Install dependencies
         run: npm ci
@@ -95,7 +102,7 @@ jobs:
         run: npm run icons
 
       - name: Build desktop packages
-        if: ${{ !inputs.sign_mac || matrix.artifact_name != 'songseal-macos' }}
+        if: ${{ !(inputs.sign_mac && matrix.artifact_name == 'songseal-macos') && !(inputs.sign_windows && matrix.artifact_name == 'songseal-windows') }}
         run: npm run ${{ matrix.npm_script }} -- --publish never
         env:
           CI: true
@@ -134,6 +141,53 @@ jobs:
       - name: Remove key file
         if: always() && inputs.sign_mac && matrix.artifact_name == 'songseal-macos'
         run: rm -f "$RUNNER_TEMP/songseal-api-key.p8"
+
+      - name: Build the Windows app before signing in to Azure
+        if: inputs.sign_windows && matrix.artifact_name == 'songseal-windows'
+        run: npm run desktop:build
+      - name: Package and sign the Windows app
+        if: inputs.sign_windows && matrix.artifact_name == 'songseal-windows'
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SIGNING_ENDPOINT: ${{ vars.SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.SIGNING_PROFILE }}
+          SIGNING_PUBLISHER: ${{ vars.SIGNING_PUBLISHER }}
+        run: |
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID SIGNING_ENDPOINT SIGNING_ACCOUNT SIGNING_PROFILE SIGNING_PUBLISHER; do
+            if [ -z "${!name}" ]; then echo "Missing variable: $name" >&2; exit 1; fi
+          done
+          trap 'az logout || true' EXIT
+          token=$(curl --fail --silent --show-error -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -er .value)
+          echo "::add-mask::$token"
+          az login --service-principal --username "$AZURE_CLIENT_ID" --tenant "$AZURE_TENANT_ID" \
+            --federated-token "$token" --allow-no-subscriptions --output none
+          # GitHub's token lasts minutes, packaging can take longer. This one lasts about an hour, and az keeps it.
+          az account get-access-token --scope https://codesigning.azure.net/.default --output none
+          unset token AZURE_CLIENT_ID AZURE_TENANT_ID # With these set, the signing tool would look for another way in.
+          npx --no-install electron-builder --win nsis portable --publish never -c.forceCodeSigning=true \
+            "-c.win.azureSignOptions.endpoint=$SIGNING_ENDPOINT" \
+            "-c.win.azureSignOptions.codeSigningAccountName=$SIGNING_ACCOUNT" \
+            "-c.win.azureSignOptions.certificateProfileName=$SIGNING_PROFILE" \
+            "-c.win.azureSignOptions.publisherName=$SIGNING_PUBLISHER"
+      - name: Verify the Windows signatures, signer and time stamps
+        if: inputs.sign_windows && matrix.artifact_name == 'songseal-windows'
+        shell: pwsh
+        env:
+          SIGNING_PUBLISHER: ${{ vars.SIGNING_PUBLISHER }}
+        run: |
+          $files = @(Get-ChildItem release/*.exe) + @(Get-ChildItem release/win*unpacked/Songseal.exe)
+          if ($files.Count -lt 3) { throw "Expected both installers and the app inside them" }
+          foreach ($file in $files) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            "$($file.Name): $($signature.Status), $($signature.SignerCertificate.Subject)"
+            if ($signature.Status -ne "Valid") { throw "$($file.Name) is not validly signed" }
+            if ($signature.SignerCertificate.Subject -cne $env:SIGNING_PUBLISHER) { throw "$($file.Name) has another signer" }
+            if (-not $signature.TimeStamperCertificate) { throw "$($file.Name) has no time stamp" }
+          }
 
       - name: Upload installer artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

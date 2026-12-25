@@ -29,6 +29,11 @@ describe("release and qualification workflow boundaries", () => {
     expect(workflow.jobs["supply-chain"].permissions).toEqual({contents:"read", "id-token":"write", attestations:"write"});
     expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
     expect(workflow.on.workflow_dispatch.inputs.sign_mac.default).toBe(false);
+    expect(workflow.on.workflow_dispatch.inputs.sign_windows.default).toBe(false);
+    for (const [name, job] of Object.entries(workflow.jobs) as [string, {permissions?: Record<string, string>}][]) {
+      if (job.permissions?.["id-token"]) expect(["build", "supply-chain"], name).toContain(name);
+    }
+    expect(workflow.jobs.build.permissions).toEqual({contents:"read", "id-token":"write"});
   });
   it("starts nothing from a tag", () => {
     for (const name of readdirSync(".github/workflows")) {
@@ -119,14 +124,35 @@ describe("release and qualification workflow boundaries", () => {
   it("signs the Mac app where it is tested, only on request and with the keys in two steps", () => {
     const { jobs } = doc.toJS();
     const mac = "inputs.sign_mac && matrix.artifact_name == 'songseal-macos'";
-    expect(jobs.build.environment).toBe("${{ " + mac + " && 'apple-signing' || '' }}");
+    const windows = "inputs.sign_windows && matrix.artifact_name == 'songseal-windows'";
+    expect(jobs.build.environment).toBe("${{ " + mac + " && 'apple-signing' || " + windows + " && 'windows-signing' || '' }}");
     for (const [name, job] of Object.entries(jobs) as [string, {steps: {if?: string}[]}][]) {
       const withKeys = job.steps.filter(step => /secrets\./.test(JSON.stringify(step)));
       expect(withKeys.map(step => step.if), name).toEqual(name === "build" ? [mac, mac] : []);
     }
-    const sign = jobs.build.steps.find((step: {run?: string}) => step.run?.includes("forceCodeSigning=true"));
+    const sign = jobs.build.steps.find((step: {run?: string}) => step.run?.includes("electron-builder --mac"));
+    expect(sign.run).toContain("forceCodeSigning=true");
     expect(sign.run).toContain("--publish never");
     expect(sign.run).not.toContain("npm run");
+  });
+  it("signs the Windows app without a stored key, only on request, before anything hashes it", () => {
+    const { jobs } = doc.toJS();
+    const steps = jobs.build.steps as {name?: string; run?: string; if?: string}[];
+    const windows = "inputs.sign_windows && matrix.artifact_name == 'songseal-windows'";
+    const at = (part: string) => steps.findIndex(step => step.run?.includes(part) || step.name === part);
+    const order = [at("Build the Windows app before signing in to Azure"), at("azureSignOptions"), at("Get-AuthenticodeSignature"), at("Upload installer artifacts")];
+    expect(order.every((index, place) => index > (order[place - 1] ?? -1))).toBe(true);
+    for (const index of order.slice(0, 3)) expect(steps[index].if).toBe(windows);
+    const sign = steps[order[1]].run ?? "";
+    expect(sign).toContain("--publish never");
+    expect(sign).toContain("forceCodeSigning=true");
+    expect(sign).not.toContain("npm run");
+    expect(source).not.toMatch(/AZURE_CLIENT_SECRET|secrets\.(AZURE|SIGNING)/);
+    // Only the requested system's packages skip the unsigned build.
+    expect(steps[at("matrix.npm_script")].if).toBe("${{ !(inputs.sign_mac && matrix.artifact_name == 'songseal-macos') && !(" + windows + ") }}");
+    for (const name of readdirSync(".github/workflows").filter(name => name !== "release-desktop.yml")) {
+      expect(readFileSync(".github/workflows/" + name, "utf8"), name).not.toMatch(/windows-signing|az login/);
+    }
   });
   it("reads signatures from the files that were attested", () => {
     const steps = doc.toJS().jobs["installed-app"].steps as {run?: string}[];

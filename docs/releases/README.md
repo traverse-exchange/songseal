@@ -37,7 +37,7 @@ The digest covers everything except the approval, so any later change cancels th
 
 ## Steps
 
-1. Run "Release desktop" on `main`. Tick `sign_mac` to sign the Mac apps. If it finishes before the other workflows, run its "evidence record" job again.
+1. Run "Release desktop" on `main`. Tick `sign_mac` to sign the Mac apps and `sign_windows` to sign the Windows installers. If it finishes before the other workflows, run its "evidence record" job again.
 2. Save the `songseal-release-manifest` file from that run as `docs/releases/COMMIT.json`. Don't start that run again: another attempt cancels the approval.
 3. Test those exact files on real devices, after signing, and record each result, including failures. Signing changes the hash, so tests of an unsigned file don't count for the signed one. A failed test blocks the release. Fix it in a new candidate, or leave that platform out.
 4. Fill in the other parts. The owner runs `node scripts/release-manifest.mjs digest docs/releases/COMMIT.json`, adds the result as the approval, and merges it into `main`.
@@ -62,7 +62,8 @@ Workflow files are deleted after 90 days. A candidate that is not published by t
 - Make `traverse-exchange` a required reviewer of the `public-beta` environment. Without that, publishing is refused.
 - Turn on immutable releases in the repository settings, so that nobody can replace published files later. Publishing is undone without it.
 - Turn on the rules for `main` from #47 first, because the checks here are only as safe as `main`. Block the creation of `v*` tags for everyone, and moving or deleting `release-*` tags.
-- Decide how to sign on Windows. No Windows signing step exists yet, so Windows files can't be published. Then put the certificate's subject in `signers.json`, and `Apple team ID` with your team's ID for both Macs.
+- Set up Azure Artifact Signing for Windows, and an environment named `windows-signing` that only `main` may use. It needs the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `SIGNING_ENDPOINT`, `SIGNING_ACCOUNT`, `SIGNING_PROFILE` and `SIGNING_PUBLISHER` (the certificate's whole subject). No key is stored: Azure trusts that environment.
+- Put the same certificate subject in `signers.json` for Windows, and `Apple team ID` with your team's ID for both Macs.
 
 ## Limits
 
