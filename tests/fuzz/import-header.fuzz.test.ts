@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { measureSong } from "../../src/lib/audio-length";
 import { declaredChannels } from "../../src/lib/audio-limits";
 import { FUZZ_TIMEOUT, runs } from "./config";
 
-const songs = ["mp3", "flac", "ogg", "m4a"].map((type) => new Uint8Array(readFileSync(`tests/fixtures/import/tone.${type}`)));
+const songs = ["mp3", "flac", "ogg", "m4a", "opus", "webm"].map((type) => new Uint8Array(readFileSync(`tests/fixtures/import/tone.${type}`)));
 /** The parts that hold the channel count. The rest is sound. */
 const starts = songs.map((song) => song.slice(0, 2048));
 const moov = songs[3]!.slice(Buffer.from(songs[3]!).indexOf("moov") - 4);
@@ -35,6 +36,22 @@ describe("fuzzing the channel count of compressed songs", () => {
         }
       }),
       runs(20_000),
+    );
+  }, FUZZ_TIMEOUT);
+
+  it("measures any file without failing, and never as negative or not a number", async () => {
+    await fc.assert(
+      fc.property(fc.oneof(input, fc.tuple(fc.constantFrom(...songs), fc.array(fc.tuple(fc.nat(20_000), value), { maxLength: 12 })).map(([song, edits]) => {
+        const out = song.slice();
+        for (const [index, byte] of edits) if (index < out.length) out[index] = byte;
+        return out;
+      })), (file) => {
+        const length = measureSong(file, () => false);
+        if (length === null) return;
+        expect(length.frames).toBeGreaterThanOrEqual(0);
+        expect(length.seconds).toBeGreaterThanOrEqual(0);
+      }),
+      runs(5_000),
     );
   }, FUZZ_TIMEOUT);
 });

@@ -17,8 +17,9 @@ const FORMAT_TESTS = ["tests/security-checks", "fuzz/stego", "extract-message-ca
 const STORAGE_TESTS = ["messenger-storage-audit", "messenger-storage-faults", "vault-security-checks", "vault-restore-loss", "model/storage-conformance", "tests/messenger.test"];
 const TARGETS = {
   "src/lib/wav.ts": ["tests/security-checks", "fuzz/wav", "audio-limits"],
-  "src/lib/audio-limits.ts": ["audio-limits", "fuzz/import-header", "tests/security-checks"],
-  "src/lib/audio-decode.ts": ["audio-limits", "fuzz/wav", "tests/security-checks"],
+  "src/lib/audio-limits.ts": ["audio-limits", "audio-length", "fuzz/import-header", "tests/security-checks"],
+  "src/lib/audio-decode.ts": ["audio-limits", "audio-length", "fuzz/audio-decode", "fuzz/wav", "tests/security-checks"],
+  "src/lib/audio-length.ts": ["audio-length", "audio-limits", "fuzz/import-header"],
   "src/lib/crypto.ts": FORMAT_TESTS,
   "src/lib/stego.ts": FORMAT_TESTS,
   "src/lib/prng.ts": ["fuzz/scatter", ...FORMAT_TESTS],

@@ -85,17 +85,10 @@
     "src/lib/wav.ts parseWav: dataOffset < 0 with <="
   ],
   "At the one size that differs, both answers mean the same: a size of 0 is kept as 0, 10 MiB reads the same rounded either way, a chunk or box that ends with its own header holds nothing, and an empty list of set-aside songs is never written.": [
-    "src/lib/audio-limits.ts walk: at + 16 <= end with <",
     "src/lib/messenger/limits.ts formatStorage: mib < 10 with <=",
     "src/lib/messenger/normalize.ts normalizeSize: size > 0 with >=",
     "src/lib/vault-unlock-flow.ts restoreVaultBackupFromFileCore: setAside.length > 0 with >=",
     "src/lib/wav.ts wavBitsPerSample: offset + 8 <= bytes.length with <"
-  ],
-  "Differs only for a file with exactly 4 bytes after its tag, which is too little to hold any sound.": [
-    "src/lib/audio-limits.ts declaredChannels: bytes.length > size + 4 with >="
-  ],
-  "Looks through the rest of the first 8 MB instead of stopping after the tracks. WebM allows one track list, and any later one only as a copy of it.": [
-    "src/lib/audio-limits.ts walk: never (id.value === TRACKS)"
   ],
   "The stages idle and error have no weight of their own, so both ways report 0 percent.": [
     "src/lib/songseal-pipeline.ts report: !onProgress || stage === \"idle\" || stage === \"error\" with &&",
@@ -103,5 +96,25 @@
   ],
   "Only changes how many random numbers are made at a time, not which ones.": [
     "src/lib/prng.ts constants: DRAWS_AT_ONCE + 1"
+  ],
+  "The length measured here is a sum of many fractions, and one that lands exactly on the limit may go either way. The decoded song is checked again, exactly.": [
+    "src/lib/audio-decode.ts decodeWithWebAudio: held.seconds > padded(duration) with >=",
+    "src/lib/audio-decode.ts decodeWithWebAudio: length.seconds > padded(most / context.sampleRate) with >=",
+    "src/lib/audio-decode.ts tooManyFrames: length.frames > most * MAX_RATE_RATIO with >="
+  ],
+  "Only goes on counting a song that is already known to be too long, and then refuses it all the same.": [
+    "src/lib/audio-decode.ts decodeWithWebAudio: tooManyFrames(length) || length.seconds > padded(most / context.sampleRate) with &&",
+    "src/lib/audio-length.ts walkWebm: never (next === \"stop\")"
+  ],
+  "One piece more or less than 20 million, which no song that fits comes near.": [
+    "src/lib/audio-length.ts constants: MAX_PIECES + 1",
+    "src/lib/audio-length.ts next: ++this.pieces > MAX_PIECES with >="
+  ],
+  "At the one value that differs, both answers are the same: FLAC size 6 is read again just below, Opus kind 12 is 480 samples in both lists, and an empty header, name or box holds nothing.": [
+    "src/lib/audio-length.ts flacPackets: block < 6 with <=",
+    "src/lib/audio-length.ts inside: at < entry.length with <=",
+    "src/lib/audio-length.ts opusPackets: kind < 12 with <=",
+    "src/lib/audio-length.ts vorbisModes: end > 0 with >=",
+    "src/lib/audio-length.ts walkBoxes: at + 8 > end with >="
   ]
 }

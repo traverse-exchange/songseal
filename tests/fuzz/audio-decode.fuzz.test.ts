@@ -3,6 +3,7 @@ import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decodeAudioFile } from "../../src/lib/audio-decode";
 import { declaredChannels, isWebm } from "../../src/lib/audio-limits";
+import { measureSong } from "../../src/lib/audio-length";
 import { effectiveSampleLimit, MAX_SAMPLE_COUNT, MOBILE_MAX_SAMPLE_COUNT } from "../../src/lib/stego";
 import { floatToInt16 } from "../../src/lib/wav";
 import { FUZZ_TIMEOUT, runs } from "./config";
@@ -77,7 +78,9 @@ describe("fuzzing the import of compressed songs", () => {
         const limit = effectiveSampleLimit();
         const channels = declaredChannels(bytes);
         const finite = Number.isFinite(seconds);
-        const frames = Math.floor((finite ? seconds : bytes.length / 16_000) * sampleRate);
+        const held = measureSong(bytes, () => false)?.seconds ?? -Infinity;
+        const said = finite ? seconds : bytes.length / 16_000;
+        const frames = Math.floor((held > said * 1.02 + 1 ? held : said) * sampleRate);
         const fits = frames >= 0 && frames * (channels ?? 8) <= limit && (finite || (channels !== null && !isWebm(bytes)));
         const fitsDecoded = result.length * result.channels <= limit;
         try {

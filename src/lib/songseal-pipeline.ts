@@ -81,8 +81,7 @@ export async function runEncryptPipeline(
   if (input.pcm) {
     original = clonePcm(input.pcm);
   } else if (input.file) {
-    original = await decodeAudioFile(input.file);
-    throwIfAborted(signal);
+    original = await decodeAudioFile(input.file, signal);
   } else {
     throw new Error("A song file or PCM buffer is required.");
   }
@@ -151,8 +150,7 @@ export async function runDecryptPipeline(
 ): Promise<{ audio: PcmAudio; message: string }> {
   const { onProgress, signal } = options ?? {};
   report(onProgress, "decode", 0, "Reading WAV…");
-  throwIfAborted(signal);
-  const audio = await decodeEncodedWav(file);
+  const audio = await decodeEncodedWav(file, signal);
   report(onProgress, "decode", 100);
   report(onProgress, "derive", 0, "Decrypting message…");
   const message = await extractMessage(audio.samples, password);

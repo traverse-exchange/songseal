@@ -173,7 +173,7 @@ jobs:
           # Reinstalling over the first run can launch the old copy, whose tests are already gone.
           xcrun simctl uninstall "$device" app.songseal.mobile
           python3 -B scripts/observe-native-network.py --application App --application 'com.apple.WebKit*' --marker isolation-probe- --evidence simulator/isolation-network -- \
-            bash -c 'run -resultBundlePath simulator/isolation.xcresult -only-testing:SongsealIsolationTests/SongsealIsolationTests/testAppReachesNothing -only-testing:SongsealIsolationTests/SongsealIsolationTests/testCustomKeyboardsAreRefused -only-testing:SongsealIsolationTests/SongsealIsolationTests/testNativeBridgePassesOnlyTheCallsTheAppMakes -only-testing:SongsealIsolationTests/SongsealIsolationTests/testWritingToolsAreOff test'
+            bash -c 'run -resultBundlePath simulator/isolation.xcresult -only-testing:SongsealIsolationTests/SongsealIsolationTests/testAppReachesNothing -only-testing:SongsealIsolationTests/SongsealIsolationTests/testCustomKeyboardsAreRefused -only-testing:SongsealIsolationTests/SongsealIsolationTests/testNativeBridgePassesOnlyTheCallsTheAppMakes -only-testing:SongsealIsolationTests/SongsealIsolationTests/testPartsOfASharedSongMakeOneFile -only-testing:SongsealIsolationTests/SongsealIsolationTests/testWritingToolsAreOff test'
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

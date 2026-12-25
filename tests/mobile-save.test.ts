@@ -1,41 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  BASE64_ENCODE_CHUNK_BYTES,
+  EXPORT_PART_BYTES,
   saveVaultBackupViaCapacitor,
   saveWavViaCapacitor,
-  uint8ArrayToBase64,
   removeOldExports,
   type MobileSaveDeps,
 } from "../src/lib/mobile-save";
-
-describe("uint8ArrayToBase64", () => {
-  it("encodes empty input", () => {
-    expect(uint8ArrayToBase64(new Uint8Array(0))).toBe("");
-  });
-
-  it("matches one-shot btoa for small buffers", () => {
-    const data = new Uint8Array([0, 1, 2, 250, 251, 252]);
-    const direct = btoa(String.fromCharCode(...data));
-    expect(uint8ArrayToBase64(data)).toBe(direct);
-  });
-
-  it("chunks large buffers without changing the result", () => {
-    const data = new Uint8Array(100_000);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = i % 256;
-    }
-    const withTinyChunks = uint8ArrayToBase64(data, 64);
-    const withDefaultChunks = uint8ArrayToBase64(data, BASE64_ENCODE_CHUNK_BYTES);
-    expect(withTinyChunks).toBe(withDefaultChunks);
-    expect(withDefaultChunks.length).toBeGreaterThan(0);
-  });
-});
 
 function mockDeps(overrides?: Partial<MobileSaveDeps>): MobileSaveDeps {
   return {
     isNativePlatform: () => true,
     filesystem: {
       writeFile: vi.fn().mockResolvedValue(undefined),
+      appendFile: vi.fn().mockResolvedValue(undefined),
       getUri: vi.fn().mockResolvedValue({ uri: "file:///cache/song.wav" }),
       readdir: vi.fn().mockResolvedValue({ files: [] }),
       rmdir: vi.fn().mockResolvedValue(undefined),
@@ -56,11 +33,31 @@ describe("saveWavViaCapacitor", () => {
     expect(deps.filesystem.writeFile).toHaveBeenCalledOnce();
     const writeArg = vi.mocked(deps.filesystem.writeFile).mock.calls[0]![0];
     expect(writeArg.recursive).toBe(true);
-    expect(writeArg.data).toBe(uint8ArrayToBase64(new Uint8Array([82, 73, 70, 70])));
+    expect(writeArg.data).toBe(btoa("RIFF"));
     expect(deps.share.share).toHaveBeenCalledOnce();
     expect(JSON.stringify(vi.mocked(deps.share.share).mock.calls[0])).not.toMatch(/songseal|encoded|sealed|password|message/i);
     expect(writeArg.path).toMatch(/^exports\/\d+\/encoded\.wav$/);
     expect(deps.filesystem.rmdir).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1, EXPORT_PART_BYTES, EXPORT_PART_BYTES + 1, EXPORT_PART_BYTES * 2 + 5])("hands over %i bytes in parts that make the same file", async (size) => {
+    const song = Uint8Array.from({ length: size }, (_, i) => (i * 31) % 251);
+    const deps = mockDeps();
+    await saveWavViaCapacitor(new Blob([song]), "song.wav", deps);
+    const calls = [vi.mocked(deps.filesystem.writeFile), vi.mocked(deps.filesystem.appendFile)].flatMap((call) => call.mock.calls.map(([options]) => options));
+    expect(new Set(calls.map((call) => call.path)).size).toBe(1);
+    // The phone decodes each part by itself and adds it to the file.
+    const parts = calls.map((call) => Buffer.from(call.data as string, "base64"));
+    expect(Buffer.concat(parts).equals(Buffer.from(song))).toBe(true);
+    expect(Math.max(...parts.map((part) => part.length))).toBeLessThanOrEqual(EXPORT_PART_BYTES);
+  });
+
+  it("removes the copy and shares nothing when a later part cannot be written", async () => {
+    const deps = mockDeps();
+    vi.mocked(deps.filesystem.appendFile).mockRejectedValue(new Error("No space left"));
+    await expect(saveWavViaCapacitor(new Blob([new Uint8Array(EXPORT_PART_BYTES + 1)]), "song.wav", deps)).rejects.toThrow("No space left");
+    expect(deps.filesystem.rmdir).toHaveBeenCalledOnce();
+    expect(deps.share.share).not.toHaveBeenCalled();
   });
 
   it("returns cancelled when the share sheet is dismissed", async () => {

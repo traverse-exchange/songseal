@@ -69,6 +69,23 @@ final class SongsealIsolationTests: XCTestCase {
         XCTAssertEqual(allowed.count, Self.allowedCalls.count, "The app's own calls must still get an answer: \(allowed)")
     }
 
+    /// A shared song crosses the bridge in parts, and the file must hold all of them.
+    func testPartsOfASharedSongMakeOneFile() async throws {
+        let view = try await appView()
+        let size = try await view.callAsyncJavaScript("""
+            const files = window.Capacitor.Plugins.Filesystem, directory = 'CACHE';
+            // The app clears old exports as it starts, so this one is dated now.
+            const folder = `exports/${Date.now()}`, path = `${folder}/parts.wav`;
+            await files.writeFile({path, directory, data: btoa('x'.repeat(3000)), recursive: true});
+            await files.appendFile({path, directory, data: btoa('y'.repeat(3000))});
+            await files.appendFile({path, directory, data: btoa('zz')});
+            const listing = await files.readdir({path: folder, directory});
+            await files.rmdir({path: folder, directory, recursive: true});
+            return listing.files.find(f => f.name === 'parts.wav')?.size;
+            """, arguments: [:], in: nil, contentWorld: .page) as? Int
+        XCTAssertEqual(size, 6002)
+    }
+
     func testWritingToolsAreOff() async throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("Writing Tools need iOS 18") }
         let view = try await appView()
@@ -95,6 +112,8 @@ final class SongsealIsolationTests: XCTestCase {
         call("Filesystem", "writeFile", ["path": "exports/../x", "directory": "CACHE", "data": "eA=="]),
         call("Filesystem", "writeFile", ["path": "../exports/x", "directory": "CACHE", "data": "eA=="]),
         call("Filesystem", "writeFile", ["path": "exportsx", "directory": "CACHE", "data": "eA=="]),
+        call("Filesystem", "appendFile", ["path": "exports/x", "directory": "DOCUMENTS", "data": "eA=="]),
+        call("Filesystem", "appendFile", ["path": "exports/../x", "directory": "CACHE", "data": "eA=="]),
         call("Filesystem", "getUri", ["path": "", "directory": "CACHE"]),
         call("Filesystem", "getUri", ["path": "exports/x"]),
         call("Filesystem", "readdir", ["path": "exports", "directory": "LIBRARY"]),
@@ -110,6 +129,7 @@ final class SongsealIsolationTests: XCTestCase {
 
     private static let allowedCalls: [[String: Any]] = [
         call("Filesystem", "writeFile", ["path": "exports/2/x", "directory": "CACHE", "data": "eA==", "recursive": true]),
+        call("Filesystem", "appendFile", ["path": "exports/2/x", "directory": "CACHE", "data": "eA=="]),
         call("Filesystem", "getUri", ["path": "exports/2/x", "directory": "CACHE"]),
         call("Filesystem", "readdir", ["path": "exports", "directory": "CACHE"]),
         call("Filesystem", "rmdir", ["path": "exports/none", "directory": "CACHE", "recursive": true]),
@@ -274,7 +294,8 @@ final class SongsealIsolationTests: XCTestCase {
     }
 
     private func waitFor(_ view: WKWebView, _ condition: String) async throws {
-        for _ in 0..<60 {
+        // Starting a web process has taken 23 seconds on a busy Mac, and the page loads after that.
+        for _ in 0..<180 {
             if try await view.callAsyncJavaScript("return !!(\(condition))", contentWorld: .page) as? Bool == true { return }
             try await Task.sleep(nanoseconds: 500_000_000)
         }

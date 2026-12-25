@@ -96,7 +96,6 @@ import {
   terminateActiveCryptoWorker,
 } from "./lib/worker-client";
 import {
-  clonePcm,
   durationSeconds,
   encodeWav,
   yieldToUi,
@@ -139,6 +138,9 @@ let generatedSecret = "";
 let creatorMode: "password" | "passphrase" = "password";
 let activeTab: TabId = "encrypt";
 let encryptAbort: AbortController | null = null;
+/** Stops reading a song when another is chosen. */
+let encryptLoad = new AbortController();
+let decryptLoad = new AbortController();
 let decryptAbort: AbortController | null = null;
 let inboxDecryptAbort: AbortController | null = null;
 
@@ -351,6 +353,8 @@ async function refreshPlayers(rebuild: "all" | "encoded" | "none" = "all"): Prom
  */
 function chooseEncryptSong(label: string): number {
   cancelEncryptPipeline();
+  encryptLoad.abort();
+  encryptLoad = new AbortController();
   originalAudio = null;
   originalName = "";
   encodedAudio = null;
@@ -365,7 +369,7 @@ function chooseEncryptSong(label: string): number {
 }
 
 async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
-  originalAudio = clonePcm(audio);
+  originalAudio = audio;
   originalName = label;
   await yieldToUi();
   playingEncoded = false;
@@ -380,10 +384,11 @@ async function loadEncryptAudio(audio: PcmAudio, label: string): Promise<void> {
 
 async function handleEncryptFile(file: File): Promise<void> {
   const choice = chooseEncryptSong(file.name);
+  const { signal } = encryptLoad;
   setStatus("encrypt-status", "Decoding audio on this device…");
   try {
     await window.songsealDesktop?.protectOriginal?.(file);
-    const audio = await decodeAudioFile(file);
+    const audio = await decodeAudioFile(file, signal);
     if (choice !== encryptChoice) return;
     await loadEncryptAudio(audio, file.name);
     if (choice !== encryptChoice) return;
@@ -573,12 +578,14 @@ function fillDecryptPassword(password: string): void {
 
 async function handleDecryptFile(file: File): Promise<void> {
   const choice = ++decryptChoice;
+  decryptLoad.abort();
+  decryptLoad = new AbortController();
   forgetRecoveredMessage();
   decryptFile = null;
   $("decrypt-file-meta").textContent = file.name;
   setStatus("decrypt-status", "Reading the WAV on this device…");
   try {
-    const audio = await decodeEncodedWav(file);
+    const audio = await decodeEncodedWav(file, decryptLoad.signal);
     if (choice !== decryptChoice) return;
     decryptFile = file;
     $("decrypt-file-meta").textContent =
