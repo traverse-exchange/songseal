@@ -1,0 +1,62 @@
+# Asks BarSeal about each commit on main, after CI. It gives advice. It is no required check, and it cannot block, approve or publish anything.
+name: BarSeal (advisory)
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+env:
+  APPLICATION: songseal
+  BARSEAL: d20bb4ebeaad1f3809fceeb7ba7920725d515b34
+
+jobs:
+  advise:
+    name: advice, blocks nothing
+    if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # BarSeal is private. Until the owner has made a read-only deploy key, there is nothing to run and nothing went wrong.
+      - name: Is there a key for BarSeal?
+        id: key
+        env:
+          KEY: ${{ secrets.BARSEAL_DEPLOY_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then echo "there=yes" >> "$GITHUB_OUTPUT"
+          else echo "BarSeal was not asked: the secret BARSEAL_DEPLOY_KEY does not exist." >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: steps.key.outputs.there == 'yes'
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: application
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: steps.key.outputs.there == 'yes'
+        with:
+          persist-credentials: false
+          repository: traverse-exchange/barseal
+          ref: ${{ env.BARSEAL }}
+          ssh-key: ${{ secrets.BARSEAL_DEPLOY_KEY }}
+          path: barseal
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.key.outputs.there == 'yes'
+        with:
+          node-version: 24.21.0
+      # Green means that BarSeal answered, and not that the answer was good. Red means that BarSeal could not answer.
+      - name: Ask BarSeal
+        if: steps.key.outputs.there == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: node barseal/tools/advisory.ts --app "$APPLICATION" --commit "$COMMIT" --source application --out advice --revision "$BARSEAL"
+      - name: Keep the answer
+        if: always() && steps.key.outputs.there == 'yes'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: barseal-advice
+          path: advice
+          retention-days: 90
+          if-no-files-found: warn
