@@ -7,7 +7,8 @@ The rules live in GitHub's settings. The copies in [`.github/rulesets/`](../.git
 - Changes reach `main` only through a pull request. Nobody can delete `main` or rewrite its history.
 - Every check that runs on a pull request must pass on its latest commit: tests, dependency audit, desktop, offline Linux, browsers, mutation tests, Android and iPhone.
 - `sensitive-review` must pass. It passes by itself unless the pull request touches a path in [`.github/sensitive-files.json`](../.github/sensitive-files.json): cryptography, the vault, song storage, native code, the build, or the checks themselves. Then it waits for the owner to approve on GitHub. Each new push asks again.
-- Release tags (`v*`) cannot be moved or deleted.
+- Release tags (`release-*`) cannot be moved or deleted.
+- Nobody can create a tag that starts with `v`. GitHub runs the workflows of the tagged commit, and 46 old commits on `main` publish a release as soon as they get such a tag, with no approval.
 - Nobody is on the bypass list, including the owner. Merges made for the owner by a tool use the owner's account, so a bypass for the owner would be a bypass for the tool.
 
 A pull request does not have to be up to date with `main`, because the iPhone check takes up to 25 minutes and every merge would restart it for all the others. Two changes that pass alone can therefore still break `main` together. The checks that run on `main` after each merge show that.
@@ -24,7 +25,7 @@ The order matters, because a required check that does not exist blocks every mer
 
 1. In [Settings, Environments](https://github.com/traverse-exchange/songseal/settings/environments), create `sensitive-change`. Turn on **Required reviewers** and add the owner. Leave **Prevent self-review** off, and turn off **Allow administrators to bypass configured protection rules**. Check that `public-beta`, which guards publishing, has the same three settings.
 2. Merge the pull request that adds this page.
-3. In [Settings, Rules](https://github.com/traverse-exchange/songseal/settings/rules), choose **New ruleset**, **Import a ruleset**, and import `main.json`. Do the same with `release-tags.json`.
+3. In [Settings, Rules](https://github.com/traverse-exchange/songseal/settings/rules), choose **New ruleset**, **Import a ruleset**, and import `main.json`. Do the same with `release-tags.json` and `retired-tags.json`. The last one affects no pull request, so it can be imported at any time.
 4. Delete the old `Protectmain` ruleset. `main` replaces it.
 5. Run the [Merge rules](https://github.com/traverse-exchange/songseal/actions/workflows/merge-rules.yml) workflow. It should pass.
 

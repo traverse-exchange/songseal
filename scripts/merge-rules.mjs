@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 const read = (name) => JSON.parse(fs.readFileSync(new URL(`../.github/${name}`, import.meta.url), "utf8"));
 /** Each entry is the start of a path. */
 export const SENSITIVE = read("sensitive-files.json");
-export const RULESETS = [read("rulesets/main.json"), read("rulesets/release-tags.json")];
+export const RULESETS = ["main", "release-tags", "retired-tags"].map((name) => read(`rulesets/${name}.json`));
 export const ENVIRONMENT = "sensitive-change";
 /** GitHub lists no more files than this for one pull request. */
 const MOST_FILES = 3000;

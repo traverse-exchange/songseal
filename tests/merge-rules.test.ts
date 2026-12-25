@@ -10,7 +10,7 @@ import { EXPECTED } from "../scripts/release-evidence.mjs";
 const workflows = readdirSync(".github/workflows").map((name) => parse(readFileSync(`.github/workflows/${name}`, "utf8")));
 const byName = (name: string) => workflows.find((workflow) => workflow.name === name);
 const review = byName("Sensitive change review");
-const [main, tags] = RULESETS;
+const [main, releaseTags, retiredTags] = RULESETS;
 const copy = () => structuredClone(RULESETS);
 
 describe("the rules for merging into main", () => {
@@ -30,15 +30,23 @@ describe("the rules for merging into main", () => {
     }
   });
 
-  it("let nobody bypass them, and keep release tags as they are", () => {
+  it("let nobody bypass them", () => {
+    expect(RULESETS.map(({ name }: { name: string }) => `${name}.json`).sort()).toEqual(readdirSync(".github/rulesets").sort());
     for (const ruleset of RULESETS) expect(ruleset).toMatchObject({ enforcement: "active", bypass_actors: [] });
-    expect(tags.conditions.ref_name).toEqual({ include: ["refs/tags/v*"], exclude: [] });
-    expect(tags.rules.map((rule: { type: string }) => rule.type).sort()).toEqual(["deletion", "non_fast_forward", "update"]);
+  });
+
+  it("keep release tags as they are, and refuse the tags that old commits publish from", () => {
+    const types = (ruleset: typeof main) => ruleset.rules.map((rule: { type: string }) => rule.type).sort();
+    expect(releaseTags.conditions.ref_name).toEqual({ include: ["refs/tags/release-*"], exclude: [] });
+    expect(types(releaseTags)).toEqual(["deletion", "non_fast_forward", "update"]);
+    // In these patterns * stops at a slash, but the old workflows accept any tag that starts with v.
+    expect(retiredTags.conditions.ref_name).toEqual({ include: ["refs/tags/v*", "refs/tags/v*/**/*"], exclude: [] });
+    expect(types(retiredTags)).toEqual(["creation", "deletion", "non_fast_forward", "update"]);
   });
 
   it("notice settings that were weakened on GitHub", () => {
     expect(differences(copy())).toEqual([]);
-    expect(differences([])).toHaveLength(2);
+    expect(differences([])).toHaveLength(3);
     const changed = (change: (ruleset: typeof main) => void) => {
       const live = copy();
       change(live[0]);
