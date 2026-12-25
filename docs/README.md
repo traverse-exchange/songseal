@@ -26,6 +26,7 @@
 - [Master roadmap](ROADMAP.md)
 - [Platform support and device matrix](PLATFORM_SUPPORT.md)
 - [Release evidence, by commit](evidence/README.md)
+- [Publishing a release](releases/README.md): the manifest, the approval and what is refused
 - [Offline runtime qualification](OFFLINE_QUALIFICATION.md)
 - [Dependency remediation review](DEPENDENCY_REVIEW.md)
 

@@ -6,7 +6,7 @@ Songseal is a local-only steganography tool. This policy describes supported rel
 
 | Version | Supported | Notes |
 | --- | --- | --- |
-| Latest desktop release (`v*` tag) | Yes | macOS, Windows, Linux installers from [Releases](https://github.com/traverse-exchange/songseal/releases) |
+| Latest desktop release (`release-*` tag) | Yes | macOS, Windows, Linux installers from [Releases](https://github.com/traverse-exchange/songseal/releases) |
 | `main` branch (web / dev) | Best-effort | Run from source at your own risk between tagged releases |
 | Format v1 encoded WAV | Decrypt only | Legacy encodings; new seals use format v4 |
 | Format v2 encoded WAV | Decrypt only | Legacy; new seals use format v4 |
@@ -27,13 +27,14 @@ Safe harbor: we will not pursue legal action against researchers who follow this
 
 ## Verifying downloaded releases
 
-Every tagged release (`v*`) produced by `.github/workflows/release-desktop.yml` ships:
+`.github/workflows/release-desktop.yml` builds the files, and `.github/workflows/publish-release.yml` publishes those same files ([how](docs/releases/README.md)). Every release ships:
 
 | Artifact | Purpose |
 | --- | --- |
 | Platform installers | `.dmg`, `.zip`, `.exe`, `.deb` (per OS) |
 | `SHA256SUMS.txt` | Checksums of all installer files |
 | `songseal-sbom.cdx.json` | CycloneDX SBOM for npm dependencies |
+| `release-manifest.json` | The exact files, their checks, device tests, known risks and approval |
 | Build provenance attestations | Sigstore/GitHub attestations for installers and `SHA256SUMS.txt` |
 
 ### 1. Check SHA-256 checksums
@@ -41,15 +42,15 @@ Every tagged release (`v*`) produced by `.github/workflows/release-desktop.yml` 
 ```bash
 # Linux / macOS
 cd /path/to/downloaded/release
-sha256sum -c SHA256SUMS.txt
+sha256sum --ignore-missing -c SHA256SUMS.txt
 
 # macOS (BSD)
-shasum -a 256 -c SHA256SUMS.txt
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt
 
 # Windows (PowerShell)
 Get-Content SHA256SUMS.txt | ForEach-Object {
   $parts = $_ -split '\s+', 2
-  if ($parts.Length -eq 2) {
+  if ($parts.Length -eq 2 -and (Test-Path $parts[1])) {
     $hash = (Get-FileHash -Algorithm SHA256 $parts[1]).Hash.ToLower()
     if ($hash -ne $parts[0].ToLower()) { throw "Mismatch: $($parts[1])" }
   }
@@ -82,7 +83,7 @@ Successful verification confirms the file was produced by the trusted **Release 
 
 ### 4. Compare workflow run (optional)
 
-On the [Actions](https://github.com/traverse-exchange/songseal/actions/workflows/release-desktop.yml) tab, open the workflow run for your tag and confirm:
+On the [Actions](https://github.com/traverse-exchange/songseal/actions/workflows/release-desktop.yml) tab, open the run whose number is `build.runId` in `release-manifest.json` and confirm:
 
 - **gate** job passed `npm test` and `npm run build`
 - **build** matrix completed on macOS, Windows, and Linux

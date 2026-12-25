@@ -1,0 +1,91 @@
+name: Publish release
+# Publishes the exact files that "Release desktop" built and tested, and builds nothing itself.
+# docs/releases/README.md explains the steps.
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Full commit of the approved candidate, with its manifest in docs/releases"
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    outputs:
+      digest: ${{ steps.manifest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.21.0"
+      - name: Refuse anything that is not approved, tested and signed
+        id: manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          node scripts/release-manifest.mjs check "$COMMIT" publish
+          digest=$(node scripts/release-manifest.mjs digest publish/release-manifest.json)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          { echo "Manifest \`$digest\`"; echo; cat publish-notes.md; echo '```'; (cd publish && sha256sum -- *); echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  publish:
+    needs: check
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Waits here for the owner. The check below fails if this environment does not ask the owner.
+    environment: public-beta
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    steps:
+      # The newest main, in case the candidate was withdrawn while this waited.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: main
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.21.0"
+      - name: Check everything again, and that the owner let this run continue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          EXPECTED_DIGEST: ${{ needs.check.outputs.digest }}
+          PUBLISHING_RUN: ${{ github.run_id }}
+        run: |
+          test -n "$EXPECTED_DIGEST"
+          node scripts/release-manifest.mjs check "$COMMIT" publish
+      - name: Upload to a draft, compare, then publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(jq -r .release.tag publish/release-manifest.json)
+          # Another draft with this tag could be mistaken for the new one.
+          if found=$(gh release view "$tag" 2>&1); then echo "$tag already has a release or a draft" >&2; exit 1; fi
+          if [ "$found" != "release not found" ]; then echo "Could not look for $tag: $found" >&2; exit 1; fi
+          gh release create "$tag" publish/* --verify-tag --draft --prerelease --title "Songseal $tag" --notes-file publish-notes.md
+          gh release view "$tag" --json assets > assets.json
+          node scripts/release-manifest.mjs uploaded publish < assets.json
+          gh release edit "$tag" --draft=false
+          if ! { gh release view "$tag" --json assets,isImmutable > published.json \
+            && node scripts/release-manifest.mjs uploaded publish published < published.json; }; then
+            gh release edit "$tag" --draft # Take it back. This is refused only if the files are locked.
+            exit 1
+          fi

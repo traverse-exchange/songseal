@@ -1,6 +1,7 @@
-name: Signed Apple builds
+name: Signed iPhone build
 # Manual only. Signs with the keys in the apple-signing environment, which only
 # main may use. Builds are kept as workflow artifacts and are never published.
+# The Mac app is signed in release-desktop.yml, so that the signed files are the ones tested.
 on:
   workflow_dispatch:
 permissions:
@@ -9,60 +10,6 @@ concurrency:
   group: apple-signed
   cancel-in-progress: false
 jobs:
-  mac:
-    if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
-    environment: apple-signing
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: "24.21.0"
-      - run: npm ci
-      - run: npm run desktop:build
-      - name: Package, sign and notarize
-        env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: |
-          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER; do
-            if [ -z "${!name}" ]; then echo "Missing secret: $name" >&2; exit 1; fi
-          done
-          export APPLE_API_KEY="$RUNNER_TEMP/songseal-api-key.p8"
-          (umask 077; printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY")
-          unset APPLE_API_KEY_P8
-          npx --no-install electron-builder --mac --publish never -c.forceCodeSigning=true
-      - name: Verify signature, notarization and team
-        env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          test -n "$APPLE_TEAM_ID"
-          for app in release/mac-arm64/Songseal.app release/mac/Songseal.app; do
-            codesign --verify --deep --strict --verbose=2 "$app"
-            codesign --display --verbose=2 "$app" 2>&1 | grep -qx "TeamIdentifier=$APPLE_TEAM_ID"
-            xcrun stapler validate "$app"
-            spctl --assess --type execute --verbose=2 "$app"
-          done
-      - name: Signed native runtime
-        run: node scripts/run-packaged-smoke.mjs
-      - name: Remove key file
-        if: always()
-        run: rm -f "$RUNNER_TEMP/songseal-api-key.p8"
-      - run: node scripts/record-build-evidence.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: songseal-macos-signed
-          path: |
-            release/*.dmg
-            release/*.zip
-            qa-evidence/
-          if-no-files-found: error
   iphone:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-latest

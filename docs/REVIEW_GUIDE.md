@@ -14,7 +14,7 @@ Review a specific commit and record it. [Issue #13](https://github.com/traverse-
 | Vault contents are unreadable without the master passphrase, and locking stops work in progress | [`vault.ts`](../src/lib/vault.ts), [`vault-lifecycle.ts`](../src/lib/vault-lifecycle.ts), [`vault-session.ts`](../src/lib/vault-session.ts) |
 | The app makes no outside network connections | [`net-policy.ts`](../electron/net-policy.ts), [`OfflineGuardPlugin.java`](../android/app/src/main/java/app/songseal/mobile/OfflineGuardPlugin.java), [`OfflineWebViewNavigation.swift`](../ios/App/App/OfflineWebViewNavigation.swift), [offline qualification](OFFLINE_QUALIFICATION.md) |
 | Web content cannot reach the operating system beyond saving a file | [`main.ts`](../electron/main.ts), [`preload.ts`](../electron/preload.ts) |
-| Released installers match this source | [`release-desktop.yml`](../.github/workflows/release-desktop.yml), [release verification](../SECURITY.md#verifying-downloaded-releases) |
+| Released installers match this source | [`release-desktop.yml`](../.github/workflows/release-desktop.yml), [`publish-release.yml`](../.github/workflows/publish-release.yml), [`release-manifest.mjs`](../scripts/release-manifest.mjs), [release verification](../SECURITY.md#verifying-downloaded-releases) |
 
 ## Design choices worth challenging
 

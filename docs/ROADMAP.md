@@ -17,7 +17,7 @@ The candidate is `8a18250`. Its automated checks passed ([record](evidence/8a182
 1. **Test on real devices.** Those exact files on Windows and Ubuntu first, then iPhone, Mac and Android. None has been tested yet.
 2. **Build one replacement.** It takes the fixes already waiting (accented song passwords, messages that start with a byte order mark, and a warning for damaged stored songs) and anything the device tests find. It needs new evidence, and the affected device tests again.
 3. **Human security review.** No reviewer has been chosen. Every review so far was by Claude. App fixes that come out of it mean another candidate.
-4. **Signing.** Choose how to sign on Windows, add the Apple signing secrets and run "Signed Apple builds" for the first time, and decide who holds the Android key.
+4. **Signing.** Choose how to sign on Windows, add the Apple signing secrets, run "Release desktop" with `sign_mac` and "Signed iPhone build" for the first time, and decide who holds the Android key.
 5. **The owner approves or refuses the beta.**
 
 Encrypted backups come after the beta. Their format is not frozen: it needs a human cryptographer and the owner's approval first. v5 comes after backups.
@@ -32,7 +32,7 @@ Encrypted backups come after the beta. Their format is not frozen: it needs a hu
 
 - [ ] Freeze one reviewed RC commit. Run exact-head CI, rebuild all artifacts, complete the native-device matrix, reconcile #13, and record that the approved release scope applies to these exact artifacts before tagging or distributing.
 
-**Evidence:** the "Release desktop" workflow writes a record for the exact commit it builds, and will not publish unless that record says "passed". Lasting copies are in [evidence](evidence/README.md).
+**Evidence:** the "Release desktop" workflow writes a record and a [release manifest](releases/README.md) for the exact files it builds. "Publish release" uploads only those files, once they are tested, signed and approved. Lasting copies are in [evidence](evidence/README.md).
 
 ### 2. Offline isolation
 
