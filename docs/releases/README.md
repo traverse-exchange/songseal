@@ -68,5 +68,6 @@ Workflow files are deleted after 90 days. A candidate that is not published by t
 
 - The approval inside the manifest is a record, not proof: anyone who can change `main` could write it. GitHub's approval of the deployment shows which account agreed, not which person. Claude sessions work through the owner's account, so the owner has to approve it personally, and no Claude session may.
 - Someone with full access to that account could get past all of this.
+- A workflow on any branch can ask for write access and create a release without these checks, so whoever can push a branch could publish that way.
 - `SHA256SUMS.txt` lists every installer that was built, including any left out of the release.
 - The phone apps are not covered. "Signed iPhone build" and "Build mobile" make files without a manifest.
