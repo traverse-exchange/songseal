@@ -44,6 +44,10 @@
             "integration_id": 15368
           },
           {
+            "context": "conformance",
+            "integration_id": 15368
+          },
+          {
             "context": "dependency-audit",
             "integration_id": 15368
           },

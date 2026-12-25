@@ -5,7 +5,7 @@ The rules live in GitHub's settings. The copies in [`.github/rulesets/`](../.git
 ## What is enforced
 
 - Changes reach `main` only through a pull request. Nobody can delete `main` or rewrite its history.
-- Every check that runs on a pull request must pass on its latest commit: tests, dependency audit, desktop, offline Linux, browsers, mutation tests, Android and iPhone.
+- Every check that runs on a pull request must pass on its latest commit: tests, conformance with the independent decoders, dependency audit, desktop, offline Linux, browsers, mutation tests, Android and iPhone.
 - `sensitive-review` must pass. It passes by itself unless the pull request touches a path in [`.github/sensitive-files.json`](../.github/sensitive-files.json): cryptography, the vault, song storage, native code, the build, or the checks themselves. Then it waits for the owner to approve on GitHub. Each new push asks again.
 - Release tags (`release-*`) cannot be moved or deleted.
 - Nobody can create a tag that starts with `v`. GitHub runs the workflows of the tagged commit, and 46 old commits on `main` publish a release as soon as they get such a tag, with no approval.

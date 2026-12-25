@@ -1,6 +1,7 @@
 [
   ".github/",
   "scripts/",
+  "research/scripts/songseal_ref.py",
   "package.json",
   "package-lock.json",
   "vite.config.ts",
