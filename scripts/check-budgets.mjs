@@ -44,7 +44,11 @@ try {
   });
   const measure = (name) => {
     const run = `import { runCase } from ${JSON.stringify(pathToFileURL(bundle).href)}; console.log(JSON.stringify(await runCase(${JSON.stringify(name)})));`;
-    const child = spawnSync(process.execPath, ["--expose-gc", "--input-type=module", "-e", run], { encoding: "utf8", maxBuffer: 1 << 24 });
+    // Linux hands out large blocks untouched, and they cost nothing until used. After one is freed, though, the C library may
+    // keep it and clear it by hand for the next request, which counts all of it. That depended on when garbage was collected,
+    // and added 18 MB to some runs. Setting this limit, even to its usual starting value, stops the library from raising it.
+    const env = { ...process.env, MALLOC_MMAP_THRESHOLD_: "131072" };
+    const child = spawnSync(process.execPath, ["--expose-gc", "--input-type=module", "-e", run], { encoding: "utf8", maxBuffer: 1 << 24, env });
     if (child.status !== 0) throw new Error(`${name} failed:\n${child.stderr}`);
     return JSON.parse(child.stdout.trim().split("\n").at(-1));
   };
