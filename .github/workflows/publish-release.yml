@@ -77,7 +77,14 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag=$(jq -r .release.tag publish/release-manifest.json)
+          # Another draft with this tag could be mistaken for the new one.
+          if gh release view "$tag" > /dev/null 2>&1; then echo "$tag already has a release or a draft" >&2; exit 1; fi
           gh release create "$tag" publish/* --verify-tag --draft --prerelease --title "Songseal $tag" --notes-file publish-notes.md
           gh release view "$tag" --json assets > assets.json
           node scripts/release-manifest.mjs uploaded publish < assets.json
           gh release edit "$tag" --draft=false
+          gh release view "$tag" --json assets,isImmutable > published.json
+          if ! node scripts/release-manifest.mjs uploaded publish published < published.json; then
+            gh release edit "$tag" --draft # Take it back. This is refused only if the files are locked.
+            exit 1
+          fi

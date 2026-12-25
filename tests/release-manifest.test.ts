@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain script without types
-import { authorizationProblems, blankManifest, describeBuild, DEVICE_STEPS, digestOf, problemsOf, uploadProblems } from "../scripts/release-manifest.mjs";
+import { authorizationProblems, blankManifest, describeBuild, DEVICE_STEPS, digestOf, laterFailures, problemsOf, uploadProblems } from "../scripts/release-manifest.mjs";
 
 const withdrawn = JSON.parse(readFileSync("docs/releases/withdrawn.json", "utf8"));
+const signers = { "Windows x64": "CN=Someone", "Mac with Apple silicon": "Apple team X" };
 const hash = (letter: string) => letter.repeat(64);
 const DEB = "songseal_1.0.0_amd64.deb";
 const EXE = "Songseal-Setup-1.0.0.exe";
@@ -30,7 +31,7 @@ const approve = (manifest: Manifest) => {
 };
 const complete = (): Manifest => approve({
   ...blankManifest(build()),
-  release: { tag: "v1.0.0-beta.1", scope: "Public beta", files: [EXE, DMG, DEB] },
+  release: { tag: "release-1.0.0-beta.1", scope: "Public beta", files: [EXE, DMG, DEB] },
   deviceTests: [test("a"), test("b"), test("c")],
   securityReview: { result: "accepted", reviewer: "A person", reason: "", evidence: "https://example.org" },
   residualRisks: ["Songs are stored unencrypted"],
@@ -39,13 +40,13 @@ const complete = (): Manifest => approve({
 const changed = (change: (manifest: Manifest) => void) => {
   const manifest = complete();
   change(manifest);
-  return problemsOf(approve(manifest), withdrawn).join("\n");
+  return problemsOf(approve(manifest), withdrawn, signers).join("\n");
 };
 const fileOf = (manifest: Manifest, name: string) => manifest.build.files.find((file: { name: string }) => file.name === name);
 
 describe("the release manifest", () => {
   it("allows a release only when everything is there", () => {
-    expect(problemsOf(complete(), withdrawn)).toEqual([]);
+    expect(problemsOf(complete(), withdrawn, signers)).toEqual([]);
     expect(changed(() => {})).toBe("");
   });
 
@@ -56,7 +57,12 @@ describe("the release manifest", () => {
     ["no checks", "No automated checks", (m) => { m.build.checks = []; }],
     ["an unsigned Windows installer", `${EXE}: its signature is "unsigned"`, (m) => { fileOf(m, EXE).signature = "unsigned"; }],
     ["an invalid Mac signature", `${DMG}: its signature is "invalid"`, (m) => { fileOf(m, DMG).signature = "invalid"; }],
-    ["a signature by nobody", "its signature is", (m) => { fileOf(m, DMG).signer = null; }],
+    ["a signature by nobody", "not by \"Apple team X\"", (m) => { fileOf(m, DMG).signer = null; }],
+    ["a valid signature by someone else", 'signed by "CN=Unrelated Company Ltd"', (m) => { fileOf(m, EXE).signer = "CN=Unrelated Company Ltd"; }],
+    ["a tag that starts older workflows", "no valid tag", (m) => { m.release.tag = "v1.0.0"; }],
+    ["a tag for another version", "is not version 9.9.9", (m) => { m.release.tag = "release-9.9.9"; }],
+    ["a tag for the start of another version", "is not version 1.0.0", (m) => { fileOf(m, DEB).name = m.release.files[2] = "songseal_1.0.01_amd64.deb"; }],
+    ["a device test newer than the approval", "older than a device test", (m) => { m.deviceTests[0].testedAtUtc = "2027-02-01T10:00:00Z"; }],
     ["a file without provenance", 'provenance is "not verified"', (m) => { fileOf(m, DEB).provenance = "not verified"; }],
     ["no list of hashes", "SHA256SUMS.txt is missing", (m) => { m.build.files = m.build.files.filter((file: { name: string }) => file.name !== "SHA256SUMS.txt"); }],
     ["a file that was not built", "made no such installer", (m) => { m.release.files.push("other.exe"); }],
@@ -87,6 +93,32 @@ describe("the release manifest", () => {
     expect(changed((m) => { m.release.files = [EXE, DEB]; m.deviceTests[1].result = "failed"; })).toBe("");
   });
 
+  it("counts a failure against every file with the same app, unless only installing failed", () => {
+    const zip = "Songseal-1.0.0-arm64-mac.zip";
+    const withFailedImage = (steps: string[]) => changed((m) => {
+      m.build.files.push({ ...fileOf(m, DMG), name: zip, sha256: hash("7") });
+      m.release.files = [zip, EXE, DEB];
+      m.deviceTests.push(test("7"), { ...test("b"), steps, result: "failed" });
+    });
+    expect(withFailedImage(["install"])).toBe("");
+    expect(withFailedImage(["vault-recovery"])).toContain("failed");
+    expect(withFailedImage(["install", "vault-recovery"])).toContain("failed");
+  });
+
+  it("refuses signed files until the owner names the signers", () => {
+    expect(JSON.parse(readFileSync("docs/releases/signers.json", "utf8"))).toHaveProperty("Windows x64");
+    expect(problemsOf(complete(), withdrawn, {}).join("\n")).toContain("does not say who should sign for Windows x64");
+  });
+
+  it("notices a check that ran again and no longer passes", () => {
+    const checks = [{ name: "CI", state: "passed", runId: 5 }];
+    const run = { id: 5, name: "CI", status: "completed", conclusion: "success" };
+    expect(laterFailures(checks, [run, { ...run, id: 4, conclusion: "failure" }, { ...run, id: 6, name: "Other", conclusion: "failure" }])).toEqual([]);
+    expect(laterFailures(checks, [{ ...run, conclusion: "failure" }])).toHaveLength(1);
+    expect(laterFailures(checks, [run, { ...run, id: 6, conclusion: null, status: "queued" }])).toHaveLength(1);
+    expect(laterFailures(checks, [])).toHaveLength(1);
+  });
+
   it("shares the steps between files for one platform, but wants each file installed", () => {
     const zip = "Songseal-1.0.0-arm64-mac.zip";
     const withZip = (steps: string[]) => changed((m) => {
@@ -104,7 +136,7 @@ describe("the release manifest", () => {
   });
 
   it("refuses a missing or incomplete approval", () => {
-    const refused = (approval: unknown) => problemsOf({ ...complete(), approval }, withdrawn).join("\n");
+    const refused = (approval: unknown) => problemsOf({ ...complete(), approval }, withdrawn, signers).join("\n");
     const { approval } = complete();
     expect(refused(null)).toContain("has not approved");
     expect(refused({})).toContain("not the owner's");
@@ -121,7 +153,7 @@ describe("the release manifest", () => {
   ])("cancels the approval when %s changes", (_what, change) => {
     const manifest = complete();
     change(manifest);
-    expect(problemsOf(manifest, withdrawn)).toEqual([expect.stringContaining("different contents")]);
+    expect(problemsOf(manifest, withdrawn, signers)).toEqual([expect.stringContaining("different contents")]);
   });
 
   it("keeps the approval when only the order of the fields changes", () => {
@@ -133,7 +165,7 @@ describe("the release manifest", () => {
     const evidence = JSON.parse(readFileSync("docs/evidence/8a18250.json", "utf8"));
     const manifest = blankManifest(describeBuild({ evidence, evidenceSha256: "", run: { id: 51529300466, run_attempt: 1 }, files: evidence.installers.rows, signatures: [] }));
     manifest.release.files = [DEB, DMG];
-    const problems = problemsOf(manifest, withdrawn).join("\n");
+    const problems = problemsOf(manifest, withdrawn, signers).join("\n");
     expect(problems).toContain(`${DMG}: its signature is "not recorded"`);
     expect(problems).toContain(`${DEB}: no device test passed`);
     expect(problems).toContain("The owner has not approved");

@@ -2,7 +2,7 @@
 // Usage: node scripts/release-manifest.mjs create DOWNLOADS OUTPUT_FILE
 //        node scripts/release-manifest.mjs digest MANIFEST
 //        node scripts/release-manifest.mjs check COMMIT PUBLISH_DIRECTORY
-//        node scripts/release-manifest.mjs uploaded PUBLISH_DIRECTORY < ASSETS_JSON
+//        node scripts/release-manifest.mjs uploaded PUBLISH_DIRECTORY [published] < RELEASE_JSON
 // DOWNLOADS holds the files of one "Release desktop" run, in installers/, evidence/ and signatures/.
 // create and check need the gh command, signed in. docs/releases/README.md explains the steps.
 import { execFileSync } from "node:child_process";
@@ -31,7 +31,7 @@ const PLATFORMS = [
   // Debian packages have no signature of their own. Their hash and provenance are checked instead.
   { pattern: /\.deb$/, platform: "Linux x64", signed: false },
 ];
-/** What device tests must cover on every platform, from directive D-08. Each file needs at least "install". */
+/** What device tests must cover on every platform, from directive D-08. Each file needs its own "install". */
 export const DEVICE_STEPS = {
   install: "First start on a device without Songseal",
   upgrade: "Upgrade from an older version, keeping its vault",
@@ -94,7 +94,7 @@ const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isDate = (value) => isText(value) && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(value) && !Number.isNaN(Date.parse(value));
 
 /** Every reason why this manifest does not allow a release. An empty list means that it does. */
-export function problemsOf(manifest, withdrawn) {
+export function problemsOf(manifest, withdrawn, signers) {
   if (manifest?.manifestVersion !== 1) return ["This is not a version 1 release manifest"];
   const { build, release, deviceTests, securityReview, residualRisks, approval } = manifest;
   if (!Array.isArray(build?.files) || !Array.isArray(build.checks) || !Array.isArray(release?.files) || !Array.isArray(deviceTests) || !Array.isArray(residualRisks)) {
@@ -118,7 +118,9 @@ export function problemsOf(manifest, withdrawn) {
   for (const name of [CHECKSUMS, SBOM]) refuse(!build.files.some((file) => file.name === name), `${name} is missing from the build`);
   for (const file of build.files) refuse(file.provenance !== "verified", `${file.name}: its provenance is "${file.provenance}"`);
 
-  refuse(!/^v\d+\.\d+\.\d+(-[0-9a-z.]+)?$/.test(release.tag), "The release has no valid tag");
+  // Never v*: GitHub runs the workflows of the tagged commit, and older ones publish on such a tag.
+  const version = /^release-(\d+\.\d+\.\d+)(-[0-9a-z.]+)?$/.exec(release.tag)?.[1];
+  refuse(!version, "The release has no valid tag");
   refuse(!isText(release.scope), "The release has no scope");
   refuse(release.files.length === 0, "The release names no files");
   refuse(new Set(release.files).size !== release.files.length, "The release names a file twice");
@@ -130,7 +132,13 @@ export function problemsOf(manifest, withdrawn) {
     }
     // GitHub renames other files on upload, and then they no longer match the list of hashes.
     refuse(!/^[\w.-]+$/.test(name), `${name}: GitHub would change this name`);
-    if (kindOf(name)?.signed) refuse(file.signature !== "signed" || !isText(file.signer), `${name}: its signature is "${file.signature}"`);
+    refuse(version && !name.split(/[-_]/).some((part) => part === version || part.startsWith(`${version}.`)), `${name} is not version ${version}, as the tag says`);
+    if (kindOf(name)?.signed) {
+      const expected = signers[file.platform];
+      refuse(file.signature !== "signed", `${name}: its signature is "${file.signature}"`);
+      if (!isText(expected)) problems.push(`${name}: signers.json does not say who should sign for ${file.platform}`);
+      else refuse(file.signer !== expected, `${name}: signed by "${file.signer}", not by "${expected}"`);
+    }
     refuse(!stepsPassedOn([file]).has("install"), `${name}: no device test passed "install" on this exact file`);
   }
   const chosen = build.files.filter((file) => file.platform && release.files.includes(file.name));
@@ -149,7 +157,9 @@ export function problemsOf(manifest, withdrawn) {
     refuse(!known, `${label} does not name the steps done`);
     const file = build.files.find((item) => item.sha256 === test.sha256);
     refuse(!file, `${label} was done on a file that is not in this build`);
-    refuse(file && release.files.includes(file.name) && test.result === "failed", `${label} failed: ${file?.name} on ${test.device}`);
+    // Files for one platform hold the same app, so leaving out the tested file does not remove the fault.
+    const affected = file && chosen.some((item) => item === file || (item.platform === file.platform && !(test.steps?.length === 1 && test.steps[0] === "install")));
+    refuse(affected && test.result === "failed", `${label} failed: ${file?.name} on ${test.device}`);
   }
   const reviewed = securityReview?.result === "accepted" && isText(securityReview.reviewer) && isText(securityReview.evidence);
   const deferred = securityReview?.result === "deferred" && isText(securityReview.reason);
@@ -160,6 +170,7 @@ export function problemsOf(manifest, withdrawn) {
   else {
     refuse(approval.by !== OWNER, "The approval is not the owner's");
     refuse(!isDate(approval.approvedAtUtc), "The approval has no date");
+    refuse(deviceTests.some((test) => Date.parse(test?.testedAtUtc) > Date.parse(approval.approvedAtUtc)), "The approval is older than a device test");
     refuse(approval.digest !== digestOf(manifest), "The approval is for different contents: something changed after it was given");
   }
   return problems;
@@ -171,6 +182,15 @@ export function authorizationProblems(reviews) {
   if (ours.some((review) => review.state === "rejected")) return [`The ${ENVIRONMENT} deployment was rejected`];
   if (ours.some((review) => review.state === "approved" && review.user?.login === OWNER)) return [];
   return [`GitHub has no approval by ${OWNER} for this run. Make the owner a required reviewer of the ${ENVIRONMENT} environment`];
+}
+
+/** Checks that ran again after the manifest was written, and no longer pass. */
+export function laterFailures(checks, runs) {
+  return checks.flatMap(({ name, runId }) => {
+    const now = runs.filter((run) => run.name === name && run.id >= runId);
+    if (!now.some((run) => run.id === runId)) return [`${name}: GitHub no longer has run ${runId}`];
+    return now.filter((run) => run.conclusion !== "success").map((run) => `${name}: run ${run.id} now says "${run.conclusion ?? run.status}"`);
+  });
 }
 
 /** Compares what GitHub received with the files that were checked. */
@@ -187,6 +207,8 @@ export function releaseNotes({ build, release, deviceTests, securityReview, resi
   const tested = deviceTests.filter((test) => test.result === "passed").map((test) => `- ${test.device}, ${test.system}`);
   return [
     release.scope, "", `Built from commit ${build.commit}. \`release-manifest.json\` lists the exact files, checks and approval.`,
+    "", "## Signed by", "",
+    ...build.files.filter(({ name }) => release.files.includes(name)).map((file) => `- ${file.name}: ${file.signer ?? "no signature, check its hash and provenance"}`),
     "", "## Tested on", "", ...new Set(tested),
     "", "## Security review", "",
     securityReview.result === "accepted" ? `Accepted. Reviewer: ${securityReview.reviewer}` : `Not done. ${securityReview.reason}`,
@@ -240,7 +262,7 @@ function check(commit, output, repository) {
   const manifestFile = `docs/releases/${commit}.json`;
   if (!fs.existsSync(manifestFile)) stopFor([`There is no manifest for ${commit} in docs/releases`]);
   const manifest = readJson(manifestFile);
-  const problems = problemsOf(manifest, readJson("docs/releases/withdrawn.json"));
+  const problems = problemsOf(manifest, readJson("docs/releases/withdrawn.json"), readJson("docs/releases/signers.json"));
   if (manifest.build?.commit !== commit) problems.push("The manifest is for another commit");
   stopFor(problems);
   const downloads = fs.mkdtempSync(path.join(os.tmpdir(), "release-"));
@@ -250,6 +272,13 @@ function check(commit, output, repository) {
   const { build, run } = inspect(downloads, repository, manifest.build.runId);
   if (!isDeepStrictEqual(build, manifest.build)) problems.push("The files or their results differ from the manifest");
   if (run.status !== "completed" || run.conclusion !== "success") problems.push("The build run did not succeed");
+  const runs = [];
+  for (let page = 1; ; page++) {
+    const found = JSON.parse(gh("api", `repos/${repository}/actions/runs?head_sha=${commit}&per_page=100&page=${page}`)).workflow_runs;
+    runs.push(...found);
+    if (found.length < 100) break;
+  }
+  problems.push(...laterFailures(build.checks, runs));
   const tagged = JSON.parse(gh("api", `repos/${repository}/commits/tags/${manifest.release.tag}`)).sha;
   if (tagged !== build.commit) problems.push(`${manifest.release.tag} points to ${tagged}, not to the approved commit`);
   const digest = digestOf(manifest);
@@ -274,7 +303,12 @@ function main([command, ...args]) {
     fs.writeFileSync(args[1], JSON.stringify(manifest, null, 2) + "\n");
   } else if (command === "digest" && args.length === 1) console.log(digestOf(readJson(args[0])));
   else if (command === "check" && args.length === 2) check(...args, repository);
-  else if (command === "uploaded" && args.length === 1) stopFor(uploadProblems(listFiles(args[0]), JSON.parse(fs.readFileSync(0, "utf8")).assets));
+  else if (command === "uploaded" && (args.length === 1 || args[1] === "published")) {
+    const release = JSON.parse(fs.readFileSync(0, "utf8"));
+    const problems = uploadProblems(listFiles(args[0]), release.assets);
+    if (args[1] && !release.isImmutable) problems.push("The published files can still be replaced. Turn on immutable releases in the repository settings");
+    stopFor(problems);
+  }
   else throw new Error("Usage: release-manifest.mjs create | digest | check | uploaded. See the top of this file");
 }
 

@@ -30,6 +30,11 @@ describe("release and qualification workflow boundaries", () => {
     expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
     expect(workflow.on.workflow_dispatch.inputs.sign_mac.default).toBe(false);
   });
+  it("starts nothing from a tag", () => {
+    for (const name of readdirSync(".github/workflows")) {
+      expect(parseDocument(readFileSync(".github/workflows/" + name, "utf8")).toJS().on.push?.tags, name).toBeUndefined();
+    }
+  });
   it("lets only the publishing workflow write releases, without building anything", () => {
     for (const name of readdirSync(".github/workflows").filter(name => name !== "publish-release.yml")) {
       expect(readFileSync(".github/workflows/" + name, "utf8"), name).not.toMatch(/contents: write|write-all|gh release|action-gh-release/);
@@ -45,7 +50,7 @@ describe("release and qualification workflow boundaries", () => {
     for (const job of Object.values(jobs) as {if: string}[]) expect(job.if).toBe("github.ref == 'refs/heads/main'");
     expect(text).not.toMatch(/npm |electron-builder|run: .*\$\{\{/);
     const runs = jobs.publish.steps.map((step: {run?: string}) => step.run ?? "").join("\n");
-    const order = ["release-manifest.mjs check", "gh release create", "release-manifest.mjs uploaded", "--draft=false"].map(part => runs.indexOf(part));
+    const order = ["release-manifest.mjs check", "gh release create", "release-manifest.mjs uploaded", "--draft=false", "uploaded publish published"].map(part => runs.indexOf(part));
     expect(order.every((at, index) => at > (order[index - 1] ?? -1))).toBe(true);
     const recheck = jobs.publish.steps.find((step: {run?: string}) => step.run?.includes("release-manifest.mjs check"));
     expect(Object.keys(recheck.env).sort()).toEqual(["COMMIT", "EXPECTED_DIGEST", "GH_TOKEN", "PUBLISHING_RUN"]);
