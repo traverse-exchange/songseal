@@ -31,6 +31,18 @@ const PLATFORMS = [
   // Debian packages have no signature of their own. Their hash and provenance are checked instead.
   { pattern: /\.deb$/, platform: "Linux x64", signed: false },
 ];
+/** What device tests must cover on every platform, from directive D-08. Each file needs at least "install". */
+export const DEVICE_STEPS = {
+  install: "First start on a device without Songseal",
+  upgrade: "Upgrade from an older version, keeping its vault",
+  "vault-recovery": "Restore an encrypted vault backup",
+  "low-storage": "Save and import with almost no free space",
+  interruption: "Sleep, close or restart during work",
+  accessibility: "Keyboard, screen reader and text size",
+  "songs-between-devices": "Open a song from another device, and the other way round",
+  sharing: "Save or share a sealed song",
+  "network-isolation": "Watch for network use, connected and disconnected",
+};
 const kindOf = (name) => PLATFORMS.find(({ pattern }) => pattern.test(name));
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
@@ -93,6 +105,10 @@ export function problemsOf(manifest, withdrawn) {
     if (condition) problems.push(reason);
   };
 
+  const stepsPassedOn = (files) => new Set(deviceTests
+    .filter((test) => test?.result === "passed" && Array.isArray(test.steps) && files.some((file) => file.sha256 === test.sha256))
+    .flatMap((test) => test.steps));
+
   refuse(!/^[0-9a-f]{40}$/.test(build.commit), "The commit is not a full commit hash");
   const pulled = withdrawn.find(({ commit }) => commit === build.commit);
   refuse(pulled, `The candidate was withdrawn: ${pulled?.reason}`);
@@ -115,7 +131,13 @@ export function problemsOf(manifest, withdrawn) {
     // GitHub renames other files on upload, and then they no longer match the list of hashes.
     refuse(!/^[\w.-]+$/.test(name), `${name}: GitHub would change this name`);
     if (kindOf(name)?.signed) refuse(file.signature !== "signed" || !isText(file.signer), `${name}: its signature is "${file.signature}"`);
-    refuse(!deviceTests.some((test) => test?.sha256 === file.sha256 && test.result === "passed"), `${name}: no device test passed on this exact file`);
+    refuse(!stepsPassedOn([file]).has("install"), `${name}: no device test passed "install" on this exact file`);
+  }
+  const chosen = build.files.filter((file) => file.platform && release.files.includes(file.name));
+  for (const platform of new Set(chosen.map((file) => file.platform))) {
+    const passed = stepsPassedOn(chosen.filter((file) => file.platform === platform));
+    const lacking = Object.keys(DEVICE_STEPS).filter((step) => !passed.has(step));
+    refuse(lacking.length > 0, `${platform}: no device test passed ${lacking.join(", ")}`);
   }
   for (const [index, test] of deviceTests.entries()) {
     const label = `Device test ${index + 1}`;
@@ -123,6 +145,8 @@ export function problemsOf(manifest, withdrawn) {
       problems.push(`${label} is incomplete`);
       continue;
     }
+    const known = Array.isArray(test.steps) && test.steps.length > 0 && test.steps.every((step) => Object.hasOwn(DEVICE_STEPS, step));
+    refuse(!known, `${label} does not name the steps done`);
     const file = build.files.find((item) => item.sha256 === test.sha256);
     refuse(!file, `${label} was done on a file that is not in this build`);
     refuse(file && release.files.includes(file.name) && test.result === "failed", `${label} failed: ${file?.name} on ${test.device}`);

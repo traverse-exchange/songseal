@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain script without types
-import { authorizationProblems, blankManifest, describeBuild, digestOf, problemsOf, uploadProblems } from "../scripts/release-manifest.mjs";
+import { authorizationProblems, blankManifest, describeBuild, DEVICE_STEPS, digestOf, problemsOf, uploadProblems } from "../scripts/release-manifest.mjs";
 
 const withdrawn = JSON.parse(readFileSync("docs/releases/withdrawn.json", "utf8"));
 const hash = (letter: string) => letter.repeat(64);
@@ -21,6 +21,7 @@ const build = () => describeBuild({
 });
 const test = (letter: string) => ({
   device: "A computer", system: "Some system 1", tester: "Someone", testedAtUtc: "2027-01-01T10:00:00Z", sha256: hash(letter), result: "passed", evidence: "https://example.org",
+  steps: Object.keys(DEVICE_STEPS),
 });
 type Manifest = any;
 const approve = (manifest: Manifest) => {
@@ -66,6 +67,10 @@ describe("the release manifest", () => {
     ["no scope", "no scope", (m) => { m.release.scope = " "; }],
     ["a file without a device test", `${DEB}: no device test`, (m) => { m.deviceTests.pop(); }],
     ["a device test of another build", "not in this build", (m) => { m.deviceTests[0].sha256 = hash("9"); }],
+    ["a quick look instead of the whole list", "Linux x64: no device test passed upgrade, vault-recovery, low-storage", (m) => { m.deviceTests[2].steps = ["install"]; }],
+    ["one step that nobody did", "Windows x64: no device test passed network-isolation", (m) => { m.deviceTests[0].steps.pop(); }],
+    ["a device test without steps", "Device test 1 does not name", (m) => { delete m.deviceTests[0].steps; }],
+    ["a device test with an unknown step", "Device test 1 does not name", (m) => { m.deviceTests[0].steps.push("looked at it"); }],
     ["a failed device test beside a passed one", "Device test 4 failed", (m) => { m.deviceTests.push({ ...test("a"), result: "failed" }); }],
     ["a device test without a tester", "Device test 1 is incomplete", (m) => { m.deviceTests[0].tester = ""; }],
     ["an open security review", "security review", (m) => { m.securityReview.result = "open"; }],
@@ -80,6 +85,22 @@ describe("the release manifest", () => {
   it("lets the owner defer the security review with a reason, and leave out a file that failed", () => {
     expect(changed((m) => { m.securityReview = { result: "deferred", reason: "Closed beta first" }; })).toBe("");
     expect(changed((m) => { m.release.files = [EXE, DEB]; m.deviceTests[1].result = "failed"; })).toBe("");
+  });
+
+  it("shares the steps between files for one platform, but wants each file installed", () => {
+    const zip = "Songseal-1.0.0-arm64-mac.zip";
+    const withZip = (steps: string[]) => changed((m) => {
+      m.build.files.push({ ...fileOf(m, DMG), name: zip, sha256: hash("7") });
+      m.release.files.push(zip);
+      m.deviceTests.push({ ...test("7"), steps });
+    });
+    expect(withZip(["install"])).toBe("");
+    expect(withZip(["sharing"])).toBe(`${zip}: no device test passed "install" on this exact file`);
+  });
+
+  it("explains every step in the instructions", () => {
+    const guide = readFileSync("docs/releases/README.md", "utf8");
+    for (const [step, meaning] of Object.entries(DEVICE_STEPS)) expect(guide).toContain(`| \`${step}\` | ${meaning} |`);
   });
 
   it("refuses a missing or incomplete approval", () => {
