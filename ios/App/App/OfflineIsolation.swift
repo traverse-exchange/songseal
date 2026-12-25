@@ -100,7 +100,7 @@ final class OfflineBridgeGate: NSObject, WKScriptMessageHandler {
     static let handlerName = "bridge"
     private static let allowed: [String: Set<String>] = [
         "Console": ["log"],
-        "Filesystem": ["writeFile", "getUri", "readdir", "rmdir"],
+        "Filesystem": ["writeFile", "appendFile", "getUri", "readdir", "rmdir"],
         "Share": ["share"],
     ]
     private let original: WKScriptMessageHandler

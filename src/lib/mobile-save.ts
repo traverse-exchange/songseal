@@ -2,12 +2,13 @@ import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 
+import { bytesToBase64 } from "./bytes";
 import type { SaveWavResult } from "./save-wav";
 
-/** Max bytes per `String.fromCharCode` chunk when building base64 (avoids call-stack limits). */
-export const BASE64_ENCODE_CHUNK_BYTES = 0x8000;
+/** How much of a file crosses to the phone's own code at a time. A multiple of 3, so base64 needs no padding between parts. */
+export const EXPORT_PART_BYTES = 3 * 1024 * 1024;
 
-export type MobileFilesystem = Pick<typeof Filesystem, "writeFile" | "getUri" | "readdir" | "rmdir">;
+export type MobileFilesystem = Pick<typeof Filesystem, "writeFile" | "appendFile" | "getUri" | "readdir" | "rmdir">;
 export type MobileShare = Pick<typeof Share, "share">;
 export type MobilePlatform = Pick<typeof Capacitor, "isNativePlatform">;
 
@@ -22,25 +23,6 @@ const defaultDeps = (): MobileSaveDeps => ({
   filesystem: Filesystem,
   share: Share,
 });
-
-/**
- * Encodes binary data as base64 without applying `String.fromCharCode` to the whole buffer at once.
- */
-export function uint8ArrayToBase64(data: Uint8Array, chunkBytes = BASE64_ENCODE_CHUNK_BYTES): string {
-  if (data.length === 0) {
-    return "";
-  }
-  const chunks: string[] = [];
-  for (let offset = 0; offset < data.length; offset += chunkBytes) {
-    const slice = data.subarray(offset, Math.min(offset + chunkBytes, data.length));
-    let binary = "";
-    for (let i = 0; i < slice.length; i++) {
-      binary += String.fromCharCode(slice[i]!);
-    }
-    chunks.push(binary);
-  }
-  return btoa(chunks.join(""));
-}
 
 function sanitizeFileName(name: string, extension: string, fallback: string): string {
   const base = name.trim() || fallback;
@@ -86,22 +68,18 @@ async function shareFileViaCapacitor(
   // The receiving app sees the file name, so the time goes in the folder name instead.
   const folder = String(Date.now());
   const relativePath = `${EXPORTS}/${folder}/${fileName}`;
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  const base64 = uint8ArrayToBase64(bytes);
 
   let mayBeRead = false;
   try {
-    await deps.filesystem.writeFile({
-      path: relativePath,
-      data: base64,
-      directory: Directory.Cache,
-      recursive: true,
-    });
+    const file = { path: relativePath, directory: Directory.Cache };
+    // The whole song as text would take several times its size, which a phone may not have.
+    for (let at = 0; at === 0 || at < blob.size; at += EXPORT_PART_BYTES) {
+      const data = bytesToBase64(new Uint8Array(await blob.slice(at, at + EXPORT_PART_BYTES).arrayBuffer()));
+      if (at === 0) await deps.filesystem.writeFile({ ...file, data, recursive: true });
+      else await deps.filesystem.appendFile({ ...file, data });
+    }
 
-    const { uri } = await deps.filesystem.getUri({
-      path: relativePath,
-      directory: Directory.Cache,
-    });
+    const { uri } = await deps.filesystem.getUri(file);
 
     try {
       await deps.share.share({

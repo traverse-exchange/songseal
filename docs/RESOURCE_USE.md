@@ -62,4 +62,25 @@ Sealing needs the original samples, the sealed samples and the finished WAV at t
 
 What is left to gain is mostly in the window, which keeps the original as samples and as a WAV for playing it.
 
-Importing a compressed song costs more than a WAV of the same length, because the browser decodes to 32-bit samples first. The app estimates the length before decoding and refuses songs over the limit, but the peak was not measured.
+Importing a compressed song costs more than a WAV of the same length, because the browser decodes to 32-bit samples first. A 25-minute MP3 added 1,714 MB with three replaced imports before it.
+
+## Compressed songs that lie about their length
+
+The browser decodes a whole compressed song at once and cannot be stopped or given a limit. It takes the length from the file's header, which anyone can change. Measured in Chromium on 25 December 2026, before at commit `e2d99d1`:
+
+| File claiming to last 3 seconds | Before | Now |
+| --- | --- | --- |
+| FLAC of 10 hours, 5.6 MB | 12 GB, then the page crashed | refused in 0.1 s, 29 MB |
+| FLAC, MP3, M4A, Ogg and WebM of one hour | refused after 2.5 to 4.4 GB | refused within 0.2 s, 11 to 41 MB |
+
+After the crash, with the vault unlocked, every saved entry and stored song was still there, both when idle and while saving. That was one run of each.
+
+Songseal now counts the pieces of sound in the file before decoding it (`src/lib/audio-length.ts`).
+
+**What is left:** one piece can be built to hold many blocks of sound, and only decoding shows that. An M4A made this way was refused only after 4.4 GB, as before. Opus inside MP4 and rarer kinds are not counted either, and their header is believed. Closing this needs a decoder that can stop partway, such as WebCodecs with a reader for each format.
+
+## Choosing another song, and sharing from a phone
+
+- **Replaced imports:** choosing another song now stops reading the one before. The browser's decoder has to finish what it started, so the next song waits for it and never decodes beside it. For four picks of a 25-minute MP3 in a row, the added memory fell from 3,381 to 1,714 MB, and the first import stopped after 3.3 seconds, not 14.3.
+- **Sharing:** a phone hands a song to its own code as text. That now goes in parts of 3 MB. Run in Chromium with a stand-in for the phone's side, a five-minute song added 161 MB, down from 1,394. A 30-minute one crashed the page before and now adds 625 MB. **Not measured on a phone.**
+- **Nested headers:** files with boxes, tracks or tags nested tens of thousands deep are read without recursion, and what they claim is not trusted.
