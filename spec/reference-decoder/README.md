@@ -51,15 +51,14 @@ Written before the decoder was compared with the app.
 | A11 | 4, 5.10 | The sample limit is a MUST at 158,760,000 in one place, and a lower mobile value in another. | Use 158,760,000. |
 | A12 | intro, 8 | Implementations MUST match the golden vectors, but `test-vectors.json` has cases for v2 and v3 only. | Used `fixtures/v4-regression.wav` for the first check. |
 
-A1 to A4 and A12 are now settled in the specification, because the app and this decoder agree on them. The rest are open.
+A1 to A4 and A12 are now settled in the specification, because the app and this decoder agree on them. Password normalization, in A9, was settled by the owner (see below). The rest are open.
 
 ## Where the app and this decoder differ
 
-None of these affects a song made and opened by the app, except the byte order mark.
+None of these affects a song made and opened by the app. An earlier difference, where the app dropped a byte order mark at the start of a message, was fixed in the app.
 
 | Difference | App | This decoder | Recommendation |
 |---|---|---|---|
-| Message starts with a byte order mark (U+FEFF) | Drops the mark when opening. Its check after sealing then fails, so it refuses to seal such a message. | Returns the exact message | Fix the app. Exact recovery is the format's purpose. |
 | Wrong inner version or LSB depth | Reports a wrong password, after trying the older formats | Refuses as invalid. Section 4 says the same. | Change section 4 to describe the app. Only someone with the password can make such a file, and one error message is simpler. |
 | `messageLength` shorter than the bytes present | Shows the shortened message | Refuses | Specify refusal, and change the app in a later release. |
 | Message is not valid UTF-8 | Shows replacement characters | Refuses | Same as above |
@@ -68,12 +67,6 @@ None of these affects a song made and opened by the app, except the byte order m
 
 ## Accented passwords
 
-"é" can be stored as one character or as "e" plus a combining accent. They look the same but give different keys, and both the app and this decoder treat them as different passwords. The case "password in the other Unicode normal form" records this. Sealing on one device and opening on another can therefore fail with the right password.
+"é" can be stored as one character or as "e" plus a combining accent. They look the same but give different keys, so sealing on one device and opening on another could fail with the right password.
 
-| Option | Existing songs | Effect |
-|---|---|---|
-| 1. Leave it and document it | Open as now | The problem remains |
-| 2. When opening fails, also try the composed (NFC) and decomposed (NFD) forms | Open as now, and some that fail today would open | No format change. A wrong accented password takes up to three times as long. |
-| 3. Seal with NFC, and also do option 2 | Open as now | One clear rule for other decoders, but it changes how new songs are sealed. App versions without option 2 would refuse a new song if the password is typed in the decomposed form. |
-
-Option 2 is recommended. It keeps every existing song readable and leaves v4 unchanged. A future v5 should define NFC from the start. The owner has not decided yet, and nothing has been changed.
+The owner chose on 2026-12-24 to handle this when opening: if the password as typed fails, the app also tries the composed (NFC) and decomposed (NFD) forms. Sealing and the v4 format are unchanged, so every existing song opens as before. A wrong accented password takes twice as long to refuse, or three times if it mixes both forms. The same goes for a hostile song opened with an accented password. A song sealed with a password that mixes both forms opens only if it is typed the same way. This decoder uses the password only as typed. A future v5 should define NFC from the start.

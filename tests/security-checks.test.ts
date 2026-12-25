@@ -115,26 +115,27 @@ describe("security settings", () => {
   });
 });
 
+async function withV1Header(change: (bytes: Uint8Array) => void, goodSum = true): Promise<Int16Array> {
+  const header = new Uint8Array(42);
+  header.set(stego.MAGIC);
+  header.set([1, 1], 4);
+  const view = new DataView(header.buffer);
+  view.setUint32(34, 16, true);
+  change(header);
+  view.setUint32(38, crc32(header.subarray(0, 38)) ^ (goodSum ? 0 : 1), true);
+  const { samples } = pcm(1000);
+  const slots = selectUniqueIndicesKeystream(samples.length, stego.HEADER_BITS, await domainSeed("songseal.header.v1"));
+  bytesToBits(header).forEach((bit, i) => (samples[slots[i]!] = (samples[slots[i]!]! & ~1) | bit));
+  return samples;
+}
+
 describe("the v1 header, which anyone can write without a password", () => {
-  async function withHeader(change: (bytes: Uint8Array) => void, goodSum = true): Promise<Int16Array> {
-    const header = new Uint8Array(42);
-    header.set(stego.MAGIC);
-    header.set([1, 1], 4);
-    const view = new DataView(header.buffer);
-    view.setUint32(34, 16, true);
-    change(header);
-    view.setUint32(38, crc32(header.subarray(0, 38)) ^ (goodSum ? 0 : 1), true);
-    const { samples } = pcm(1000);
-    const slots = selectUniqueIndicesKeystream(samples.length, stego.HEADER_BITS, await domainSeed("songseal.header.v1"));
-    bytesToBits(header).forEach((bit, i) => (samples[slots[i]!] = (samples[slots[i]!]! & ~1) | bit));
-    return samples;
-  }
   const length = (bytes: number) => (header: Uint8Array) => new DataView(header.buffer).setUint32(34, bytes, true);
   const most = (1000 - 336) / 8;
 
   it("is read when every field is right", async () => {
     for (const bytes of [16, most]) {
-      const samples = await withHeader(length(bytes));
+      const samples = await withV1Header(length(bytes));
       expect((await stego.extractHeader(samples)).ciphertextLength).toBe(bytes);
       expect(await stego.peekV1MagicPresent(samples)).toBe(true);
     }
@@ -143,7 +144,7 @@ describe("the v1 header, which anyone can write without a password", () => {
   it("is not seen in an ordinary song, and a version it does not know is not taken for a wrong password", async () => {
     expect(await stego.peekV1MagicPresent(pcm(1000).samples)).toBe(false);
     expect(await stego.peekV1MagicPresent(pcm(100).samples)).toBe(false);
-    const unknown = await withHeader((header) => void (header[4] = 2));
+    const unknown = await withV1Header((header) => void (header[4] = 2));
     await expect(stego.extractMessage(unknown, "pw")).rejects.toMatchObject({ code: "INVALID" });
   });
 
@@ -156,7 +157,54 @@ describe("the v1 header, which anyone can write without a password", () => {
     ["length, too long", length(most + 1), true, "NO_PAYLOAD"],
     ["length, far too long", length(0xffffffff), true, "NO_PAYLOAD"],
   ] as const)("is refused with a wrong %s", async (_, change, goodSum, code) => {
-    await expect(stego.extractHeader(await withHeader(change, goodSum))).rejects.toMatchObject({ code });
+    await expect(stego.extractHeader(await withV1Header(change, goodSum))).rejects.toMatchObject({ code });
+  });
+});
+
+describe("opening a song", () => {
+  const writers = [
+    ["v1", stego.embedMessageV1Legacy],
+    ["v2", stego.embedMessageV2Legacy],
+    ["v3", stego.embedMessageV3Legacy],
+    ["v4", stego.embedMessage],
+  ] as const;
+  // The same word, with "é" as one character and as two.
+  const composed = "caf\u00e9";
+  const decomposed = "cafe\u0301";
+
+  it.each(writers)("accepts an accented password in either form: %s", async (_, seal) => {
+    for (const [sealedWith, typed] of [[composed, decomposed], [decomposed, composed], [composed, composed], [decomposed, decomposed]] as const) {
+      const sealed = await seal(pcm(3000).samples, "hello", sealedWith, 1);
+      expect(await stego.extractMessage(sealed, typed, 1)).toBe("hello");
+    }
+    const sealed = await seal(pcm(3000).samples, "hello", composed, 1);
+    for (const wrong of ["cafe", "caf\u00e8", "Cafe\u0301"]) {
+      await expect(stego.extractMessage(sealed, wrong, 1)).rejects.toMatchObject({ code: "AUTH_FAILED" });
+    }
+  });
+
+  it.each(writers)("keeps a byte order mark at the start of the message: %s", async (_, seal) => {
+    const sealed = await seal(pcm(3000).samples, "\ufeffhello", "pw", 1);
+    expect(await stego.extractMessage(sealed, "pw", 1)).toBe("\ufeffhello");
+  });
+
+  it("tries the other forms only when they differ, and only after a wrong password", async () => {
+    const derive = vi.spyOn(crypto.subtle, "deriveBits");
+    const attempts = async (samples: Int16Array, password: string, code: string) => {
+      derive.mockClear();
+      await expect(stego.extractMessage(samples, password, 1)).rejects.toMatchObject({ code });
+      return derive.mock.calls.length;
+    };
+    try {
+      // Each form is tried with v4, v3 and v2. v1 stops earlier, at its missing header.
+      expect(await attempts(pcm(3000).samples, "cafe", "AUTH_FAILED")).toBe(3);
+      expect(await attempts(pcm(3000).samples, composed, "AUTH_FAILED")).toBe(6);
+      expect(await attempts(pcm(3000).samples, composed + decomposed, "AUTH_FAILED")).toBe(9);
+      const unknownVersion = await withV1Header((header) => void (header[4] = 2));
+      expect(await attempts(unknownVersion, composed, "INVALID")).toBe(3);
+    } finally {
+      derive.mockRestore();
+    }
   });
 });
 
